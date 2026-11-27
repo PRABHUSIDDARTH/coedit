@@ -39,6 +39,8 @@ SUMMARY_MAX_TOKENS = 200
 SUMMARY_TEMPERATURE = 0.8
 SUMMARY_TOP_P = 0.95
 SAMPLES_PER_PASSAGE = 4
+MAX_WINDOW_ATTEMPTS = 10
+NO_ANTECEDENT_RE = re.compile(r"^[\"'(]*(?:He|She|They|It|This|That|These|Those|There)\b")
 MAX_WORDS_CHOICES = (50, 60, 70)
 
 # --------------------------------------------------------------------------- model client
@@ -117,6 +119,7 @@ def generate_passages(
                 "topic": topic,
                 "genre": genre,
                 "requested_facts": spec.phrases(),
+                "tense_anchor_requested": spec.anchor,
                 "text": text,
                 "problems": problems,
                 "generation": {
@@ -131,6 +134,21 @@ def generate_passages(
     return rows
 
 
+def anchor_stats(passages: list[dict[str, Any]], vocab: frozenset[str]) -> dict[str, int]:
+    """How often the past-time anchor was requested and what came of it."""
+    asked = [p for p in passages if p["tense_anchor_requested"]]
+    kept = [p for p in asked if not p["problems"]]
+    return {
+        "requested": len(asked),
+        "requested_and_kept": len(kept),
+        "kept_with_a_tense_site": sum(
+            bool(E.find_tense(p["text"], random.Random(0), vocab))  # noqa: S311
+            for p in passages
+            if not p["problems"]
+        ),
+    }
+
+
 # --------------------------------------------------------------------------- suggest_edits
 
 
@@ -138,16 +156,23 @@ def sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])", text.strip()) if s]
 
 
-def pick_window(text: str, rng: random.Random) -> str | None:
-    """3 to 6 consecutive sentences, 40 to 150 words: the 'document' for suggest_edits."""
+def window_order(text: str, rng: random.Random) -> list[str]:
+    """Candidate 'documents' for suggest_edits, best first: 3 to 6 consecutive sentences, 40 to
+    150 words. A window may not open with a pronoun or deictic word (its antecedent is cut off).
+    Windows that start at the passage's first sentence come before all others."""
     sents = sentences(text)
-    options = [
-        " ".join(sents[a:b])
-        for a in range(len(sents))
-        for b in range(a + 3, min(len(sents), a + 6) + 1)
-        if 40 <= len(" ".join(sents[a:b]).split()) <= 150
-    ]
-    return rng.choice(options) if options else None
+    lead: list[str] = []
+    later: list[str] = []
+    for a in range(len(sents)):
+        if NO_ANTECEDENT_RE.match(sents[a]):
+            continue
+        for b in range(a + 3, min(len(sents), a + 6) + 1):
+            window = " ".join(sents[a:b])
+            if 40 <= len(window.split()) <= 150:
+                (later if a else lead).append(window)
+    rng.shuffle(lead)
+    rng.shuffle(later)
+    return lead + later
 
 
 def edit_categories(n: int, rng: random.Random) -> list[str]:
@@ -166,20 +191,22 @@ def build_edit_example(
     rng: random.Random,
     vocab: frozenset[str],
     run_id: str,
+    error_counts: Counter[str] | None = None,
 ) -> tuple[Example, dict[str, Any]] | None:
-    for attempt in range(6):
-        clean = pick_window(passage["text"], rng)
-        if clean is None or F.clean_text_problems(clean, vocab, NAMES):
+    """`error_counts` is the build's error kinds so far; when given, the typo cap applies."""
+    windows = window_order(passage["text"], rng)[:MAX_WINDOW_ATTEMPTS]
+    for attempt, clean in enumerate(windows):
+        if F.clean_text_problems(clean, vocab, NAMES):
             continue
         if category == "none":
             build = E.EditBuild(clean, [], [], [])
         else:
             n_err = rng.choice((1, 2, 2, 3))
-            first = rng.randrange(len(E.ERROR_KINDS))
-            kinds = [E.ERROR_KINDS[(first + k) % len(E.ERROR_KINDS)] for k in range(n_err)]
+            kinds = E.weighted_kinds(rng)[:n_err]
             if category == "optional":
                 kinds.append("style")
-            sites = E.plan_sites(clean, kinds, rng, vocab)
+            limit = None if error_counts is None else E.max_typos(error_counts, n_err)
+            sites = E.plan_sites(clean, kinds, rng, vocab, limit)
             build = E.build_edit(clean, sites) if sites else None
             if build is None:
                 continue
@@ -213,6 +240,58 @@ def build_edit_example(
         }
         return ex, meta
     return None
+
+
+def build_edits(
+    pool: list[dict[str, Any]],
+    n: int,
+    rng: random.Random,
+    vocab: frozenset[str],
+    run_id: str,
+) -> tuple[list[tuple[Example, dict[str, Any]]], int]:
+    """Up to `n` suggest_edits examples and the number of passages tried. A passage is tried for
+    the next planned category first, then for any other category still needed, so a passage that
+    cannot host (say) an optional style edit is not thrown away. The typo cap spans the build."""
+    remaining = Counter(edit_categories(n, rng))
+    plan = [c for c, k in remaining.items() for _ in range(k)]
+    rng.shuffle(plan)
+    edits: list[tuple[Example, dict[str, Any]]] = []
+    error_counts: Counter[str] = Counter()
+    tried = 0
+    for passage in pool:
+        if len(edits) >= n:
+            break
+        tried += 1
+        first = plan[len(edits)]
+        for cat in [first, *(c for c in sorted(remaining) if c != first)]:
+            if remaining[cat] <= 0:
+                continue
+            built = build_edit_example(
+                passage, cat, len(edits) + 1, rng, vocab, run_id, error_counts
+            )
+            if built:
+                edits.append(built)
+                error_counts.update(built[1]["error_kinds"])
+                remaining[cat] -= 1
+                break
+    return edits, tried
+
+
+def error_mix(metas: list[dict[str, Any]]) -> dict[str, Any]:
+    """Achieved mix of injected errors. Optional style edits are not errors and are counted
+    apart."""
+    seen = Counter(k for m in metas for k in m["error_kinds"])
+    counts = {k: seen[k] for k in E.ERROR_KINDS}
+    total = sum(counts.values())
+    share = {k: round(v / total, 3) if total else 0.0 for k, v in counts.items()}
+    return {
+        "injected_errors": total,
+        "counts": counts,
+        "share": share,
+        "typo_cap": E.TYPO_CAP,
+        "typo_within_cap": counts["typo"] <= E.TYPO_CAP * total,
+        "optional_style_edits": seen["style"],
+    }
 
 
 def verify_edit(ex: Example, clean: str) -> dict[str, Any]:
@@ -297,6 +376,7 @@ def summarize_example(
                 "seconds": round(reply.seconds, 2),
                 "problems": v.problems,
                 "missing_facts": v.missing,
+                "ungrounded_numbers": v.ungrounded,
                 # the evaluation's own scorer, asked about every candidate (kept one needs 1.0)
                 "scorer_pass": score_example(probe, reply.text.strip()).total == 1.0,
             }
@@ -328,7 +408,7 @@ def summarize_example(
 
 def summarize_filters(log: dict[str, Any]) -> dict[str, Any]:
     """The `filters` block of a kept summarize example's meta line."""
-    keys = ("k", "seed", "words", "problems", "missing_facts", "scorer_pass")
+    keys = ("k", "seed", "words", "problems", "missing_facts", "ungrounded_numbers", "scorer_pass")
     return {
         "chosen_k": log["chosen_k"],
         "candidates": [{k: c[k] for k in keys} for c in log["candidates"]],
@@ -340,7 +420,8 @@ def summarize_filters(log: dict[str, Any]) -> dict[str, Any]:
 
 
 def reject_table(logs: list[dict[str, Any]]) -> dict[str, Any]:
-    first, anyfail, total = Counter(), Counter(), 0
+    first, total = Counter(), 0
+    anyfail = Counter(dict.fromkeys(F.CANDIDATE_FILTERS, 0))  # list filters that never fired
     for log in logs:
         for c in log["candidates"]:
             total += 1
@@ -406,24 +487,7 @@ def main() -> int:
     sum_pool, edit_pool = good[1::2], good[0::2]  # alternate, so both tasks get a full pool
 
     # --- suggest_edits (programmatic; no model call)
-    # A passage is tried for the next planned category first, then for any other category still
-    # needed, so a passage that cannot host (say) an optional style edit is not thrown away.
-    remaining = Counter(edit_categories(n, rng))
-    plan = [c for c, k in remaining.items() for _ in range(k)]
-    rng.shuffle(plan)
-    edits: list[tuple[Example, dict[str, Any]]] = []
-    for passage in edit_pool:
-        if len(edits) >= n:
-            break
-        first = plan[len(edits)]
-        for cat in [first, *(c for c in sorted(remaining) if c != first)]:
-            if remaining[cat] <= 0:
-                continue
-            built = build_edit_example(passage, cat, len(edits) + 1, rng, vocab, args.run_id)
-            if built:
-                edits.append(built)
-                remaining[cat] -= 1
-                break
+    edits, edit_tried = build_edits(edit_pool, n, rng, vocab, args.run_id)
 
     # --- summarize (rejection sampling from the base model)
     sums: list[tuple[Example, dict[str, Any]]] = []
@@ -492,11 +556,14 @@ def main() -> int:
             "reject_reasons_(non-exclusive)": dict(passage_rejects),
             "used_for_summarize": len(sum_logs),
             "pool_for_suggest_edits": len(edit_pool),
+            "tense_anchor": anchor_stats(passages, vocab),
         },
         "summarize_rejects": reject_table(sum_logs),
         "suggest_edits": {
             "categories": dict(Counter(m["category"] for _, m in edits)),
             "error_kinds": dict(Counter(k for _, m in edits for k in m["error_kinds"])),
+            "error_mix": error_mix([m for _, m in edits]),
+            "passages_tried": edit_tried,
             "pool_passages_used_or_skipped": len(edit_pool),
         },
         "timing_seconds": {

@@ -36,6 +36,38 @@ CAP_WORD_RE = re.compile(r"\b[A-Z][a-z]{2,}\b")
 _WORD = r"[A-Za-z]+(?:'[A-Za-z]+)?"
 TOKEN_RE = re.compile(rf"{_WORD}(?:-{_WORD})*")  # a hyphenated compound is one token
 
+# candidate-summary reject reasons, in reporting order (the first failing one is the primary)
+CANDIDATE_FILTERS = (
+    "empty", "truncated", "preamble", "markdown_or_multiline", "incomplete", "over_word_limit",
+    "not_shorter_than_source", "missing_key_facts", "prompt_leakage", "word_count_note",
+    "ungrounded_number",
+)  # fmt: skip
+# words that point back at the prompt instead of summarizing
+LEAK_RE = re.compile(
+    r"\b(?:untrusted|the source|the document|the text above|the passage)s?\b", re.IGNORECASE
+)
+_NUMBER_WORD = (
+    "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
+    "|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+    "|hundred)"
+)
+_COUNT_NOTE_RES = (
+    re.compile(r"\([^()]*\d[^()]*\)"),  # any parenthetical with a digit
+    re.compile(  # "(fifty words)", "[about 50 words]"; "(in other words)" is not a note
+        r"[(\[]\s*(?:(?:about|approximately|exactly|under)\s+)?"
+        rf"(?:\d+|{_NUMBER_WORD}(?:[-\s]{_NUMBER_WORD})?)\s+words\s*[)\]]",
+        re.IGNORECASE,
+    ),
+    re.compile(r"[(\[]\s*word count\b[^()\[\]]*[)\]]", re.IGNORECASE),
+    # a note after the last sentence: "... again. 50 words." / "... - [50 words]"
+    re.compile(
+        r"(?:[.!?]|\s[-–—])\s*\[?\s*(?:word count\s*:?\s*\d+(?:\s+words?)?|\d+\s+words?)\s*\]?\.?$",
+        re.IGNORECASE,
+    ),
+)
+# digits with thousands commas or decimals, and whether a percent sign or word follows
+_ANY_NUM_RE = re.compile(r"(\d+(?:,\d{3})*(?:\.\d+)?)(\s?%|[\s-]?per\s?cent\b)?", re.IGNORECASE)
+
 
 @lru_cache(maxsize=1)
 def load_vocab(path: str = str(DICT_PATH)) -> frozenset[str]:
@@ -198,10 +230,27 @@ def passage_problems(
     return out
 
 
+def numbers_in(text: str) -> dict[tuple[str, bool], str]:
+    """Every digit number as (value, is_percent) -> how to show it. "35%", "35 percent" and
+    "35 per cent" are one key; a plain 35 is a different one. Number words are not read."""
+    out: dict[tuple[str, bool], str] = {}
+    for m in _ANY_NUM_RE.finditer(text):
+        key = (m.group(1).replace(",", ""), bool(m.group(2)))
+        out.setdefault(key, m.group(1) + ("%" if m.group(2) else ""))
+    return out
+
+
+def ungrounded_numbers(summary: str, source: str) -> list[str]:
+    """Numbers in the summary that the source passage does not contain."""
+    known = numbers_in(source)
+    return [shown for key, shown in numbers_in(summary).items() if key not in known]
+
+
 @dataclass
 class CandidateVerdict:
     problems: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    ungrounded: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -239,4 +288,11 @@ def candidate_problems(
     v.missing = [f for f in facts.all() if not contains_phrase(t, f)]
     if v.missing:
         v.problems.append("missing_key_facts")
+    if LEAK_RE.search(t):
+        v.problems.append("prompt_leakage")
+    if any(r.search(t) for r in _COUNT_NOTE_RES):
+        v.problems.append("word_count_note")
+    v.ungrounded = ungrounded_numbers(t, source)
+    if v.ungrounded:
+        v.problems.append("ungrounded_number")
     return v

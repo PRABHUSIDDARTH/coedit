@@ -21,11 +21,16 @@ from __future__ import annotations
 import itertools
 import random
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 import data_filters as F
 
 ERROR_KINDS = ("typo", "agreement", "doubled", "tense")
+# Typo and doubled-word sites exist in almost every passage; agreement and tense sites are scarce,
+# so they are weighted up and taken whenever a window offers one.
+KIND_WEIGHTS = {"typo": 2, "agreement": 3, "doubled": 2, "tense": 3}
+TYPO_CAP = 0.5  # largest share of a build's injected errors (style edits not counted)
 MIN_GAP = 25  # characters between two injected spans, so their context windows stay apart
 
 # --------------------------------------------------------------------------- data
@@ -236,24 +241,121 @@ def find_tense(clean: str, rng: random.Random, vocab: frozenset[str]) -> list[Si
     return out
 
 
-_STYLE = (
-    (re.compile(r"\bbecause\b(?! of)", re.IGNORECASE), "due to the fact that"),
-    (re.compile(r"(?<=\bto )use\b(?! of)"), "utilize"),
-    (re.compile(r"(?<=\bto )start\b"), "commence"),
-    (re.compile(r"\bbefore\b(?= (?:the|a|an) )", re.IGNORECASE), "prior to"),
-    (re.compile(r"\bafter\b(?= (?:the|a|an) )", re.IGNORECASE), "subsequent to"),
-    (re.compile(r"\bnow\b(?! that)", re.IGNORECASE), "at this point in time"),
-    (re.compile(r"\bmany\b(?= [a-z]+s\b)", re.IGNORECASE), "a large number of"),
-    (re.compile(r"\bevery day\b", re.IGNORECASE), "on a daily basis"),
-    (re.compile(r"\b(?:every|each) week\b", re.IGNORECASE), "on a weekly basis"),
-    (re.compile(r"\b(?:every|each) month\b", re.IGNORECASE), "on a monthly basis"),
-)  # fmt: skip
+# Optional style edits: concise phrase -> wordy phrase. Each rule also names the contexts it must
+# NOT touch: fixed phrases, phrasal verbs and noun uses where the wordy form changes the meaning
+# or breaks the sentence. `before` is matched against the sentence up to the match, `after`
+# against the text that follows it. Rules lean to skipping: a missed site costs nothing.
+
+
+def _words_before(words: str) -> str:
+    """Pattern: the word right before the match is one of `words`."""
+    return rf"\b(?:{words})\s+$"
+
+
+@dataclass(frozen=True)
+class StyleRule:
+    pattern: re.Pattern[str]
+    wordy: str
+    before: str | None = None
+    after: str | None = None
+
+    def allowed(self, clean: str, m: re.Match[str]) -> bool:
+        prefix = re.split(r"[.!?]\s+", clean[: m.start()])[-1]
+        if self.before and re.search(self.before, prefix, re.IGNORECASE):
+            return False
+        return not (self.after and re.match(self.after, clean[m.end() :], re.IGNORECASE))
+
+
+# "every day / week / month" only as an adverb: not "every day of the week", "once every month",
+# "every month's issue" or "Every day brings"
+_ADVERB_ONLY_BEFORE = _words_before(
+    "and|or|of|for|in|on|with|at|throughout|from|to|by|since|until|till|during|once|twice"
+    "|times|time|than|as|about"
+)
+_ADVERB_ONLY_AFTER = (
+    r"(?!\s*(?:[.,;:!?]|$)|\s+(?:to|and|or|but|for|at|in|before|after|so|with|during|because"
+    r"|until|from|on)\b)|\s*,?\s*(?:and|or)\s+(?:every|each)\b"
+)
+
+
+def _rule(
+    pattern: str,
+    wordy: str,
+    before: str | None = None,
+    after: str | None = None,
+    flags: int = re.IGNORECASE,
+) -> StyleRule:
+    return StyleRule(re.compile(pattern, flags), wordy, before, after)
+
+
+_STYLE_RULES = (
+    _rule(r"\bbecause\b(?! of)", "due to the fact that", before=_words_before("just")),
+    _rule(
+        r"(?<=\bto )use\b(?! of)",
+        "utilize",
+        # "put the room to use" is the noun; "according to use" too
+        before=r"\b(?:put|puts|putting)\b.*\bto\s+$|\b(?:back|according|due|thanks)\s+to\s+$",
+        after=r"\s+up\b",
+        flags=0,
+    ),
+    _rule(
+        r"(?<=\bto )start\b",
+        "commence",
+        after=r"\s+(?:with|off|up|out|over|from)\b",
+        flags=0,
+    ),
+    _rule(
+        r"\bbefore\b(?= (?:the|a|an) )",
+        "prior to",
+        # "before the council" means in front of, not earlier than
+        after=r"\s+(?:the|a|an)\s+(?:live\s+)?(?:fact|court|council|committee|board|judge"
+        r"|audience|crowd|camera)\b",
+    ),
+    _rule(
+        r"\bafter\b(?= (?:the|a|an) )",
+        "subsequent to",
+        # phrasal verbs (look after, take after), "named after", "one after the other"
+        before=_words_before(
+            "look|looks|looked|looking|take|takes|took|taking|taken|run|runs|ran|running|chase"
+            "|chases|chased|chasing|go|goes|went|going|gone|ask|asks|asked|asking|sought|seek"
+            "|seeks|up|one|well"
+        )
+        + r"|\b(?:name|names|named|naming|model|models|modelled|modeled)\b.*$",
+        after=r"\s+(?:a\s+(?:while|bit|moment)|the\s+(?:fact|other))\b",
+    ),
+    _rule(
+        r"\bmany\b(?= [a-z]+s\b)",
+        "a large number of",
+        # "how many", "so many", "as many as", "the many ...", "a great many"
+        before=_words_before(
+            "how|so|too|as|very|not|great|good|a|the|its|their|our|his|her|my|your|these|those"
+            "|this|that|whose"
+        ),
+        after=r"\s+(?:as|thanks|ways)\b",
+    ),
+    _rule(r"\bevery day\b(?!'s)", "on a daily basis", _ADVERB_ONLY_BEFORE, _ADVERB_ONLY_AFTER),
+    _rule(
+        r"\b(?:every|each) week\b(?!'s)",
+        "on a weekly basis",
+        _ADVERB_ONLY_BEFORE,
+        _ADVERB_ONLY_AFTER,
+    ),
+    _rule(
+        r"\b(?:every|each) month\b(?!'s)",
+        "on a monthly basis",
+        _ADVERB_ONLY_BEFORE,
+        _ADVERB_ONLY_AFTER,
+    ),
+)
 
 
 def find_style(clean: str, rng: random.Random, vocab: frozenset[str]) -> list[Site]:
     out = []
-    for pat, wordy in _STYLE:
-        for m in pat.finditer(clean):
+    for rule in _STYLE_RULES:
+        for m in rule.pattern.finditer(clean):
+            if not rule.allowed(clean, m):
+                continue
+            wordy = rule.wordy
             rep = wordy[0].upper() + wordy[1:] if m.group(0)[0].isupper() else wordy
             out.append(
                 Site(
@@ -284,14 +386,38 @@ def _far(a: Site, b: Site) -> bool:
     return a.end + MIN_GAP <= b.start or b.end + MIN_GAP <= a.start
 
 
+def weighted_kinds(rng: random.Random) -> list[str]:
+    """All error kinds in a random order; a higher KIND_WEIGHTS entry tends to come earlier
+    (weighted sampling without replacement: sort by u ** (1 / weight))."""
+    return sorted(ERROR_KINDS, key=lambda k: rng.random() ** (1 / KIND_WEIGHTS[k]), reverse=True)
+
+
+def max_typos(counts: Counter[str], n_errors: int) -> int:
+    """How many typos the next example (with `n_errors` errors) may add so that typos stay at or
+    below TYPO_CAP of all injected errors so far. Holding after every example, it holds at the
+    end of the build."""
+    total = sum(counts[k] for k in ERROR_KINDS) + n_errors
+    return max(0, min(n_errors, int(TYPO_CAP * total) - counts["typo"]))
+
+
 def plan_sites(
-    clean: str, kinds: list[str], rng: random.Random, vocab: frozenset[str]
+    clean: str,
+    kinds: list[str],
+    rng: random.Random,
+    vocab: frozenset[str],
+    typo_limit: int | None = None,
 ) -> list[Site] | None:
-    """Pick one site per requested kind (error kinds fall back to another error kind when the
-    text has no site of that kind; `style` never falls back). None if a site cannot be found."""
+    """Pick one site per requested kind (error kinds fall back to another error kind, in weighted
+    random order, when the text has no site of that kind; `style` never falls back). At most
+    `typo_limit` typos are chosen. None if a site cannot be found."""
     chosen: list[Site] = []
     for kind in kinds:
-        order = [kind] if kind == "style" else [kind, *(k for k in ERROR_KINDS if k != kind)]
+        if kind == "style":
+            order = [kind]
+        else:
+            order = [kind, *(k for k in weighted_kinds(rng) if k != kind)]
+            if typo_limit is not None and sum(c.kind == "typo" for c in chosen) >= typo_limit:
+                order = [k for k in order if k != "typo"]
         for k in order:
             cands = [s for s in FINDERS[k](clean, rng, vocab) if all(_far(s, c) for c in chosen)]
             if cands:
