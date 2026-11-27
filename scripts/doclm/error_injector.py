@@ -23,6 +23,8 @@ import random
 import re
 from dataclasses import dataclass
 
+import data_filters as F
+
 ERROR_KINDS = ("typo", "agreement", "doubled", "tense")
 MIN_GAP = 25  # characters between two injected spans, so their context windows stay apart
 
@@ -87,7 +89,7 @@ def _typo_of(word: str, vocab: frozenset[str], rng: random.Random) -> str | None
             if not near:
                 continue
             t = word[:i] + rng.choice(near) + word[i + 1 :]
-        if t != word and t not in vocab and len(t) >= 4:
+        if t != word and t not in vocab and t not in F.extra_words() and len(t) >= 4:
             return t
     return None
 

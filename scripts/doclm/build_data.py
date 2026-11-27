@@ -358,6 +358,12 @@ def reject_table(logs: list[dict[str, Any]]) -> dict[str, Any]:
         "passages_with_no_passing_candidate": sum(
             all(c["problems"] for c in log["candidates"]) for log in logs
         ),
+        # a candidate passed every filter, but no filter-passing candidate scored 1.0
+        "passages_dropped_only_by_scorer_gate": sum(
+            any(not c["problems"] for c in log["candidates"])
+            and not any(not c["problems"] and c["scorer_pass"] for c in log["candidates"])
+            for log in logs
+        ),
         "passages": len(logs),
     }
 

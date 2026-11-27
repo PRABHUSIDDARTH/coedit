@@ -128,11 +128,16 @@ class FactTests(unittest.TestCase):
         logs = [
             {
                 "candidates": [
-                    {"problems": ["over_word_limit", "missing_key_facts"]},
-                    {"problems": []},
+                    {"problems": ["over_word_limit", "missing_key_facts"], "scorer_pass": False},
+                    {"problems": [], "scorer_pass": True},
                 ]
             },
-            {"candidates": [{"problems": ["missing_key_facts"]}, {"problems": ["empty"]}]},
+            {
+                "candidates": [
+                    {"problems": ["missing_key_facts"], "scorer_pass": False},
+                    {"problems": ["empty"], "scorer_pass": False},
+                ]
+            },
         ]
         t = B.reject_table(logs)
         self.assertEqual((t["candidates"], t["rejected"]), (4, 3))
@@ -246,6 +251,14 @@ class SummarizeScorerGateTests(unittest.TestCase):
         self.assertEqual(log["dropped"], "no_candidate_passes_filters_and_scorer")
         self.assertNotIn("chosen_k", log)
 
+    def test_report_counts_passages_dropped_only_by_the_scorer_gate(self) -> None:
+        _, scorer_only = self.run_gate(("First", "Second", "Fourth"))  # filter passes all fail it
+        _, kept = self.run_gate(("First",))
+        no_filter_pass = {"candidates": [{"problems": ["missing_key_facts"], "scorer_pass": False}]}
+        table = B.reject_table([scorer_only, kept, no_filter_pass])
+        self.assertEqual(table["passages_dropped_only_by_scorer_gate"], 1)
+        self.assertEqual(table["passages_with_no_passing_candidate"], 1)
+
     def test_meta_filters_record_the_scorer_result_per_candidate(self) -> None:
         _, log = self.run_gate(("First",))
         meta = B.summarize_filters(log)
@@ -289,18 +302,59 @@ class ExtraWordListTests(unittest.TestCase):
         for w in ("wellnes", "pre-booked", "birders"):  # no plural is added for a listed word
             self.assertTrue(self.spelling_fails(f"The town has a {w} here."), w)
 
-    def test_injector_word_check_does_not_use_the_list(self) -> None:
-        """'border' -> 'birder' (neighbour key) must stay a possible typo, although the passage
-        filter accepts 'birder'."""
+    def produced_typos(self, source: str) -> set[str]:
+        """Every typo the injector makes of `source` when `source` is its only dictionary word."""
+        return {
+            site.corrupted
+            for seed in range(300)
+            for site in E.find_typos(f"The {source} is here.", rng(seed), frozenset({source}))
+        }
+
+    def test_injector_never_emits_a_listed_word_as_a_typo(self) -> None:
+        for source, listed in (
+            ("border", "birder"),
+            ("chafe", "cafe"),
+            ("chafes", "cafes"),
+            ("throve", "trove"),
+        ):
+            with mock.patch.object(F, "extra_words", return_value=frozenset()):
+                self.assertIn(listed, self.produced_typos(source))  # reachable by the rules
+            produced = self.produced_typos(source)
+            self.assertNotIn(listed, produced)
+            self.assertTrue(produced, source)  # other typos of the same word remain
+
+    def test_injector_also_still_rejects_system_dictionary_words(self) -> None:
+        vocab = frozenset({"border", "boder"})
         produced = {
             site.corrupted
             for seed in range(300)
-            for site in E.find_typos("The border is here.", rng(seed), frozenset({"border"}))
+            for site in E.find_typos("The border is here.", rng(seed), vocab)
         }
-        self.assertIn("birder", produced)
+        self.assertNotIn("boder", produced)
+        self.assertNotIn("birder", produced)
+
+    def test_excerpt_check_accepts_listed_words_like_the_passage_check(self) -> None:
+        for w in self.WORDS:
+            text = f"The town has a {w} here."
+            self.assertNotIn("unknown_word", F.clean_text_problems(text, self.VOCAB), w)
+        for w in ("wellnes", "birders"):
+            text = f"The town has a {w} here."
+            self.assertIn("unknown_word", F.clean_text_problems(text, self.VOCAB), w)
+
+    def test_suggest_edits_window_with_listed_words_builds_an_example(self) -> None:
+        sentence = "The town has a new cafe here and it is very new and it is here."
+        passage = {
+            "passage_id": "p0",
+            "topic": "t",
+            "generation": {},
+            "text": " ".join([sentence] * 4),
+        }
+        built = B.build_edit_example(passage, "none", 1, rng(0), self.VOCAB | {"and"}, "run-x")
+        self.assertIsNotNone(built)
+        self.assertIn("cafe", built[0].input["document"])
 
     @unittest.skipUnless(HAVE_DICT, "system word list not present")
-    def test_the_vocabulary_given_to_the_injector_lacks_the_list(self) -> None:
+    def test_the_list_is_not_merged_into_the_system_vocabulary(self) -> None:
         F.passage_problems("The wellness trove is here.", [], F.load_vocab(), F.common_words())
         self.assertEqual(sorted(set(self.WORDS) & F.load_vocab()), [])
 

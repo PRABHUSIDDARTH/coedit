@@ -56,8 +56,9 @@ def common_words(path: str = str(DICT_PATH)) -> frozenset[str]:
 
 @lru_cache(maxsize=1)
 def extra_words() -> frozenset[str]:
-    """Hand-listed words for the PASSAGE spelling filter only. Deliberately not part of load_vocab:
-    that set is also the error injector's "is this a word" check."""
+    """Hand-listed words: accepted by clean_text_problems (passages and suggest_edits windows) and
+    never emitted by the error injector as a typo. Not merged into load_vocab, which also decides
+    which words the injector may corrupt."""
     return frozenset(EXTRA_WORDS_PATH.read_text(encoding="utf-8").lower().split())
 
 
@@ -98,7 +99,8 @@ def clean_text_problems(
     text: str, vocab: frozenset[str], names: frozenset[str] = frozenset()
 ) -> list[str]:
     """Reasons `text` is not safe to use as gold-clean text. Empty list = clean as far as code can
-    tell. This catches spelling and formatting only: grammar is NOT verified."""
+    tell. This catches spelling and formatting only: grammar is NOT verified. Used for passages
+    and for suggest_edits windows."""
     out: list[str] = []
     if not text.strip():
         return ["empty"]
@@ -121,7 +123,8 @@ def clean_text_problems(
     if not text[:1].isupper():
         out.append("no_capital_start")
     # spelling: lower-case words (and sentence-initial words) must be in the dictionary
-    if unknown_words(text, vocab, names):
+    # extra words go in with `names`: matched as listed (any case), with no plural fallback
+    if unknown_words(text, vocab, names | extra_words()):
         out.append("unknown_word")
     return out
 
@@ -185,8 +188,7 @@ def passage_problems(
     names: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Passage-level filters: clean text, requested facts present, not too many key facts."""
-    # extra words go in with `names`: matched as listed (any case), with no plural fallback
-    out = clean_text_problems(passage, vocab, names | extra_words())
+    out = clean_text_problems(passage, vocab, names)
     if not 70 <= _words(passage) <= 230:
         out.append("length_out_of_range")
     if any(p not in passage for p in phrases):

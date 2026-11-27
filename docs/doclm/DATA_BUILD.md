@@ -88,9 +88,8 @@ so any mismatch with it (length, register, structure) is unmeasured.
    (weights 1:2:1 for 1, 2, 3), error kinds rotated, with a fallback to another kind when the text has no site for the wanted one.
 3. Error kinds, each producing an exact inverse edit:
    - **typo**: a lower-case dictionary word of 5 to 12 letters becomes a non-word (swap, drop, double, neighbouring key). The result
-     must not be in the system word lists (so `from` to `form` cannot happen). Those lists are the only vocabulary used: the
-     extra list in section 7 is not consulted, so a listed word can come out as a "typo" (`border` to `birder`,
-     `chafe` to `cafe`, `throve` to `trove`).
+     must not be in the system word lists **or** in `data_wordlist_extra.txt` (section 7), so `from` to `form` and `border` to
+     `birder` cannot happen. Only words in the system lists are chosen to be corrupted.
    - **agreement**: only unambiguous subjects: `They/We are|were|have|do` to singular forms; `He/She/It is|has|does` to plural forms;
      `I am` to `I is`; `these|those|several|both|many <noun>s are|were|have|do` and `this|each|every <noun> is|was|has|does`, with
      collective and irregular nouns excluded. `She was` to `She were` is never produced (subjunctive).
@@ -131,8 +130,10 @@ make the gold wrong. Expect some of that until a human reads them.
    by the seeded RNG (not "first", so sample 0 is not favoured). Every candidate is scored, and the result is logged as
    `scorer_pass` (`meta: filters.candidates`, `summarize.candidates.jsonl`). If no candidate meets both conditions, the
    passage is dropped (`no_candidate_passes_filters_and_scorer`).
-6. Passages with no passing candidate are dropped and counted. Reject counts by reason are in `report.json`; they cover
-   the step 4 filters only.
+6. Passages with no passing candidate are dropped and counted. In `report.json: summarize_rejects`, the reject counts by
+   reason and `passages_with_no_passing_candidate` cover the step 4 filters only.
+   `passages_dropped_only_by_scorer_gate` counts the other drops: at least one candidate passed the filters, but none of
+   those scored 1.0 at step 5. The two passage counts do not overlap.
 
 Strictness choice to review: names and dates must be retained in full (a summary that says `Ortiz` for `Maya Ortiz`, or omits the
 year, is rejected). That lowers yield but keeps the labels unambiguous.
@@ -148,11 +149,11 @@ it is listed whole, or if each of its checked parts is listed (lower-case parts,
 otherwise the whole compound is the unknown word. The system lists have no hyphenated entries, so in practice the parts
 decide. `data_filters.unknown_words` returns every miss in a text.
 
-Hand-added words are in `scripts/doclm/data_wordlist_extra.txt`. Only the passage filter (`passage_problems`) reads it, ignoring
-case, and a word must match as listed (no plural fallback; a possessive of a listed word passes). It is **not** used by the
-suggest_edits window check (section 5, step 1), so a window containing one of these words is still rejected unless the system
-lists know it, and it is not used by the error injector (section 5, step 3). No prefixes have been added: `pre-owned` and
-`pre-purchase` are listed as whole words.
+Hand-added words are in `scripts/doclm/data_wordlist_extra.txt`. `clean_text_problems` reads it, so the passage filter and the
+suggest_edits window check (section 5, step 1) treat it the same way: case is ignored, and a word must match as listed (no
+plural fallback; a possessive of a listed word passes). The error injector also reads it, only to refuse a typo that would
+produce a listed word (section 5, step 3). No prefixes have been added: `pre-owned` and `pre-purchase` are listed as whole
+words.
 
 ## 8. Overlap guard
 
