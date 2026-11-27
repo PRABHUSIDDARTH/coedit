@@ -72,7 +72,11 @@ Genres (one per passage, seeded): a short news item; an explanatory paragraph; a
 newsletter; a short blog-style paragraph; a description of a local service.
 Each passage prompt also asks for four facts, drawn from fixed pools by the seed: a person (20 first names x 20 surnames), a date
 (`Month D, YYYY`, 2018 to 2024), a count (12 to 480) and a percentage (5 to 90), written exactly like that. The model writes the
-passage; code then checks the four facts are present verbatim. Passages are greedy-decoded, one paragraph of about 130 words.
+passage; code then checks the four facts are present verbatim. About half of the passages (seeded,
+`data_topics.ANCHOR_SHARE`) are also asked to make the second sentence start with `Last year,`, `Last summer,`,
+`Last spring,`, `Last month,` or `Last week,` and stay entirely in the simple past, so tense errors have a site.
+The anchor is not a required fact: a passage that ignores it is not rejected. `passages.jsonl` records the request
+(`tense_anchor_requested`) and `report.json: passages.tense_anchor` the outcome. Passages are greedy-decoded, one paragraph of about 130 words.
 Both tasks draw on the same pool, one passage per example, and no passage feeds both tasks: the passages that pass the filters
 alternate between the two tasks (the first dry run let summarize consume the whole pool and left suggest_edits empty).
 
@@ -82,10 +86,16 @@ so any mismatch with it (length, register, structure) is unmeasured.
 ## 5. suggest_edits (programmatic labels; the model writes only the clean source text)
 
 1. Take a passage that passes the passage filters (section 7). Choose a window of 3 to 6 consecutive sentences (40 to 150 words).
-   The window must pass `clean_text_problems`.
+   A window may not open with `He`, `She`, `They`, `It`, `This`, `That`, `These`, `Those` or `There` (including `It's`
+   and the like): its antecedent would be cut off. Windows starting at the passage's first sentence are tried before all
+   others, in seeded order, at most 10 windows per passage. The window must pass `clean_text_problems`.
 2. Category (seeded shuffle, n = 30 gives 9 / 7 / 14): **none** (about 30%: document unchanged, gold `{"changes": []}`);
    **errors + one optional style edit** (about one third of the rest); **errors** (the remainder). 1 to 3 injected errors
-   (weights 1:2:1 for 1, 2, 3), error kinds rotated, with a fallback to another kind when the text has no site for the wanted one.
+   (weights 1:2:1 for 1, 2, 3), of distinct kinds drawn by weight (`KIND_WEIGHTS`: typo 2, agreement 3, doubled 2,
+   tense 3), with a fallback to another kind, again in weighted random order, when the text has no site for the wanted one.
+   **Typo cap:** typos are at most 50% of the injected errors in a build (`TYPO_CAP`; optional style edits are not counted).
+   The limit is applied after every kept example, so it also holds for the finished build; a window that offers only typos
+   over the limit is skipped. `report.json: suggest_edits.error_mix` gives the achieved counts and shares.
 3. Error kinds, each producing an exact inverse edit:
    - **typo**: a lower-case dictionary word of 5 to 12 letters becomes a non-word (swap, drop, double, neighbouring key). The result
      must not be in the system word lists **or** in `data_wordlist_extra.txt` (section 7), so `from` to `form` and `border` to
@@ -96,9 +106,14 @@ so any mismatch with it (length, register, structure) is unmeasured.
    - **doubled**: a word is written twice (`had`, `that`, `is`, `very` and similar legitimate doubles are skipped).
    - **tense**: only in sentences with an explicit past anchor (`yesterday`, `last year`, `3 years ago`, `in 2019`) and no
      present/future marker; `was/were` become `is/are`, a plain past verb becomes `will <base>` (wrong for any subject, so no second error).
-   - **style** (optional, restraint): a concise phrase becomes a wordy one (`because`, `to use`, `to start`, `before the`, `after the`, `now`, `many <plural>`, `every day`, `every|each week|month`);
+   - **style** (optional, restraint): a concise phrase becomes a wordy one (`because`, `to use`, `to start`, `before the`, `after the`, `many <plural>`, `every day`, `every|each week|month`; there is
+     no `now` rule);
      gold reverts it, stored in `reference.changes` with its index in `checks.optional_edits`. The scorer never penalises skipping it
-     and never counts a targeted change there as spurious.
+     and never counts a targeted change there as spurious. Each rule skips contexts where the wordy form would break a fixed
+     phrase (`error_injector._STYLE_RULES`): `just because`; `put ... to use`, `to use up`; `to start with|off|up|out|over|from`;
+     `before the council|court|audience|...`; `look|take|run|go|ask after`, `named after`, `after a while`, `one after the other`;
+     `how|so|too|as|the|their ... many`, `many thanks`, `many ways`, `many as`; and `every day|week|month` unless used as an
+     adverb (not `every day of the week`, `once every month`, `Every day brings`).
 4. `original` is the corrupted token, widened by up to 3 neighbouring words until it occurs **exactly once** in the document
    (`scoring._find_span` takes the first match). `replacement` is the matching clean text. `location` is `sentence N`.
 5. **Gates, all required to keep an example:** `original` found and unique; applying every gold change reproduces the clean window
@@ -122,7 +137,12 @@ make the gold wrong. Expect some of that until a human reads them.
    `empty`, `truncated` (completion tokens reached the cap; the server always reports `stop`), `preamble` (`scoring.PREAMBLE`),
    `markdown_or_multiline`, `incomplete` (`scoring._complete`), `over_word_limit` (**strict**: no 25% grace, unlike the scorer),
    `not_shorter_than_source`, `missing_key_facts` (every extracted date, number and name must appear, matched with
-   `scoring.contains_phrase`, so `14 March` equals `March 14` and `35%` equals `35 percent`, as at evaluation).
+   `scoring.contains_phrase`, so `14 March` equals `March 14` and `35%` equals `35 percent`, as at evaluation),
+   `prompt_leakage` (contains `untrusted`, `the source`, `the document`, `the text above` or `the passage`; whole words,
+   plural included, any case), `word_count_note` (any parenthetical containing a digit, a note such as `(fifty words)` or
+   `[50 words]`, or a trailing `50 words` / `Word count: 50` after the last sentence), `ungrounded_number` (a digit number
+   that is not in the source passage; `35%`, `35 percent` and `35 per cent` are equal, but a plain `35` differs from them;
+   thousands commas are ignored; **numbers written as words are not checked**).
    **Known scorer limitation:** the filter intentionally matches the scorer. The scorer fails possessives of some surnames
    (`Moreau's` does not match `Moreau`, while `Ortiz's` matches `Ortiz`), short months (`Feb 2` does not match `February 2`)
    and `per cent` (it does not match `percent` or `%`). This is handled separately from the data build.
@@ -131,7 +151,8 @@ make the gold wrong. Expect some of that until a human reads them.
    `scorer_pass` (`meta: filters.candidates`, `summarize.candidates.jsonl`). If no candidate meets both conditions, the
    passage is dropped (`no_candidate_passes_filters_and_scorer`).
 6. Passages with no passing candidate are dropped and counted. In `report.json: summarize_rejects`, the reject counts by
-   reason and `passages_with_no_passing_candidate` cover the step 4 filters only.
+   reason and `passages_with_no_passing_candidate` cover the step 4 filters only. The non-exclusive table lists every
+   filter, including those that never fired.
    `passages_dropped_only_by_scorer_gate` counts the other drops: at least one candidate passed the filters, but none of
    those scored 1.0 at step 5. The two passage counts do not overlap.
 
@@ -154,6 +175,13 @@ suggest_edits window check (section 5, step 1) treat it the same way: case is ig
 plural fallback; a possessive of a listed word passes). The error injector also reads it, only to refuse a typo that would
 produce a listed word (section 5, step 3). No prefixes have been added: `pre-owned` and `pre-purchase` are listed as whole
 words.
+
+## 7a. Review sheet
+
+`scripts/doclm/export_review_sheet.py` writes a CSV (`id, task, document, model_output_or_gold, key_facts, verdict, note`;
+the last two blank) from `train.jsonl` and `train.meta.jsonl` (`--dir`), or from files named with `--train` and `--meta`.
+`build_data.py` currently writes `train.dryrun.jsonl` and `train.dryrun.meta.jsonl`, so a dry run needs the second form.
+It refuses any held-out file name and any record whose split is not `train`.
 
 ## 8. Overlap guard
 
