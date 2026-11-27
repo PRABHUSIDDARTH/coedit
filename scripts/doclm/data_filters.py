@@ -20,6 +20,7 @@ from scoring import PREAMBLE, _complete, _words, contains_phrase
 
 DICT_PATH = Path("/usr/share/dict/words")
 DICT_EXTRA = (Path("/usr/share/dict/british-english"),)  # system lists; British spellings occur
+EXTRA_WORDS_PATH = Path(__file__).resolve().parent / "data_wordlist_extra.txt"
 MAX_FACTS = 8  # a passage with more key facts than this cannot be summarized within the limits
 
 _MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
@@ -32,7 +33,8 @@ DATE_RE = re.compile(
 NUM_RE = re.compile(r"(?<![\w.])\$?\d[\d,]*(?:\.\d+)?(?:\s?(?:%|percent|per cent))?")
 CAP_SEQ_RE = re.compile(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b")
 CAP_WORD_RE = re.compile(r"\b[A-Z][a-z]{2,}\b")
-TOKEN_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+_WORD = r"[A-Za-z]+(?:'[A-Za-z]+)?"
+TOKEN_RE = re.compile(rf"{_WORD}(?:-{_WORD})*")  # a hyphenated compound is one token
 
 
 @lru_cache(maxsize=1)
@@ -52,6 +54,13 @@ def common_words(path: str = str(DICT_PATH)) -> frozenset[str]:
     return frozenset(w for w in words if w == w.lower())
 
 
+@lru_cache(maxsize=1)
+def extra_words() -> frozenset[str]:
+    """Hand-listed words for the PASSAGE spelling filter only. Deliberately not part of load_vocab:
+    that set is also the error injector's "is this a word" check."""
+    return frozenset(EXTRA_WORDS_PATH.read_text(encoding="utf-8").lower().split())
+
+
 def normalize_quotes(text: str) -> str:
     return text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').strip()
 
@@ -63,6 +72,26 @@ def _known(word: str, vocab: frozenset[str], names: frozenset[str] = frozenset()
         ok = suffix in {"s", "t", "re", "ve", "ll", "d", "m"}
         return w in vocab or (ok and (base in vocab or base in names))
     return w in vocab or w in names or (w.endswith("s") and w[:-1] in vocab)
+
+
+def unknown_words(
+    text: str, vocab: frozenset[str], names: frozenset[str] = frozenset()
+) -> list[str]:
+    """Spelling misses in text order. Lower-case and sentence-initial words are checked. A
+    hyphenated compound passes if it is listed whole or if every checked part is listed;
+    otherwise the whole compound is reported, never a fragment of it."""
+    out: list[str] = []
+    for m in TOKEN_RE.finditer(text):
+        w = m.group(0)
+        if _known(w, vocab, names):
+            continue
+        start_of_sentence = m.start() == 0 or text[: m.start()].rstrip().endswith((".", "!", "?"))
+        if any(
+            (part[0].islower() or (i == 0 and start_of_sentence)) and not _known(part, vocab, names)
+            for i, part in enumerate(w.split("-"))
+        ):
+            out.append(w)
+    return out
 
 
 def clean_text_problems(
@@ -92,12 +121,8 @@ def clean_text_problems(
     if not text[:1].isupper():
         out.append("no_capital_start")
     # spelling: lower-case words (and sentence-initial words) must be in the dictionary
-    for m in TOKEN_RE.finditer(text):
-        w = m.group(0)
-        start_of_sentence = m.start() == 0 or text[: m.start()].rstrip().endswith((".", "!", "?"))
-        if (w[0].islower() or start_of_sentence) and not _known(w, vocab, names):
-            out.append("unknown_word")
-            break
+    if unknown_words(text, vocab, names):
+        out.append("unknown_word")
     return out
 
 
@@ -160,7 +185,8 @@ def passage_problems(
     names: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Passage-level filters: clean text, requested facts present, not too many key facts."""
-    out = clean_text_problems(passage, vocab, names)
+    # extra words go in with `names`: matched as listed (any case), with no plural fallback
+    out = clean_text_problems(passage, vocab, names | extra_words())
     if not 70 <= _words(passage) <= 230:
         out.append("length_out_of_range")
     if any(p not in passage for p in phrases):

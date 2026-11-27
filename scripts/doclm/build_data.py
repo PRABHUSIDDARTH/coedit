@@ -297,18 +297,21 @@ def summarize_example(
                 "seconds": round(reply.seconds, 2),
                 "problems": v.problems,
                 "missing_facts": v.missing,
+                # the evaluation's own scorer, asked about every candidate (kept one needs 1.0)
+                "scorer_pass": score_example(probe, reply.text.strip()).total == 1.0,
             }
         )
-    passing = [c for c in cands if not c["problems"]]
+    eligible = [c for c in cands if not c["problems"] and c["scorer_pass"]]
     log = {
         "passage_id": passage["passage_id"],
         "max_words": max_words,
         "key_facts": list(facts.all()),
         "candidates": cands,
     }
-    if not passing:
+    if not eligible:
+        log["dropped"] = "no_candidate_passes_filters_and_scorer"
         return None, log
-    chosen = rng.choice(passing)  # deterministic given --seed; not "first" so k=0 is not favoured
+    chosen = rng.choice(eligible)  # deterministic given --seed; not "first" so k=0 is not favoured
     ex = Example(
         id=probe.id,
         task="summarize",
@@ -318,13 +321,19 @@ def summarize_example(
         reference={"text": chosen["text"]},
         checks=probe.checks,
     )
-    score = score_example(ex, chosen["text"]).total
     log["chosen_k"] = chosen["k"]
-    log["scorer_total"] = round(score, 4)
-    if score != 1.0:  # the evaluation's own scorer must give the kept reference full marks
-        log["dropped"] = "scorer_total_not_1"
-        return None, log
+    log["scorer_total"] = round(score_example(ex, chosen["text"]).total, 4)
     return ex, log
+
+
+def summarize_filters(log: dict[str, Any]) -> dict[str, Any]:
+    """The `filters` block of a kept summarize example's meta line."""
+    keys = ("k", "seed", "words", "problems", "missing_facts", "scorer_pass")
+    return {
+        "chosen_k": log["chosen_k"],
+        "candidates": [{k: c[k] for k in keys} for c in log["candidates"]],
+        "scorer_total": log["scorer_total"],
+    }
 
 
 # --------------------------------------------------------------------------- reporting
@@ -445,14 +454,7 @@ def main() -> int:
                     "generation": passage["generation"],
                 },
                 "key_facts": list(facts.all()),
-                "filters": {
-                    "chosen_k": log["chosen_k"],
-                    "candidates": [
-                        {k: c[k] for k in ("k", "seed", "words", "problems", "missing_facts")}
-                        for c in log["candidates"]
-                    ],
-                    "scorer_total": log["scorer_total"],
-                },
+                "filters": summarize_filters(log),
             }
             sums.append((ex, ex_meta))
     gen_seconds = time.perf_counter() - t_start
