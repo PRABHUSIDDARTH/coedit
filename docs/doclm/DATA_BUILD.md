@@ -228,3 +228,23 @@ passage filters, windows, error injector, typo cap and gates are those of sectio
 - **Outputs:** `train|dev.jsonl`, `.meta.jsonl`, `.chat.jsonl`, `report.json`, `review_sheet.csv` (100 examples drawn
   from both splits with seed 6; columns `id, task, document, gold, verdict, note`, which `export_review_sheet.py
   --gold-layout --sample N --sample-seed S` also writes), `passages.jsonl`, `config.json` and `SHA256SUMS`.
+
+### v1 outputs (`~/doclm-data/v1/`, outside the repo)
+
+Built at commit `d6b7cbb` with seed 6: 1,200 train and 150 dev examples from 3,901 generated passages (23 near duplicates
+dropped). No stop condition fired, and `check_overlap.py` exited 0 for `train.jsonl` and `dev.jsonl`. The labels have not had a
+human review.
+
+| File | SHA256 |
+|---|---|
+| `config.json` | `6eee39a4259ce49e20ec58878b99b491729560d79b9a0d5478e46daae2cd7502` |
+| `dev.chat.jsonl` | `7949782c86d7dc468a56af43aa4572ef2deb8709e4ed443bc3e534a7bcbec30b` |
+| `dev.jsonl` | `35a29f44faa77b294c8308eeee904129e631ab69c10c0a383744e8b134f72c79` |
+| `dev.meta.jsonl` | `9ebfd2f6e8c43bb60ef84eadc33ada0f6cb38b8e87eff4bc230583dac1424a5f` |
+| `passages.jsonl` | `5dadbedf2bfd95f9e595583e9a883d4e9501f666c35aa7c4766b7883d3386a7f` |
+| `report.json` | `3cac1491d48d881de521d00b831556ccb63138fe8ff2b0ee4b3c30ee2d4a7dc3` |
+| `review_sheet.csv` | `ca64b6d58553e981bd4846eba397d35f87f6e589ec3b219f389e2185409f61a4` |
+| `train.chat.jsonl` | `56c58f4a6b3124e2f5d8df29d11dfc31c4376c8a36543d8ac06bdfed7b315429` |
+| `train.jsonl` | `2a8a62bb89f174d583961b7c75e0b81e9bd44ad9c8bb7c29bfb3c6cbe0a824a1` |
+| `train.meta.jsonl` | `697bff8933d565b3543dc71a798bea8b6e1a40a1db0dc986aeb2ee472a93d0d9` |
+| `SHA256SUMS` | `08317d518f75bf2145d2879d9f53948713a7012afdf5adc75456263db746c57e` |
