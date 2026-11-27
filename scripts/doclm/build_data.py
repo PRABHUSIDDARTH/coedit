@@ -95,6 +95,40 @@ def training_messages(ex: Example) -> list[dict[str, str]]:
 # --------------------------------------------------------------------------- passages
 
 
+def generate_passage(
+    client: Client,
+    passage_id: str,
+    topic: str,
+    genre: str,
+    spec: T.FactSpec,
+    vocab: frozenset[str],
+    common: frozenset[str],
+    names: frozenset[str],
+) -> dict[str, Any]:
+    """One source passage (greedy, so deterministic given the weights) with its filter verdict."""
+    reply = client.chat(T.passage_prompt(topic, genre, spec), PASSAGE_MAX_TOKENS, temperature=0)
+    text = F.normalize_quotes(reply.text)
+    problems = F.passage_problems(text, spec.phrases(), vocab, common, names)
+    if reply.completion_tokens >= PASSAGE_MAX_TOKENS:
+        problems.append("truncated")
+    return {
+        "passage_id": passage_id,
+        "topic": topic,
+        "genre": genre,
+        "requested_facts": spec.phrases(),
+        "tense_anchor_requested": spec.anchor,
+        "text": text,
+        "problems": problems,
+        "generation": {
+            "model": GEN_NAME,
+            "decoding": "greedy",
+            "max_new_tokens": PASSAGE_MAX_TOKENS,
+            "seconds": round(reply.seconds, 2),
+            "completion_tokens": reply.completion_tokens,
+        },
+    }
+
+
 def generate_passages(
     client: Client,
     n: int,
@@ -104,34 +138,11 @@ def generate_passages(
     common: frozenset[str],
     names: frozenset[str],
 ) -> list[dict[str, Any]]:
-    """Greedy generation (deterministic given the weights); every passage is logged with its
-    filter verdict, kept or not."""
-    rows = []
-    for i, (topic, genre, spec) in enumerate(T.passage_plan(n, seed)):
-        reply = client.chat(T.passage_prompt(topic, genre, spec), PASSAGE_MAX_TOKENS, temperature=0)
-        text = F.normalize_quotes(reply.text)
-        problems = F.passage_problems(text, spec.phrases(), vocab, common, names)
-        if reply.completion_tokens >= PASSAGE_MAX_TOKENS:
-            problems.append("truncated")
-        rows.append(
-            {
-                "passage_id": f"{run_id}-p{i:03d}",
-                "topic": topic,
-                "genre": genre,
-                "requested_facts": spec.phrases(),
-                "tense_anchor_requested": spec.anchor,
-                "text": text,
-                "problems": problems,
-                "generation": {
-                    "model": GEN_NAME,
-                    "decoding": "greedy",
-                    "max_new_tokens": PASSAGE_MAX_TOKENS,
-                    "seconds": round(reply.seconds, 2),
-                    "completion_tokens": reply.completion_tokens,
-                },
-            }
-        )
-    return rows
+    """Every passage is logged with its filter verdict, kept or not."""
+    return [
+        generate_passage(client, f"{run_id}-p{i:03d}", topic, genre, spec, vocab, common, names)
+        for i, (topic, genre, spec) in enumerate(T.passage_plan(n, seed))
+    ]
 
 
 def anchor_stats(passages: list[dict[str, Any]], vocab: frozenset[str]) -> dict[str, int]:
@@ -192,11 +203,17 @@ def build_edit_example(
     vocab: frozenset[str],
     run_id: str,
     error_counts: Counter[str] | None = None,
+    drops: Counter[str] | None = None,
 ) -> tuple[Example, dict[str, Any]] | None:
-    """`error_counts` is the build's error kinds so far; when given, the typo cap applies."""
+    """`error_counts` is the build's error kinds so far; when given, the typo cap applies.
+    `drops`, when given, counts every window attempt that was given up, by reason."""
+    drops = Counter() if drops is None else drops
     windows = window_order(passage["text"], rng)[:MAX_WINDOW_ATTEMPTS]
+    if not windows:
+        drops["no_window"] += 1
     for attempt, clean in enumerate(windows):
         if F.clean_text_problems(clean, vocab, NAMES):
+            drops["window_not_clean"] += 1
             continue
         if category == "none":
             build = E.EditBuild(clean, [], [], [])
@@ -207,8 +224,12 @@ def build_edit_example(
                 kinds.append("style")
             limit = None if error_counts is None else E.max_typos(error_counts, n_err)
             sites = E.plan_sites(clean, kinds, rng, vocab, limit)
-            build = E.build_edit(clean, sites) if sites else None
+            if not sites:
+                drops["no_error_or_style_sites"] += 1
+                continue
+            build = E.build_edit(clean, sites)
             if build is None:
+                drops["original_not_unique_or_overlapping"] += 1
                 continue
         ex = Example(
             id=f"docllm-train-edit-{index:04d}",
@@ -221,6 +242,7 @@ def build_edit_example(
         )
         verdict = verify_edit(ex, clean)
         if not verdict["ok"]:
+            drops.update(gate for gate, passed in gate_results(verdict).items() if not passed)
             continue
         meta = {
             "id": ex.id,
@@ -294,6 +316,17 @@ def error_mix(metas: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def gate_results(verdict: dict[str, Any]) -> dict[str, bool]:
+    """Each gate of verify_edit by its reject-count name."""
+    return {
+        "gate_grounded": verdict["grounded"],
+        "gate_original_unique": verdict["original_unique"],
+        "gate_round_trip": verdict["round_trip_equals_clean"],
+        "gate_scorer_self_score": verdict["self_score"] == 1.0,
+        "gate_empty_answer": verdict["empty_answer_ok"],
+    }
+
+
 def verify_edit(ex: Example, clean: str) -> dict[str, Any]:
     """Gold-label gates for suggest_edits. All must hold for the example to be kept."""
     doc = ex.input["document"]
@@ -317,6 +350,7 @@ def verify_edit(ex: Example, clean: str) -> dict[str, Any]:
         "round_trip_equals_clean": round_trip,
         "self_score": round(self_score, 4),
         "empty_answer_score": round(empty_score, 4),
+        "empty_answer_ok": empty_ok,
         "ok": ok,
     }
 

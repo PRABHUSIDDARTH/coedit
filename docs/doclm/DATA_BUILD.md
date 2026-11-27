@@ -1,6 +1,6 @@
 # docLM data build, phase 1 (design)
 
-Status: design plus a dry run of at most 30 examples per task type. **No training has been run, and no example in this
+Status: design, dry runs of at most 30 examples per task type, and a scale build for suggest_edits (section 10). **No training has been run, and no example in this
 build has been human-reviewed.** Dry-run outputs live outside the repo (`~/doclm-data-dryrun/`).
 Code: `scripts/doclm/build_data.py` (CLI), `data_topics.py`, `data_filters.py`, `error_injector.py`;
 tests: `scripts/doclm/tests/test_data_build.py` (model-free, fixed strings).
@@ -192,3 +192,39 @@ It refuses any held-out file name and any record whose split is not `train`.
 
 Start the server as in `RUN_BASELINE.md` step 3 (no `eval_runner.py`, no evaluation), run `build_data.py` with `--out` outside the repo
 and a `dryrun` run id (capped at 30 per type), then stop the server and confirm the port is free. Nothing is trained.
+
+## 10. suggest_edits at scale (`scripts/doclm/build_edits_scale.py`)
+
+Builds **suggest_edits only**. Summarize is not built at scale until its labels have had a human review. Passage prompt,
+passage filters, windows, error injector, typo cap and gates are those of sections 4, 5 and 7.
+
+- **Seed 6** (1 to 5 were used by the dry runs; the script refuses them). Targets: 1,200 train and 150 dev examples.
+- **Topic split:** the 40 topics are shuffled with `random.Random('topic-split:6')`; the first 8 are dev, the other 32
+  train. Each split has its own prefix-stable passage plan (plan seeds 61 and 62) over its own topics only. The next
+  passage goes to the split that is furthest behind. **Dev is for training-time validation. It is not the frozen
+  held-out set.** `schema.py` allows no `dev` split value, so dev records carry `split: "train"`; they are marked by the
+  file name, the id (`docllm-dev-edit-NNNN`) and `meta.split_role`.
+- **Categories** per split: none 30%, errors plus one optional style edit 33% of the rest, errors the rest (train
+  360 / 277 / 563, dev 45 / 35 / 70). Few passages can host a style edit, so every passage is **tried for `optional`
+  first** while any is wanted. `none` is offered only while it is below 30% of the examples so far, so a lagging
+  `optional` count does not push the share of unchanged documents out of range. This means `optional` examples come from
+  the passages that happen to have a style site; they are not a random sample of passages.
+- **Typo cap** applies to each split separately.
+- **Near duplicates:** a passage is dropped when its word 5-grams overlap more than 0.5 with any passage already kept,
+  in either split. Overlap = shared 5-grams / size of the smaller set.
+- **Checkpoint and resume:** each generated passage is appended to `passages.jsonl` and synced. Everything else is
+  derived from that log and the seed, so a rerun of the same command replays it without model calls and continues.
+  `config.json` pins seed, targets and a hash of every code file; a resume with different code is refused. A folder
+  that already has `SHA256SUMS` is never changed.
+- **Stop conditions** (checked per split and combined; every 100 passages once a set has 200 examples, and at the end):
+  typos above 50% of errors, any error kind above 60%, `none` outside 25 to 35%. Also: a gate failing on the final
+  recheck, `check_overlap.py` exiting non-zero, or the passage cap. A stop writes `stopped.json` and no `SHA256SUMS`.
+- **Gates** on every kept example: original found and unique, gold restores the clean window exactly (and that window is
+  a verbatim part of the source passage), the scorer gives the gold answer 1.0, and the empty answer scores 0 when an
+  edit is required. `report.json` counts the attempts each gate dropped.
+- **Probe:** `--probe 50` generates the first 50 passages of the build and prints an ETA. The ETA uses the scarcest need:
+  the larger of (passages for all examples) and (passages for the `optional` examples). A rerun without `--probe`
+  continues from those 50.
+- **Outputs:** `train|dev.jsonl`, `.meta.jsonl`, `.chat.jsonl`, `report.json`, `review_sheet.csv` (100 examples drawn
+  from both splits with seed 6; columns `id, task, document, gold, verdict, note`, which `export_review_sheet.py
+  --gold-layout --sample N --sample-seed S` also writes), `passages.jsonl`, `config.json` and `SHA256SUMS`.

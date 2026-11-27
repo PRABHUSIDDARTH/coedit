@@ -159,10 +159,13 @@ def make_spec(rng: random.Random) -> FactSpec:
     return FactSpec(person, date, count, percent, anchor)
 
 
-def passage_plan(n: int, seed: int) -> list[tuple[str, str, FactSpec]]:
-    """(topic, genre, facts) for passage 0..n-1: topics cycle through a seeded shuffle."""
+def passage_plan(
+    n: int, seed: int, topics: tuple[str, ...] = TOPICS
+) -> list[tuple[str, str, FactSpec]]:
+    """(topic, genre, facts) for passage 0..n-1: topics cycle through a seeded shuffle. The
+    first k entries do not depend on n."""
     rng = random.Random(seed)  # noqa: S311 (seeded data sampling, not security)
-    order = list(TOPICS)
+    order = list(topics)
     rng.shuffle(order)
     return [(order[i % len(order)], rng.choice(GENRES), make_spec(rng)) for i in range(n)]
 
