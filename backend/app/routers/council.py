@@ -184,6 +184,7 @@ class ConfigOut(BaseModel):
     max_token_cap: int
     max_cost_cap_usd: Decimal
     survey_available: bool  # DOCLM_URL is set; the URL itself is never sent
+    fix_available: bool  # the same condition: "Fix mistakes" in documents
     survey_default_n: int
     survey_max_n: int
 
@@ -217,6 +218,7 @@ async def council_config(user: CurrentUser, db: DbSession) -> ConfigOut:
         max_token_cap=pipeline.HARD_TOKEN_CAP,
         max_cost_cap_usd=pipeline.HARD_COST_CAP_USD,
         survey_available=bool(settings.doclm_url.strip()),
+        fix_available=bool(settings.doclm_url.strip()),
         survey_default_n=personas.DEFAULT_N,
         survey_max_n=personas.MAX_N,
     )

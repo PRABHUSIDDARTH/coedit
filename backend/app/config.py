@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     # Base URL of scripts/doclm/serve_doclm.py, e.g. http://127.0.0.1:8009. Empty = docLM is off.
     # Operator setting only (never user input), so it does not pass the seat SSRF guard.
     doclm_url: str = ""
+    # "Fix mistakes" when docLM fails: "none" (an error; the document goes nowhere else) or a
+    # provider, which is then sent the document using the requesting user's own saved key.
+    doclm_fallback: Literal["none", "anthropic", "openai", "google"] = "none"
     # Founder survey: persona calls in flight at once. The local server generates one at a time,
     # so more mostly queues them.
     survey_concurrency: int = Field(default=2, ge=1, le=8)
@@ -138,7 +141,11 @@ class Settings(BaseSettings):
         return self
 
     @field_validator(
-        "council_model_anthropic", "council_model_openai", "council_model_google", mode="before"
+        "council_model_anthropic",
+        "council_model_openai",
+        "council_model_google",
+        "doclm_fallback",
+        mode="before",
     )
     @classmethod
     def _empty_means_default(cls, value: object, info) -> object:

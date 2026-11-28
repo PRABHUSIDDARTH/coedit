@@ -6,12 +6,13 @@ import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table
 import Placeholder from "@tiptap/extension-placeholder";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { Bold, Code, Code2, Download, Eye, Heading1, Heading2, Italic, List, ListOrdered, MessageSquarePlus, Quote, Sparkles, Strikethrough, Table2 } from "lucide-react";
+import { Bold, Code, Code2, Download, Eye, Heading1, Heading2, Italic, List, ListOrdered, MessageSquarePlus, Quote, Sparkles, SpellCheck, Strikethrough, Table2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import type * as Y from "yjs";
 import { useMe } from "@/api/auth";
+import { useCouncilConfig } from "@/api/council";
 import type { FileEntry } from "@/api/workspaces";
 import { SeatAvatar } from "@/components/presence/seat-avatar";
 import { ErrorState } from "@/components/states/states";
@@ -31,7 +32,9 @@ import { seatForUser } from "@/lib/seats";
 import { cn, timeAgo } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
 import { Comment, SlashCommand } from "./extensions";
+import { FixPanel } from "./fix-panel";
 import { SlashMenu } from "./slash-menu";
+import { useFix } from "./use-fix";
 import "./editor.css";
 
 interface CommentItem { id: string; author: string; authorId: string; text: string; at: string }
@@ -90,6 +93,10 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     ],
     editorProps: { attributes: { class: "doc-prose", role: "textbox", "aria-multiline": "true", "aria-label": `${file.name}, document` } },
   }, [session]);
+
+  const fix = useFix(file.id, editor);
+  const config = useCouncilConfig();
+  const canFix = !!config.data?.fix_available && !session.readOnly;
 
   // TipTap's useEditorState stays null until the first transaction, so it must never gate rendering.
   const toolbar = useEditorState({
@@ -157,6 +164,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
           </>)}
           {session.readOnly && <span className="flex items-center gap-1.5 px-2 text-xs text-ink-2"><Eye className="size-3.5" aria-hidden /> View only</span>}
           <Button size="sm" variant="outline" onClick={askCouncil} className="ml-1"><Sparkles className="text-azure" /> Ask Council</Button>
+          {canFix && <Button size="sm" variant="outline" onClick={() => void fix.check()} disabled={!synced || fix.state?.phase === "loading"}><SpellCheck /> Fix mistakes</Button>}
           <Button size="sm" variant="ghost" onClick={() => downloadText(withExtension(file.name, ".md"), htmlToMarkdown(editor.getHTML()), "text/markdown")}><Download /> Export .md</Button>
           <span className="ml-auto flex items-center gap-1.5 pr-1 text-xs text-ink-3" role="status">
             <span aria-hidden className={cn("size-1.5 rounded-full", live && synced ? "bg-success" : "bg-warning")} />
@@ -166,7 +174,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
         <div className="min-h-0 flex-1 overflow-y-auto"><div className="page-x py-10"><EditorContent editor={editor} /></div></div>
       </div>
 
-      <aside aria-label="Comments" className="hidden w-72 shrink-0 overflow-y-auto border-l border-border bg-raised p-4 xl:block">
+      {canFix && fix.state && <FixPanel state={fix.state} notice={fix.notice} onAccept={fix.accept} onReject={fix.reject} onAcceptAll={fix.acceptAll} onRetry={() => void fix.check()} onClose={fix.close} />}
+
+      <aside aria-label="Comments" className={cn("hidden w-72 shrink-0 overflow-y-auto border-l border-border bg-raised p-4", !(canFix && fix.state) && "xl:block")}>
         <h2 className="mb-3 text-xs font-medium text-ink-3">Comments</h2>
         {comments.items.length === 0 && <p className="text-sm text-ink-3">{session.readOnly ? "No comments yet." : "No comments yet. Select text and choose Comment."}</p>}
         <ul className="space-y-3">

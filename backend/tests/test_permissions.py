@@ -32,6 +32,7 @@ MUTATING: list[tuple[str, str, dict | None, str]] = [
     ("POST", "/api/workspaces/{workspace_id}/files", {"name": "New", "kind": "doc"}, "editor"),
     ("PATCH", "/api/files/{file_id}", {"name": "Renamed"}, "editor"),
     ("DELETE", "/api/files/{file_id}", None, "editor"),
+    ("POST", "/api/files/{file_id}/fix", {"text": "teh"}, "editor"),
     ("POST", "/api/files/upload", {"workspace_id": "{workspace_id}", **_UPLOAD}, "editor"),
     ("POST", "/api/files/{file_id}/versions", _UPLOAD, "editor"),
     (

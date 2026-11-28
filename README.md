@@ -114,7 +114,9 @@ docLM v2 is a LoRA adapter on Phi-4-mini-instruct, trained for one task, `sugges
 curl http://127.0.0.1:8009/health
 ```
 
-The weights and training data are not in this repository. `backend/app/council/doclm.py` can call the server when `DOCLM_URL` is set and falls back to a provider the caller supplies, which then receives the document. No route or screen uses it yet. The server listens on loopback only, so the API container in Docker Compose should not be able to reach it as configured (not tested).
+The weights and training data are not in this repository. By default the server listens on loopback only; see "Reaching the model server from Docker" above.
+
+**Fix mistakes.** With `DOCLM_URL` set, a document has a "Fix mistakes" button for people who may edit it. The editor sends the document's text to `POST /api/files/{id}/fix`; only the first 4,000 characters go to the model (cut at a sentence or word), and the screen says when text was left out. A suggestion can be accepted only if its original text occurs exactly once and on one line; otherwise it is shown as ambiguous. The server applies nothing. Accepting edits the document through the editor like typing, so others see it live, and a suggestion whose text has moved or changed since the check is skipped. Requests are limited to 10 a minute per user (counted in memory, per API process). If docLM fails, `DOCLM_FALLBACK=none` (the default) shows an error and sends the document nowhere else; `anthropic`, `openai` or `google` sends it to that provider with the requesting user's own saved key.
 
 ## Honest status
 
@@ -122,7 +124,7 @@ The weights and training data are not in this repository. `backend/app/council/d
 - **AI council:** one real end-to-end run on Gemini and Groq. NVIDIA NIM, OpenAI, Anthropic and Ollama adapters exist but have **not** been run live. It has not been compared against a single model.
 - **Canvas** is single-user: no realtime co-editing, images or version history.
 - **Not deployed:** it runs locally with Docker Compose.
-- **docLM:** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); no Coedit feature uses it yet. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
+- **docLM:** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it. Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
 
 Everything that has and hasn't been tested, plus known limitations, is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
