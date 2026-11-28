@@ -57,13 +57,29 @@ Open **http://localhost:5173**. `make seed` creates demo accounts and a workspac
 
 `website/` is the static product page, deployed separately from the app. It uses two extra dependencies that are not part of the app stack: three.js (bundled into `website/assets/hero.js` for the 3D logo) and esbuild (to build that bundle). See `website/README.md`.
 
+## docLM (experimental local edit suggestions)
+
+docLM v2 is a LoRA adapter on Phi-4-mini-instruct, trained for one task, `suggest_edits`, on 1,200 documentation paragraphs and 800 model-generated passages, all with errors injected by code. Full numbers, data sources and limits are in the [model card](docs/doclm/MODEL_CARD.md).
+
+- **eval2** (150 documents, same kind of text and mostly the same error injector as training): mean score 0.7583 for v2, 0.5501 for the previous adapter and 0.1067 for the untuned base. On documents needing no edits, v2 still proposed edits on 11.1%. On the 36 documents with error kinds not seen in training, its lead over the previous adapter is not significant.
+- **Held-out set** (Claude-drafted, not human-reviewed, 8 or 9 tasks per type, information only): overall 0.5908 for v2 and 0.5972 for the base.
+
+```bash
+# scoped server on 127.0.0.1:8009: adapter for suggest_edits, untuned base for everything else
+~/doclm-env/bin/python scripts/doclm/serve_doclm.py \
+    --model-path ~/doclm-models/Phi-4-mini-instruct --adapter ~/doclm-runs/v2-lora/adapter
+curl http://127.0.0.1:8009/health
+```
+
+The weights and training data are not in this repository. `backend/app/council/doclm.py` can call the server when `DOCLM_URL` is set and falls back to a provider the caller supplies, which then receives the document. No route or screen uses it yet. The server listens on loopback only, so the API container in Docker Compose should not be able to reach it as configured (not tested).
+
 ## Honest status
 
 - **Verified in a browser:** Canvas (persists after reload, read-only for viewers, exports open, no console or CSP errors, stale-save conflicts). Docs and sheets were checked by hand in Chrome and with a scripted second user.
 - **AI council:** one real end-to-end run on Gemini and Groq. NVIDIA NIM, OpenAI, Anthropic and Ollama adapters exist but have **not** been run live. It has not been compared against a single model.
 - **Canvas** is single-user: no realtime co-editing, images or version history.
 - **Not deployed:** it runs locally with Docker Compose.
-- **docLM:** the evaluation harness and baseline exist; **no model has been trained**. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
+- **docLM:** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); no Coedit feature uses it yet. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
 
 Everything that has and hasn't been tested, plus known limitations, is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 

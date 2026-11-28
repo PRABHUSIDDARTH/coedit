@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     # preset (Ollama on this machine, a LAN vLLM). MUST stay off in any hosted deployment:
     # with it on, a user can make the API server call internal services.
     council_allow_local_providers: bool = False
+    # Base URL of scripts/doclm/serve_doclm.py, e.g. http://127.0.0.1:8009. Empty = docLM is off.
+    # Operator setting only (never user input), so it does not pass the seat SSRF guard.
+    doclm_url: str = ""
 
     @model_validator(mode="after")
     def _database_url_from_parts(self) -> "Settings":
