@@ -281,6 +281,10 @@ class CouncilStep(Base):
     output_text: Mapped[str] = mapped_column(Text, default="")
     error: Mapped[str | None] = mapped_column(Text)
     scores: Mapped[dict | None] = mapped_column(JSONB)  # critique stage: {draft seat: 0..10}
+    # known only while the call is made (seats are never stored):
+    timeout_seconds: Mapped[int | None]  # the seat's time limit per attempt
+    sdk_retries: Mapped[int | None]  # requests the client library repeated; NULL = not counted
+    retry_of: Mapped[str | None] = mapped_column(Text)  # why this call repeats an earlier one
     created_at: Mapped[datetime] = _created_at()
 
 

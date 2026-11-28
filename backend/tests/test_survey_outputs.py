@@ -269,6 +269,91 @@ def test_deleting_the_whole_plan_is_refused() -> None:
     assert reasons(apply([patch("delete", "Only one.", None)], "Only one.")) == ["breaks_sentences"]
 
 
+# --- patches that change nothing, or repeat a sentence --------------------------------------
+
+#: the six lines of the real plan, and the two real patches of the last run
+PLOT_PAL = """Plot Pal: a web app for community allotment gardens.
+Members book shared tools such as the rotavator and the shredder on a shared calendar.
+Gardeners post surplus seedlings and produce so that neighbours can claim them.
+The committee records plot rents and who has paid.
+Version one has member sign-in by email, the tool calendar, the surplus board and a rent list.
+It will cost each member a small monthly fee."""
+SIGN_IN = (
+    "Version one has member sign-in by email, the tool calendar, the surplus board and a rent list."
+)
+RECORDS = "The committee records plot rents and who has paid."
+RECORDS_AGAIN = (
+    "The committee records plot rents and who has paid, ensuring transparency and accountability."
+)
+
+
+def test_the_comma_only_patch_of_the_last_run_changes_nothing() -> None:
+    comma = SIGN_IN.replace("surplus board and", "surplus board, and")
+    got = apply([patch(find=SIGN_IN, text=comma, ids=("M1",))], PLOT_PAL)
+    assert reasons(got) == ["no_op"] and got.plan == PLOT_PAL and got.applied == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "it will cost each member a small monthly fee.",
+        "It will cost each member a small, monthly fee!",
+        "It will cost each member a small\u2014monthly fee?",
+    ],
+)
+def test_case_spacing_and_punctuation_alone_are_no_change(text: str) -> None:
+    got = apply([patch(find=FEE, text=text[0].upper() + text[1:])])
+    assert reasons(got) == ["no_op"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("The fee is $5.", "The fee is \u20ac5."),
+        ("We keep 5% back.", "We keep 5 back."),
+        ("Put it in it's shed.", "Put it in its shed."),
+        ("The fee is 1.5 pounds.", "The fee is 15 pounds."),
+    ],
+)
+def test_signs_that_carry_meaning_still_count_as_a_change(old: str, new: str) -> None:
+    assert reasons(apply([patch(find=old, text=new)], old)) == []
+
+
+def test_the_committee_sentence_of_the_last_run_is_a_near_duplicate() -> None:
+    as_sent = patch("insert_after", RECORDS, RECORDS_AGAIN, ("C1",))
+    got = apply([as_sent], PLOT_PAL)
+    assert reasons(got) == ["near_duplicate"] and got.plan == PLOT_PAL
+    assert got.rejected[0]["detail"] == {"similar_to": RECORDS, "similarity": 0.82}
+    # rewriting that very sentence is not a duplicate of anything
+    rewrite = apply([patch(find=RECORDS, text=RECORDS_AGAIN)], PLOT_PAL)
+    assert reasons(rewrite) == [] and RECORDS not in rewrite.plan
+
+
+def test_which_measure_catches_the_real_case() -> None:
+    assert O.similarity(RECORDS, RECORDS_AGAIN) == pytest.approx(0.818, abs=0.001)
+    assert O.NEAR_DUPLICATE == 0.8
+
+
+def test_a_replacement_may_not_repeat_another_sentence() -> None:
+    got = apply([patch(find=SIGN_IN, text=RECORDS_AGAIN)], PLOT_PAL)
+    assert reasons(got) == ["near_duplicate"]
+    two = f"Members sign in with a code. {RECORDS}"
+    assert reasons(apply([patch(find=SIGN_IN, text=two)], PLOT_PAL)) == ["near_duplicate"]
+
+
+def test_replacing_two_sentences_may_keep_one_of_them() -> None:
+    both = f"{RECORDS}\n{SIGN_IN}"
+    got = apply([patch(find=both, text=f"{RECORDS} Members sign in with a code.")], PLOT_PAL)
+    assert reasons(got) == []
+
+
+def test_two_patches_may_not_add_the_same_thing_twice() -> None:
+    first = patch("insert_after", RECORDS, "Members get a reminder before rent is due.", ("M1",))
+    second = patch("insert_after", SIGN_IN, "Members get a reminder before the rent is due.")
+    got = apply([first, second], PLOT_PAL)
+    assert reasons(got) == ["near_duplicate"] and len(got.applied) == 1
+
+
 @pytest.mark.parametrize(
     ("bad", "reason"),
     [
@@ -280,8 +365,8 @@ def test_deleting_the_whole_plan_is_refused() -> None:
         (patch(text=None), "no_text"),
         (patch("insert_after", RENTS, "  "), "no_text"),
         # the failure of both earlier runs: the "new" text was the unchanged line
-        (patch(find=FEE, text=FEE), "no_change"),
-        (patch(find=FEE, text="It will  cost each member a small monthly fee. "), "no_change"),
+        (patch(find=FEE, text=FEE), "no_op"),
+        (patch(find=FEE, text="It will  cost each member a small monthly fee. "), "no_op"),
         (patch("insert_after", RENTS, FEE), "text_already_in_plan"),
         (patch(ids=()), "no_finding_ids"),
         (patch(ids="C1"), "no_finding_ids"),
@@ -415,32 +500,138 @@ def test_schema_problems(text: str, problem: str) -> None:
     assert any(problem in p for p in O.check_json_schema(text)), O.check_json_schema(text)
 
 
-def contracts(**files: str) -> str:
-    return "".join(f"=== FILE: {name} ===\n{body}\n" for name, body in files.items())
+def ref(name: str) -> str:
+    return f"#/components/schemas/{name}"
 
 
-def test_only_valid_contract_files_are_kept_and_the_rest_are_reported() -> None:
-    text = (
-        f"=== FILE: openapi.yaml ===\n```yaml\n{OPENAPI}```\n"
-        f"=== FILE: schemas/shift.schema.json ===\n{SCHEMA}\n"
-        "=== FILE: schemas/bad.schema.json ===\n{\n"
-        "=== FILE: ../../etc/passwd ===\nx\n"
+def endpoint(method="GET", path="/shifts", request=None, response="Shift", **more) -> dict:
+    return {"method": method, "path": path, "summary": "s", "request": request,
+            "response": response} | more  # fmt: skip
+
+
+def component(name="Shift", schema=None) -> dict:
+    return {"name": name, "schema": schema or {"type": "object", "properties": {}}}
+
+
+def contract_json(endpoints: list, components: list | None = None) -> str:
+    return json.dumps(
+        {"endpoints": endpoints, "components": components or [component()]},
     )
-    got = O.parse_contracts(text)
-    assert set(got.files) == {"openapi.yaml", "schemas/shift.schema.json"}
-    assert set(got.problems) == {"schemas/bad.schema.json"}
-    assert not got.ok
 
 
-def test_complete_contracts_are_ok_and_missing_parts_are_not() -> None:
-    both = (
-        f"=== FILE: openapi.yaml ===\n{OPENAPI}=== FILE: schemas/shift.schema.json ===\n{SCHEMA}\n"
+def built(*endpoints: dict, components: list | None = None) -> tuple:
+    got = O.parse_contracts(contract_json(list(endpoints), components))
+    return got, yaml.safe_load(got.files["openapi.yaml"]) if "openapi.yaml" in got.files else None
+
+
+def test_code_writes_the_openapi_file_and_the_schema_files() -> None:
+    got, doc = built(
+        endpoint(),
+        endpoint("post", "/shifts/{id}/claim", "Claim", ref("Shift")),
+        endpoint("DELETE", "/shifts/{id}", None, None),
+        components=[
+            component(),
+            component("Claim", {"type": "object", "properties": {"of": {"$ref": ref("Shift")}}}),
+        ],
     )
-    assert O.parse_contracts(both).ok
-    only_api = O.parse_contracts(f"=== FILE: openapi.yaml ===\n{OPENAPI}")
-    assert not only_api.ok and "schemas/" in only_api.problems
-    nothing = O.parse_contracts("sorry")
-    assert nothing.files == {} and set(nothing.problems) == {"openapi.yaml", "schemas/"}
+    assert got.ok and got.dropped == []
+    assert set(got.files) == {
+        "openapi.yaml",
+        "schemas/shift.schema.json",
+        "schemas/claim.schema.json",
+    }
+    assert O.check_openapi(got.files["openapi.yaml"]) == []
+    assert "&id" not in got.files["openapi.yaml"]  # no YAML anchors
+    assert list(doc["paths"]) == ["/shifts", "/shifts/{id}/claim", "/shifts/{id}"]
+    claim = doc["paths"]["/shifts/{id}/claim"]["post"]
+    assert claim["requestBody"]["content"]["application/json"]["schema"] == {"$ref": ref("Claim")}
+    assert claim["parameters"] == [
+        {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}
+    ]
+    assert doc["paths"]["/shifts/{id}"]["delete"]["responses"] == {
+        "204": {"description": "No content"}
+    }
+    assert "requestBody" not in doc["paths"]["/shifts"]["get"]
+    # a schema file stands alone: references point at the other files
+    alone = json.loads(got.files["schemas/claim.schema.json"])
+    assert alone["properties"]["of"] == {"$ref": "shift.schema.json"}
+
+
+def test_the_rent_list_given_twice_is_merged_and_the_first_kept() -> None:
+    got, doc = built(
+        endpoint("GET", "/rent_list", summary="first"),
+        endpoint("POST", "/rent_list", "Shift"),
+        endpoint("get", "/rent_list/", summary="second"),
+        endpoint("GET", "/rent_list", summary="third"),
+    )
+    assert got.ok, got.problems
+    assert got.dropped == ["GET /rent_list", "GET /rent_list"]
+    assert list(doc["paths"]) == ["/rent_list"]
+    assert set(doc["paths"]["/rent_list"]) == {"get", "post"}
+    assert doc["paths"]["/rent_list"]["get"]["summary"] == "first"
+    assert got.files["openapi.yaml"].count("/rent_list:") == 1
+
+
+def test_a_component_given_twice_is_merged_and_the_first_kept() -> None:
+    got, doc = built(
+        endpoint(),
+        components=[component(), component("Shift", {"type": "string"})],
+    )
+    assert got.ok and got.dropped == ["schema Shift"]
+    assert doc["components"]["schemas"]["Shift"]["type"] == "object"
+
+
+@pytest.mark.parametrize(
+    ("endpoints", "components", "problem"),
+    [
+        ([endpoint("POST")], None, "no request body schema"),
+        ([endpoint("PUT")], None, "no request body schema"),
+        ([endpoint("PATCH")], None, "no request body schema"),
+        ([endpoint(response="Nope")], None, "unresolved"),
+        ([endpoint("POST", request="Nope")], None, "unresolved"),
+        ([endpoint()], [component("Shift", {"$ref": ref("Gone")})], "unresolved"),
+        ([endpoint()], [component("Shift", {"$ref": "http://x/y"})], "external"),
+        ([endpoint("FETCH")], None, "unknown method"),
+        ([endpoint(path="shifts")], None, "path"),
+        ([endpoint(path="/a b")], None, "path"),
+        ([endpoint(response={"type": "object"})], None, "must name a component"),
+        (["GET /shifts"], None, "not an object"),
+        ([], None, "endpoints"),
+        ([endpoint()], [component("bad name")], "component"),
+        ([endpoint()], [{"name": "Shift", "schema": "text"}], "component"),
+    ],
+)
+def test_contract_json_problems(endpoints: list, components, problem: str) -> None:
+    got, _ = built(*endpoints, components=components)
+    assert "openapi.yaml" not in got.files
+    assert any(problem in p for found in got.problems.values() for p in found), got.problems
+
+
+@pytest.mark.parametrize(
+    "wrapped",
+    ["```json\n{}\n```", "Here it is:\n{}\nDone.", "=== FILE: contracts.json ===\n{}"],
+)
+def test_the_json_may_be_fenced_or_surrounded(wrapped: str) -> None:
+    assert O.parse_contracts(wrapped.replace("{}", contract_json([endpoint()]))).ok
+
+
+@pytest.mark.parametrize(
+    ("reply", "problem"),
+    [
+        ("sorry", "not a JSON object"),
+        ("=== FILE: openapi.yaml ===\na: [\n", "not a JSON object"),
+        (
+            '{"endpoints": [], "endpoints": [], "components": []}',
+            "duplicate mapping key: endpoints",
+        ),
+        ('{"paths": {}}', "endpoints"),
+        ("x" * 200_001, "too large"),
+    ],
+)
+def test_replies_that_are_not_the_contract_object(reply: str, problem: str) -> None:
+    got = O.parse_contracts(reply)
+    assert got.files == {} and set(got.problems) == {"openapi.yaml", "schemas/"}
+    assert any(problem in p for p in got.problems["openapi.yaml"]), got.problems
 
 
 def test_labelled_exports_carry_the_line_and_still_parse() -> None:
@@ -629,10 +820,6 @@ components:
 
 def test_the_rent_list_declared_twice_is_a_contract_failure() -> None:
     assert O.check_openapi(RENT_TWICE) == ["duplicate mapping key: /rent_list"]
-    got = O.parse_contracts(
-        f"=== FILE: openapi.yaml ===\n{RENT_TWICE}=== FILE: schemas/a.schema.json ===\n{SCHEMA}\n"
-    )
-    assert "openapi.yaml" not in got.files and not got.ok
 
 
 @pytest.mark.parametrize(

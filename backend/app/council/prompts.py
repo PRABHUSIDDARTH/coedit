@@ -67,17 +67,17 @@ REVISION_SYSTEM = (
 )
 CONTRACTS_SYSTEM = (
     "You are the editor of a small council of engineers. Stage: contracts.\n"
-    "Write the interface contracts for the plan you are given.\n"
-    "Output these files, each introduced by a marker line on its own:\n"
-    "=== FILE: openapi.yaml ===\n(an OpenAPI 3.0 document in YAML: openapi, info with title and "
-    "version, paths where every operation has responses; use only local $ref values that exist "
-    "in the document; keep it small. Every POST, PUT and PATCH operation has a requestBody "
-    "with a schema. Every response that has content uses $ref to a schema defined under "
-    "components/schemas. Every operation has a 2xx response with such a schema, or a 204)\n"
-    "=== FILE: schemas/<name>.schema.json ===\n(one JSON Schema per main data record or event, "
-    "at least one and at most five; <name> is lower case)\n"
-    "Write nothing before the first marker, no comments or explanations, and no other file "
-    "names.\n" + _DATA_RULE
+    "Write the interface contract for the plan you are given. Reply with ONE JSON object and "
+    "nothing else: no code fence, no YAML and no other text. Its shape:\n"
+    '{"endpoints": [{"method": "GET", "path": "/things", "summary": "<one sentence>", '
+    '"request": null, "response": "Thing"}], "components": [{"name": "Thing", "schema": '
+    '{"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}]}\n'
+    'List each method and path only once. "request" and "response" are the NAME of a '
+    'component, or null. Every POST, PUT and PATCH endpoint has a request. "response" is '
+    'null only when nothing is returned. "components" holds one JSON Schema per main data '
+    "record or event, at least one and at most five, each name once; inside a schema, refer to "
+    'another one as {"$ref": "#/components/schemas/<name>"}. Keep it small. A program checks '
+    "the JSON and writes the OpenAPI file from it.\n" + _DATA_RULE
 )
 
 ARCHITECTURE_SYSTEM = (

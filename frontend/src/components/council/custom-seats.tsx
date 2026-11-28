@@ -19,6 +19,8 @@ export interface SeatDraft {
   priceIn: string;
   priceOut: string;
   tokenCap: number;
+  /** Seconds per attempt; "" or absent = the server's default for where the seat is. */
+  timeout?: string;
 }
 
 export const newSeat = (n: number): SeatDraft => ({ id: `seat-${n}`, preset: "groq", baseUrl: "", apiKey: "", model: "", priceIn: "", priceOut: "", tokenCap: 30_000 });
@@ -31,6 +33,8 @@ export function seatProblem(seat: SeatDraft, presets: Preset[]): string | null {
   if (!seat.model.trim()) return "Pick or type a model.";
   if (seat.priceIn.trim() === "" || seat.priceOut.trim() === "" || Number(seat.priceIn) < 0 || Number(seat.priceOut) < 0) return "Set a price (0 for a free or local model).";
   if (!(seat.tokenCap > 0)) return "Set a token cap for this seat.";
+  const timeout = seat.timeout?.trim();
+  if (timeout && !(/^\d+$/.test(timeout) && Number(timeout) >= 10 && Number(timeout) <= 900)) return "The call timeout is a whole number of seconds from 10 to 900.";
   return null;
 }
 
@@ -43,6 +47,7 @@ export const toRequest = (seat: SeatDraft): SeatRequest => ({
   price_out: seat.priceOut.trim(),
   token_cap: seat.tokenCap,
   api_key: seat.apiKey.trim() || null,
+  timeout_seconds: seat.timeout?.trim() ? Number(seat.timeout) : null,
 });
 
 const field = "h-9 w-full rounded-lg border border-input bg-background px-2 text-sm font-normal";
@@ -90,10 +95,11 @@ function SeatRow({ seat, presets, workspaceId, disabled, onChange, onRemove }: {
       {probe.isError && <p role="alert" className="flex items-center gap-1.5 text-xs text-danger"><XCircle className="size-3.5" aria-hidden />{probe.error.message}</p>}
       {probe.data && probe.data.ok && <p className="flex items-center gap-1.5 text-xs text-success"><CheckCircle2 className="size-3.5" aria-hidden />Connected: {probe.data.models.length} models{probe.data.source === "ollama-tags" ? " (Ollama list)" : ""}.</p>}
       {probe.data && !probe.data.ok && <p role="alert" className="flex items-center gap-1.5 text-xs text-warning"><XCircle className="size-3.5" aria-hidden />{probe.data.error}</p>}
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-4">
         <label className="space-y-1 text-xs font-medium text-ink">Price in, $/M tokens<input type="number" min={0} step="any" value={seat.priceIn} disabled={disabled} onChange={(e) => set({ priceIn: e.target.value })} placeholder="0 = free" className={field} /></label>
         <label className="space-y-1 text-xs font-medium text-ink">Price out, $/M tokens<input type="number" min={0} step="any" value={seat.priceOut} disabled={disabled} onChange={(e) => set({ priceOut: e.target.value })} placeholder="0 = free" className={field} /></label>
         <label className="space-y-1 text-xs font-medium text-ink">Seat token cap<input type="number" min={1000} step={1000} value={seat.tokenCap} disabled={disabled} onChange={(e) => set({ tokenCap: Number(e.target.value) })} className={field} /></label>
+        <label className="space-y-1 text-xs font-medium text-ink">Call timeout, seconds<input type="text" inputMode="numeric" value={seat.timeout ?? ""} disabled={disabled} onChange={(e) => set({ timeout: e.target.value })} placeholder="300 local, 110 other" className={field} /></label>
       </div>
       {problem && <p className="text-xs text-ink-3">{problem}</p>}
     </li>

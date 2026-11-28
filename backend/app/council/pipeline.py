@@ -10,12 +10,19 @@ import logging
 import uuid
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import httpx
 from sqlalchemy import func, select, update
 
 from app.council import model_text, prompts
-from app.council.adapters.base import Completion, LLMAdapter, ProviderError
+from app.council.adapters.base import (
+    SENT_REQUESTS,
+    Completion,
+    LLMAdapter,
+    ProviderError,
+    ProviderTimeout,
+)
 from app.council.prices import Price, UnknownModelPrice, price_for
 from app.db import SessionLocal
 from app.models import (
@@ -30,11 +37,18 @@ from app.models import (
 )
 from app.services import storage
 
+if TYPE_CHECKING:  # job imports this module
+    from app.council.survey.job import Resume
+
 logger = logging.getLogger(__name__)
 
 HARD_TOKEN_CAP = 200_000
 HARD_COST_CAP_USD = Decimal(5)
-CALL_TIMEOUT_SECONDS = 120
+#: a seat's time limit per attempt, where the seat has none of its own
+DEFAULT_SEAT_TIMEOUT_SECONDS = 110
+#: the pipeline gives up this long after the seat's limit, which also bounds the client
+#: library's own retry
+TIMEOUT_MARGIN_SECONDS = 10
 # Output allowance per call (for Claude this includes thinking tokens).
 MAX_TOKENS = {
     Stage.draft: 4000,
@@ -70,6 +84,10 @@ def seat_price(adapter: LLMAdapter) -> Price:
     return own if own is not None else price_for(adapter.model)
 
 
+def seat_timeout(adapter: LLMAdapter) -> float:
+    return getattr(adapter, "timeout_seconds", None) or DEFAULT_SEAT_TIMEOUT_SECONDS
+
+
 @dataclass(frozen=True)
 class Call:
     provider: str  # seat id: a native provider name or a custom seat id
@@ -83,6 +101,10 @@ class Call:
     expect: tuple[str, ...] = ()
     #: temperature, seed, repetition_penalty; None = the provider's defaults
     sampling: dict | None = None
+    #: why this call repeats an earlier one: "repetition loop", "token limit", "unusable reply"
+    retry_of: str | None = None
+    #: filled while the call is made: timeout_seconds, sdk_retries, timed_out
+    record: dict = field(default_factory=dict, compare=False)
 
     @property
     def input_estimate(self) -> int:
@@ -118,10 +140,11 @@ class Budget:
         user: str,
         expect: tuple[str, ...] = (),
         sampling: dict | None = None,
+        retry_of: str | None = None,
     ) -> Call:
         cap = getattr(adapter, "token_cap", None)
         left = None if cap is None else cap - self.seat_tokens.get(seat, 0)
-        return Call(seat, adapter, stage, system, user, left, expect, sampling)
+        return Call(seat, adapter, stage, system, user, left, expect, sampling, retry_of)
 
     def affordable(self, calls: list[Call]) -> bool:
         """Would this whole stage fit? Checked once for all its parallel calls together, so
@@ -177,21 +200,30 @@ async def _invoke(call: Call) -> Completion | BaseException:
     options = {}
     if call.sampling and getattr(call.adapter, "accepts_sampling", False):
         options["sampling"] = call.sampling
+    limit = seat_timeout(call.adapter)
+    call.record["timeout_seconds"] = int(limit)
+    sent = [0]
+    SENT_REQUESTS.set(sent)  # each call runs in its own task or one after another
     try:
         completion = await asyncio.wait_for(
             call.adapter.complete(call.system, call.user, call.max_tokens, **options),
-            CALL_TIMEOUT_SECONDS,
+            limit + TIMEOUT_MARGIN_SECONDS,
         )
         # cleaned before anything stores it, compares it or passes it to another call
         return replace(completion, text=model_text.sanitise(completion.text))
     except Exception as exc:  # noqa: BLE001  (any provider failure is recorded, not raised)
+        if isinstance(exc, TimeoutError | ProviderTimeout):
+            call.record["timed_out"] = f"timed out after {limit:g} s"
         logger.warning(
             "council call failed: provider=%s stage=%s error=%s",
             call.provider,
             call.stage.value,
-            safe_error(exc),
+            call.record.get("timed_out") or safe_error(exc),
         )
         return exc
+    finally:
+        if sent[0]:  # only some adapters can count
+            call.record["sdk_retries"] = sent[0] - 1
 
 
 async def _set_status(run_id: uuid.UUID, status: RunStatus, error: str | None = None) -> None:
@@ -239,6 +271,7 @@ async def _attempts(
         call.user,
         call.expect,
         (call.sampling or {}) | {"repetition_penalty": LOOP_PENALTY},
+        retry_of=why,
     )
     if again.max_tokens < MIN_OUTPUT_TOKENS or not budget.affordable([again]):
         # a cut-off reply is still usable by the checks that follow; a looping one is not
@@ -291,7 +324,7 @@ async def _run_stage(
     for call, result, cost, unused in made:
         values: dict = {"error": unused}
         if isinstance(result, BaseException):
-            values["error"] = safe_error(result)
+            values["error"] = call.record.get("timed_out") or safe_error(result)
         else:
             values |= {
                 "input_tokens": result.input_tokens,
@@ -325,6 +358,9 @@ async def _record(run_id: uuid.UUID, call: Call, **values: object) -> None:
                 stage=call.stage,
                 provider=call.provider,
                 model=call.adapter.model,
+                timeout_seconds=call.record.get("timeout_seconds"),
+                sdk_retries=call.record.get("sdk_retries"),
+                retry_of=call.retry_of,
                 **values,
             )
         )
@@ -373,6 +409,7 @@ async def _run(
     survey_transport: httpx.AsyncBaseTransport | None = None,
     later_stages_only: bool = False,
     stage_seat: tuple[str, LLMAdapter] | None = None,
+    resume: "Resume | None" = None,
 ) -> None:
     adapters = {str(seat): adapter for seat, adapter in adapters.items()}
     async with SessionLocal() as db:
@@ -418,7 +455,9 @@ async def _run(
 
     # revision, contracts and architecture: the stage seat if one was chosen, else the writer
     editor = stage_seat or (run.synth_provider, adapters[run.synth_provider])
-    if later_stages_only:  # a finished survey: no persona is asked
+    if resume is not None:  # a partial run: only what is missing
+        prepared = await job.prepare_resume(run, editor, budget, resume)
+    elif later_stages_only:  # a finished survey: no persona is asked
         prepared = await job.prepare_rerun(run, editor, budget)
     else:
         prepared = await job.run_survey_stages(run, editor, budget, survey_transport)
@@ -426,7 +465,14 @@ async def _run(
         return
     plan, contract = prepared  # the stages below work from this plan
     await _council_stages(
-        run, adapters, budget, plan, survey_seed=survey_seed, editor=editor, contract=contract
+        run,
+        adapters,
+        budget,
+        plan,
+        survey_seed=survey_seed,
+        editor=editor,
+        contract=contract,
+        resume=resume,
     )
 
 
@@ -439,10 +485,12 @@ async def _council_stages(
     survey_seed: int | None = None,
     editor: tuple[str, LLMAdapter] | None = None,
     contract: str | None = None,
+    resume: "Resume | None" = None,
 ) -> None:
-    """Drafts, critiques, synthesis and the files. The same code for a plain run, a survey run
-    and a re-run. In a survey run (`editor` set) ARCHITECTURE.md comes last, from the
-    contract."""
+    """Drafts, critiques, synthesis and the files. The same code for a plain run, a survey run,
+    a re-run and a resumed one. In a survey run (`editor` set) the synthesis files are saved as
+    soon as they exist, and ARCHITECTURE.md comes last, from the contract. A resumed run skips
+    the stages whose output it still has."""
     run_id = run.id
     survey = editor is not None
     # one model in several seats would answer alike, so each seat then samples differently
@@ -454,93 +502,112 @@ async def _council_stages(
             return None
         return seat_sampling(base_seed, order[seat], seat, stage)
 
-    drafts = await _run_stage(
-        run_id,
-        budget,
-        RunStatus.drafting,
-        [
-            budget.call(
-                p,
-                a,
-                Stage.draft,
-                prompts.DRAFT_SYSTEM,
-                prompts.draft_user(brief),
-                sampling=varied(p, Stage.draft),
+    if resume is None or "synthesis" in resume.stages:
+        drafts = resume.drafts if resume else None
+        if drafts is None:
+            drafts = await _run_stage(
+                run_id,
+                budget,
+                RunStatus.drafting,
+                [
+                    budget.call(
+                        p,
+                        a,
+                        Stage.draft,
+                        prompts.DRAFT_SYSTEM,
+                        prompts.draft_user(brief),
+                        sampling=varied(p, Stage.draft),
+                    )
+                    for p, a in adapters.items()
+                ],
+                retry_loops=survey,
             )
-            for p, a in adapters.items()
-        ],
-        retry_loops=survey,
-    )
-    if drafts is None:
-        return
-    if len(drafts) < 2:
-        await _set_status(run_id, RunStatus.failed, "Fewer than two providers produced a draft.")
-        return
-
-    critiques = await _run_stage(
-        run_id,
-        budget,
-        RunStatus.critiquing,
-        [
-            budget.call(
-                p,
-                adapters[p],
-                Stage.critique,
-                prompts.CRITIQUE_SYSTEM,
-                prompts.critique_user(brief, {q: d for q, d in drafts.items() if q != p}),
-                expect=tuple(q for q in drafts if q != p),
-                sampling=varied(p, Stage.critique),
+        if drafts is None:
+            return
+        if len(drafts) < 2:
+            await _set_status(
+                run_id, RunStatus.failed, "Fewer than two providers produced a draft."
             )
-            for p in drafts
-        ],
-        retry_loops=survey,
-    )
-    if critiques is None:
-        return
+            return
 
-    synth = run.synth_provider
-    synthesis = await _run_stage(
-        run_id,
-        budget,
-        RunStatus.synthesizing,
-        [
-            budget.call(
-                synth,
-                adapters[synth],
-                Stage.synthesis,
-                prompts.SYNTHESIS_SYSTEM,
-                prompts.synthesis_user(brief, drafts, critiques),
+        critiques = resume.critiques if resume else None
+        if critiques is None:
+            critiques = await _run_stage(
+                run_id,
+                budget,
+                RunStatus.critiquing,
+                [
+                    budget.call(
+                        p,
+                        adapters[p],
+                        Stage.critique,
+                        prompts.CRITIQUE_SYSTEM,
+                        prompts.critique_user(brief, {q: d for q, d in drafts.items() if q != p}),
+                        expect=tuple(q for q in drafts if q != p),
+                        sampling=varied(p, Stage.critique),
+                    )
+                    for p in drafts
+                ],
+                retry_loops=survey,
             )
-        ],
-        retry_loops=survey,
-    )
-    if synthesis is None:
-        return
-    if synth not in synthesis:
-        await _set_status(run_id, RunStatus.failed, "The synthesis call failed.")
-        return
+        if critiques is None:
+            return
 
-    files = prompts.parse_files(synthesis[synth])
-    # in a survey run ARCHITECTURE.md is written by its own stage, from the contracts
-    required = ("AGENTS.md",) if survey else prompts.REQUIRED_FILES
-    missing = [name for name in required if name not in files]
-    if missing:
-        await _set_status(
-            run_id, RunStatus.failed, f"The synthesis output is missing {' and '.join(missing)}."
+        synth = run.synth_provider
+        synthesis = await _run_stage(
+            run_id,
+            budget,
+            RunStatus.synthesizing,
+            [
+                budget.call(
+                    synth,
+                    adapters[synth],
+                    Stage.synthesis,
+                    prompts.SYNTHESIS_SYSTEM,
+                    prompts.synthesis_user(brief, drafts, critiques),
+                )
+            ],
+            retry_loops=survey,
         )
-        return
-    if editor is not None:
+        if synthesis is None:
+            return
+        if synth not in synthesis:
+            await _set_status(run_id, RunStatus.failed, "The synthesis call failed.")
+            return
+
+        files = prompts.parse_files(synthesis[synth])
+        # in a survey run ARCHITECTURE.md is written by its own stage, from the contracts
+        required = ("AGENTS.md",) if survey else prompts.REQUIRED_FILES
+        if survey:  # kept at once: whatever fails from here on, these exist
+            files.pop("ARCHITECTURE.md", None)
+            await _save_survey_files(run, files, brief)
+        missing = [name for name in required if name not in files]
+        if missing:
+            await _set_status(
+                run_id,
+                RunStatus.failed,
+                f"The synthesis output is missing {' and '.join(missing)}.",
+            )
+            return
+        if not survey:
+            await _save_files(run, files)
+
+    if editor is not None and (resume is None or "architecture" in resume.stages):
         from app.council.survey import job
 
-        files.pop("ARCHITECTURE.md", None)
         architecture, stopped = await job.write_architecture(run, editor, budget, brief, contract)
         if stopped:
             return
         if architecture:
-            files["ARCHITECTURE.md"] = architecture
-        await job.record_plan(run_id, [n for n in prompts.ALLOWED_FILES if n in files], brief)
-    await _save_files(run, files, survey=survey)
+            await _save_survey_files(run, {"ARCHITECTURE.md": architecture}, brief)
     await _set_status(run_id, RunStatus.done)
+
+
+async def _save_survey_files(run: CouncilRun, files: dict[str, str], plan: str) -> None:
+    from app.council.survey import job
+
+    await job.record_plan(run.id, [n for n in prompts.ALLOWED_FILES if n in files], plan)
+    await _save_files(run, files, survey=True)
 
 
 async def run_council(
@@ -549,11 +616,12 @@ async def run_council(
     survey_transport: httpx.AsyncBaseTransport | None = None,
     later_stages_only: bool = False,
     stage_seat: tuple[str, LLMAdapter] | None = None,
+    resume: "Resume | None" = None,
 ) -> None:
     from app.council.survey import job
 
     try:
-        await _run(run_id, adapters, survey_transport, later_stages_only, stage_seat)
+        await _run(run_id, adapters, survey_transport, later_stages_only, stage_seat, resume)
     except Exception as exc:  # noqa: BLE001
         logger.error("council run %s crashed: %s", run_id, type(exc).__name__)
         await _set_status(run_id, RunStatus.failed, f"Internal error ({type(exc).__name__}).")
@@ -570,9 +638,10 @@ def launch(
     survey_transport: httpx.AsyncBaseTransport | None = None,
     later_stages_only: bool = False,
     stage_seat: tuple[str, LLMAdapter] | None = None,
+    resume: "Resume | None" = None,
 ) -> None:
     task = asyncio.create_task(
-        run_council(run_id, adapters, survey_transport, later_stages_only, stage_seat),
+        run_council(run_id, adapters, survey_transport, later_stages_only, stage_seat, resume),
         name=f"council-{run_id}",
     )
     _tasks[run_id] = task

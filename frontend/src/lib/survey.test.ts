@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   artifactMime, citedFindings, clampN, distributionRows, ECHO_LABEL, payRows, percent, phaseText, progressPercent, segmentRows, SINGLE_MODEL_TEXT,
-  surveyRequest, SURVEY_LABEL, NO_CHANGE_TEXT, orderedSegmentRows, rejectedText, rejectReason, stageSeatChoice, isEarlierFile,
+  surveyRequest, SURVEY_LABEL, NO_CHANGE_TEXT, orderedSegmentRows, rejectedText, rejectReason, stageSeatChoice, isEarlierFile, rerunLabel, rerunNote,
 } from "./survey";
 import { isActive } from "@/api/council";
 
@@ -89,7 +89,7 @@ describe("survey helpers", () => {
   });
 
   it("words every rejection code the server can send", () => {
-    for (const code of ["not_a_patch", "unknown_op", "no_find", "no_text", "find_not_in_plan", "find_not_unique", "find_not_whole_sentences", "insert_not_at_sentence_end", "text_not_whole_sentences", "breaks_sentences", "no_change", "text_already_in_plan", "overlaps_earlier_patch", "no_finding_ids", "unknown_finding", "assigned_attribute_finding", "finding_below_threshold"]) {
+    for (const code of ["not_a_patch", "unknown_op", "no_find", "no_text", "find_not_in_plan", "find_not_unique", "find_not_whole_sentences", "insert_not_at_sentence_end", "text_not_whole_sentences", "breaks_sentences", "no_op", "near_duplicate", "text_already_in_plan", "overlaps_earlier_patch", "no_finding_ids", "unknown_finding", "assigned_attribute_finding", "finding_below_threshold"]) {
       expect(rejectReason(code), code).not.toBe(code.replace(/_/g, " ") === "not a patch" ? "" : code.replace(/_/g, " "));
     }
   });
@@ -103,6 +103,13 @@ describe("survey helpers", () => {
   it("recognises a file that was not regenerated, by its header only", () => {
     expect(isEarlierFile("> Simulated respondents\n> EARLIER FILE: made from the original plan\n\n# x")).toBe(true);
     expect(isEarlierFile("# x\n" + "y\n".repeat(400) + "EARLIER FILE: text")).toBe(false);
+  });
+
+  it("says where a re-run of a partial run goes on, and that a full one repeats everything", () => {
+    expect(rerunLabel(null)).toBe("Re-run the stages after the survey");
+    expect(rerunLabel("synthesis")).toBe("Resume from synthesis");
+    expect(rerunNote(["synthesis", "architecture"])).toMatch(/^Runs only: synthesis, architecture\. The revised plan and everything already made are kept\./);
+    expect(rerunNote([])).toMatch(/^Revision, contracts, drafts, critiques, the final files and architecture run again/);
   });
 
   it("calls a one-model council what it is", () => {

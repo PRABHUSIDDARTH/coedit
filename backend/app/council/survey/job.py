@@ -11,6 +11,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import httpx
 from sqlalchemy import delete, func, select, update
@@ -21,7 +22,15 @@ from app.council import pipeline, prompts
 from app.council.adapters.base import LLMAdapter
 from app.council.survey import aggregate, outputs, personas, runner
 from app.db import SessionLocal
-from app.models import CouncilRun, RunStatus, Stage, SurveyAnswer, SurveyArtifact, SurveyRun
+from app.models import (
+    CouncilRun,
+    CouncilStep,
+    RunStatus,
+    Stage,
+    SurveyAnswer,
+    SurveyArtifact,
+    SurveyRun,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +41,8 @@ Editor = tuple[str, LLMAdapter]
 #: the concurrency
 CALL_TIMEOUT_SECONDS = 90.0
 STAGE_ATTEMPTS = 2
+#: what the contracts stage left out as repeated
+CONTRACTS_REPORT = "contracts_report.json"
 
 
 async def save_artifact(run_id: uuid.UUID, name: str, content: str) -> None:
@@ -70,29 +81,34 @@ async def earlier_files(run_id: uuid.UUID) -> list[str]:
     return sorted(n for n, c in (await artifacts(run_id)).items() if outputs.is_earlier(c))
 
 
-async def mark_files_earlier(run: CouncilRun) -> None:
+async def mark_files_earlier(
+    run: CouncilRun, only: tuple[str, ...] | None = None, basis: str | None = None
+) -> None:
     """Before stages run again: keep every file they made, marked as coming from an earlier
     plan. A stage that succeeds then replaces its files; whatever fails stays marked."""
     async with SessionLocal() as db:
         survey = await db.get_one(SurveyRun, run.id)
-        basis = (
+        basis = basis or (
             "the original plan"
             if survey.revised_plan in (None, run.brief)
             else "an earlier revised plan"
         )
         rows = await db.scalars(select(SurveyArtifact).where(SurveyArtifact.run_id == run.id))
         for row in rows:
-            if row.name not in _ALWAYS_CURRENT:
+            if row.name not in _ALWAYS_CURRENT and (only is None or row.name in only):
                 row.content = outputs.mark_earlier(row.name, row.content, basis)
         await db.commit()
+
+
+def plan_hash(plan: str) -> str:
+    return hashlib.sha256(plan.strip().encode()).hexdigest()
 
 
 async def record_plan(run_id: uuid.UUID, names: list[str], plan: str) -> None:
     """provenance.json: for each file, the SHA-256 of the plan text its stage was given."""
     stored = (await artifacts(run_id)).get("provenance.json")
     files = json.loads(stored)["files"] if stored else {}
-    digest = hashlib.sha256(plan.strip().encode()).hexdigest()
-    files.update(dict.fromkeys(names, digest))
+    files.update(dict.fromkeys(names, plan_hash(plan)))
     await save_artifact(run_id, "provenance.json", json.dumps({"files": files}))
 
 
@@ -100,10 +116,8 @@ async def _drop_replaced_contracts(run_id: uuid.UUID, new: set[str]) -> None:
     """After a fully valid contract set: old contract files it did not replace are removed."""
     old = [
         n
-        for n, content in (await artifacts(run_id)).items()
-        if (n == "openapi.yaml" or n.startswith("schemas/"))
-        and n not in new
-        and outputs.is_earlier(content)
+        for n in await artifacts(run_id)
+        if (n == "openapi.yaml" or n.startswith("schemas/")) and n not in new
     ]
     async with SessionLocal() as db:
         await db.execute(
@@ -260,12 +274,13 @@ async def _council_call[T](
     seat, adapter = editor
     parsed: list[T] = []
     reason, ask = "", user
-    for _ in range(STAGE_ATTEMPTS):
+    for attempt in range(STAGE_ATTEMPTS):
+        again = "unusable reply" if attempt else None
         got = await pipeline._run_stage(
             run.id,
             budget,
             status,
-            [budget.call(seat, adapter, stage, system, ask)],
+            [budget.call(seat, adapter, stage, system, ask, retry_of=again)],
             retry_loops=True,
         )
         if got is None:  # over a cap: _run_stage has set the status
@@ -290,10 +305,6 @@ async def _council_call[T](
             "exactly the format described."
         )
     return parsed, reason, False
-
-
-#: files the later stages make; a re-run removes them first, so none survives a failure
-_LATER_FILES = ("revised_plan.md", "changes.json", "openapi.yaml", "ARCHITECTURE.md")
 
 
 def _revision_shortfall(revision: outputs.Revision) -> str:
@@ -422,14 +433,21 @@ async def _revise_and_contract(
     )
 
     await record_plan(run.id, ["revised_plan.md", "changes.json"], revision.plan)
+    contract, stopped = await _write_contracts(run, editor, budget, revision.plan)
+    return None if stopped else (revision.plan, contract)
 
+
+async def _write_contracts(
+    run: CouncilRun, editor: Editor, budget: "pipeline.Budget", plan: str
+) -> tuple[str | None, bool]:
+    """The contracts stage: (this pass's OpenAPI file or None, whether the run has ended)."""
     attempts, reason, stopped = await _council_call(
         run, editor, budget, Stage.contracts, RunStatus.contracting,
-        prompts.CONTRACTS_SYSTEM, prompts.contracts_user(revision.plan),
+        prompts.CONTRACTS_SYSTEM, prompts.contracts_user(plan),
         outputs.parse_contracts, _contract_shortfall,
     )  # fmt: skip
     if stopped:
-        return None
+        return None, True
     # the attempt with the fewest problems; invalid files are never saved
     best = min(
         attempts,
@@ -438,12 +456,118 @@ async def _revise_and_contract(
     )
     for name, content in best.files.items():
         await save_artifact(run.id, name, content)
-    await record_plan(run.id, list(best.files), revision.plan)
+    report = {"duplicates_dropped": len(best.dropped), "dropped": best.dropped}
+    await save_artifact(run.id, CONTRACTS_REPORT, json.dumps(report))
+    await record_plan(run.id, [*best.files, CONTRACTS_REPORT], plan)
     if best.ok:
         await _drop_replaced_contracts(run.id, set(best.files))
     await _update(run.id, contract_problems=best.problems)
     # only a contract made in this pass may be used for the architecture
-    return revision.plan, best.files.get("openapi.yaml")
+    return best.files.get("openapi.yaml"), False
+
+
+async def dropped_duplicates(run_id: uuid.UUID) -> list[str]:
+    """What the last contracts stage left out as repeated; [] if that report is an earlier one."""
+    stored = (await artifacts(run_id)).get(CONTRACTS_REPORT)
+    if stored is None or outputs.is_earlier(stored):
+        return []
+    return json.loads(stored)["dropped"]
+
+
+# ---------------------------------------------------------------- partial runs
+
+#: the stages after the revision, in pipeline order
+STAGE_NAMES = ("contracts", "drafts", "critiques", "synthesis", "architecture")
+
+
+@dataclass(frozen=True)
+class Resume:
+    """What a partial run still lacks, and the stored outputs it can go on from."""
+
+    stages: tuple[str, ...]  # in pipeline order; the first is the one that failed
+    drafts: dict[str, str] | None = None  # None = ask again
+    critiques: dict[str, str] | None = None
+
+    @property
+    def failed_stage(self) -> str:
+        return self.stages[0]
+
+
+def _latest(steps: list[CouncilStep], stage: Stage) -> dict[str, CouncilStep]:
+    return {s.provider: s for s in steps if s.stage == stage}
+
+
+async def resume_point(run: CouncilRun, seats: set[str] | None = None) -> Resume | None:
+    """None unless a survey run has ended after its revision with something missing. Worked
+    out from what is stored: a file counts only if it was made from the current revised plan
+    and is not marked earlier. Drafts and critiques come from the steps since the last
+    revision, and only when all their seats are among `seats` (None = do not check)."""
+    if run.status in pipeline.ACTIVE or run.status == RunStatus.cancelled:
+        return None
+    async with SessionLocal() as db:
+        survey = await db.get(SurveyRun, run.id)
+        if survey is None or survey.revised_plan is None:
+            return None
+        steps = list(
+            await db.scalars(
+                select(CouncilStep)
+                .where(CouncilStep.run_id == run.id)
+                .order_by(CouncilStep.created_at)
+            )
+        )
+    files = await artifacts(run.id)
+    record = files.get("provenance.json")
+    made_from = json.loads(record)["files"] if record else {}
+    digest = plan_hash(survey.revised_plan)
+
+    def current(name: str) -> bool:
+        return (
+            name in files and not outputs.is_earlier(files[name]) and made_from.get(name) == digest
+        )
+
+    missing: list[str] = []
+    drafts = critiques = None
+    if not (survey.contract_problems == {} and current("openapi.yaml")):
+        missing.append("contracts")
+    if not current("AGENTS.md"):
+        start = max((i for i, s in enumerate(steps) if s.stage == Stage.revision), default=-1)
+        this_pass = steps[start + 1 :]
+        stored = {
+            seat: s
+            for seat, s in _latest(this_pass, Stage.draft).items()
+            if s.error is None and s.output_text
+        }
+        if len(stored) < 2 or (seats is not None and not set(stored) <= seats):
+            missing += ["drafts", "critiques"]
+        else:
+            drafts = {seat: s.output_text for seat, s in stored.items()}
+            last = max(this_pass.index(s) for s in stored.values())
+            asked = _latest(this_pass[last + 1 :], Stage.critique)
+            if not asked:  # critiques never ran on these drafts
+                missing.append("critiques")
+            else:
+                critiques = {q: s.output_text for q, s in asked.items() if s.error is None}
+        missing.append("synthesis")
+    if missing or not current("ARCHITECTURE.md"):
+        missing.append("architecture")
+    return Resume(tuple(missing), drafts, critiques) if missing else None
+
+
+async def prepare_resume(
+    run: CouncilRun, editor: Editor, budget: "pipeline.Budget", resume: Resume
+) -> tuple[str, str | None] | None:
+    """The start of a resumed run: the revision stands. The contracts are written again only if
+    they are what is missing. Returns what run_survey_stages returns."""
+    async with SessionLocal() as db:
+        survey = await db.get_one(SurveyRun, run.id)
+    if "architecture" in resume.stages:
+        await _update(run.id, architecture_problems=None)
+    if "contracts" not in resume.stages:
+        return survey.revised_plan, (await artifacts(run.id)).get("openapi.yaml")
+    await mark_files_earlier(run, only=("ARCHITECTURE.md",), basis="an earlier contract")
+    await _update(run.id, contract_problems=None)
+    contract, stopped = await _write_contracts(run, editor, budget, survey.revised_plan)
+    return None if stopped else (survey.revised_plan, contract)
 
 
 async def prepare_rerun(

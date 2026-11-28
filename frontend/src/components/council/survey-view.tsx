@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadText } from "@/lib/download";
-import { artifactMime, ASSIGNED_NOTE, citedFindings, distributionRows, isEarlierFile, NO_CHANGE_TEXT, orderedSegmentRows, payRows, phaseText, progressPercent, rejectedText, SURVEY_LABEL } from "@/lib/survey";
+import { artifactMime, ASSIGNED_NOTE, citedFindings, distributionRows, isEarlierFile, NO_CHANGE_TEXT, orderedSegmentRows, payRows, phaseText, progressPercent, rejectedText, SURVEY_LABEL, rerunLabel, rerunNote } from "@/lib/survey";
 import { cn } from "@/lib/utils";
 
 const card = "rounded-xl border border-border bg-panel p-4";
@@ -221,8 +221,8 @@ export function SurveyView({ run, workspaceId, seats, stageSeat, canManage }: { 
         <p className="mt-1.5 text-xs text-ink-3" aria-live="polite">{data.progress.valid + data.progress.invalid} of {data.progress.total} answered ({percent}%): {data.progress.valid} valid, {data.progress.invalid} dropped. N={data.n}, seed {data.seed}.</p>
         {rerunnable && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "rerun", seats, stageSeat })}>Re-run the stages after the survey</Button>
-            <p className="min-w-0 flex-1 basis-48 text-xs text-ink-3">Revision, contracts, drafts, critiques, the final files and architecture run again; no respondent is asked. A file that is not replaced is kept and marked. Keep your own seats filled in on the left: their keys are not stored.</p>
+            <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "rerun", seats, stageSeat })}>{rerunLabel(data.failed_stage)}</Button>
+            <p className="min-w-0 flex-1 basis-48 text-xs text-ink-3">{rerunNote(data.resume_stages)}</p>
           </div>
         )}
         {canManage && resumable && <p className="mt-1 text-xs text-ink-3">Resume keeps the stored answers. If you used your own seats, keep them filled in on the left: their keys are not stored.</p>}

@@ -137,7 +137,7 @@ async def test_files_made_from_the_original_plan_are_marked_as_such(
     editor = scripted[Provider.anthropic]
     editor.stage_text["revision"] = "[]"  # the first run keeps the original plan
     first = await run_to_end(world, survey=SURVEY)
-    editor.stage_text["contracts"] = "=== FILE: openapi.yaml ===\na: [\n"
+    editor.stage_text["contracts"] = "not json"
     run = await rerun_to_end(world, first["id"])
     files = await artifacts_of(world, run["id"])
     got = await survey_of(world, run["id"])

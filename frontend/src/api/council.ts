@@ -53,6 +53,12 @@ export interface RunStep {
   ok: boolean;
   error: string | null;
   scores: Record<string, number> | null;
+  /** The seat's time limit per attempt; null if the call was not made. */
+  timeout_seconds: number | null;
+  /** Requests the client library repeated by itself; null where that cannot be counted. */
+  sdk_retries: number | null;
+  /** Why this call repeats an earlier one. */
+  retry_of: string | null;
 }
 
 export interface Run {
@@ -74,6 +80,12 @@ export interface Run {
   has_survey: boolean;
   /** Every seat is one underlying model, so this is not a multi-model debate. */
   single_model: boolean;
+  timeouts: number;
+  retries: number;
+  /** A survey run that ended with something missing; what it made is kept. */
+  partial: boolean;
+  failed_stage: string | null;
+  resume_stages: string[];
 }
 
 /** An OpenAI-compatible seat as the API takes it. Prices are USD per million tokens (0 = free or local). */
@@ -86,6 +98,8 @@ export interface SeatRequest {
   price_out: string;
   token_cap: number;
   api_key: string | null;
+  /** Per attempt, 10 to 900; null = 300 for a local server, 110 for any other. */
+  timeout_seconds: number | null;
 }
 
 export interface ModelList {
@@ -254,6 +268,10 @@ export interface Survey {
   can_rerun: boolean;
   /** Files a later pass did not replace; each is marked in its header. */
   earlier_files: string[];
+  /** A partial run: the stage that failed and what a re-run will do. */
+  failed_stage: string | null;
+  resume_stages: string[];
+  contract_duplicates_dropped: string[];
   contracts_ok: boolean | null;
   contract_problems: Record<string, string[]> | null;
   architecture_ok: boolean | null;

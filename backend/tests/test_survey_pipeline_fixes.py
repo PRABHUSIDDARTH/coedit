@@ -380,7 +380,7 @@ async def test_a_failing_architecture_is_retried_reported_and_not_saved(
 async def test_without_a_valid_contract_no_architecture_is_written(
     world: World, scripted, server
 ) -> None:
-    scripted[Provider.anthropic].stage_text["contracts"] = "=== FILE: openapi.yaml ===\na: [\n"
+    scripted[Provider.anthropic].stage_text["contracts"] = "not json"
     run = await run_to_end(world, survey=SURVEY)
     got = await survey_of(world, run["id"])
     assert run["status"] == "done"

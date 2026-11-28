@@ -14,3 +14,4 @@ class SeatConfig:
     price_out: Decimal
     token_cap: int  # per-seat cap on tokens (input + output) across the whole run
     api_key: str | None = field(default=None, repr=False)
+    timeout_seconds: int | None = None  # per attempt; None = the default for where the seat is

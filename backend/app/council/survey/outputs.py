@@ -1,7 +1,7 @@
-"""Check what the council returns for the two survey stages, and label exported files.
+"""Check what the council returns for the survey stages, and label exported files.
 
-Both stages answer with `=== FILE: name ===` blocks, like the synthesis stage. A code fence around
-a whole block is removed. The OpenAPI check is a BASIC structural one (version, info, paths,
+The revision stage replies with a JSON patch list and the contracts stage with one JSON object,
+from which THIS code writes openapi.yaml and the schema files. The OpenAPI check is a BASIC structural one (version, info, paths,
 operations, request bodies for writing methods, response schemas that $ref existing
 components, local $ref targets), not full validation against the OpenAPI schema.
 """
@@ -20,7 +20,6 @@ from app.council.survey import LABEL
 MAX_FILE_CHARS = 200_000
 MIN_HEADINGS = 3
 MAX_SCHEMAS = 10
-_SCHEMA_NAME = re.compile(r"schemas/[a-z0-9][a-z0-9_.-]{0,60}\.schema\.json")
 _METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 _BODY_METHODS = ("post", "put", "patch")
 _COMPONENT_SCHEMA = "#/components/schemas/"
@@ -163,6 +162,43 @@ def _whole_sentences(new: str) -> bool:
     return bool(re.match(r"[\"'(\[]*[A-Z0-9]", body)) and bool(_ENDS_SENTENCE.search(body))
 
 
+# ---------------------------------------------------------------- repeats
+
+#: new text this close to a sentence the plan already has is refused
+NEAR_DUPLICATE = 0.8
+# words, plus the signs that carry meaning: "5%" is not "5", "$5" is not a euro price
+_WORD = re.compile(r"\w+|[%$\u20ac\u00a3\u00a5+<>=]")
+
+
+def _words(text: str) -> list[str]:
+    """`text` without case, spacing or punctuation."""
+    return _WORD.findall(text.casefold())
+
+
+def similarity(existing: str, new: str) -> float:
+    """difflib ratio over the two lists of words: 2 x matching words / all words, in order."""
+    return difflib.SequenceMatcher(a=_words(existing), b=_words(new), autojunk=False).ratio()
+
+
+def _near_duplicate(new: str, others: list[str]) -> dict | None:
+    """The first sentence of `new` that nearly repeats one of `others`, as a reason's detail."""
+    for sentence in sentences(new.strip()):
+        for other in others:
+            if (score := similarity(other, sentence)) >= NEAR_DUPLICATE:
+                return {"similar_to": other[:600], "similarity": round(score, 2)}
+    return None
+
+
+def _other_sentences(original: str, op: str, span: tuple[int, int]) -> list[str]:
+    """The plan's sentences, without the ones a replacement takes the place of."""
+    start, end = span
+    return [
+        original[inner:stop]
+        for line_start, inner, stop in _sentence_spans(original)
+        if not (op == "replace" and stop <= end and (inner >= start or line_start >= start))
+    ]
+
+
 # ---------------------------------------------------------------- sanity check
 
 _SANITY = {
@@ -271,8 +307,8 @@ def _span(
     if op != "delete" and not _whole_sentences(new):
         return None, "text_not_whole_sentences"
     flat = " ".join(original.split())
-    if op == "replace" and " ".join(new.split()) == " ".join(find.split()):
-        return None, "no_change"
+    if op == "replace" and _words(new) == _words(find):
+        return None, "no_op"
     if op == "insert_after" and " ".join(new.split()) in flat:
         return None, "text_already_in_plan"
     return found[0], ""
@@ -312,6 +348,7 @@ def parse_patches(
     original, so no patch can depend on another's output. A patch that overlaps an earlier one
     is rejected (two insertions after the same text are both kept, in order)."""
     applied: list[dict] = []
+    added: list[str] = []  # sentences of the patches accepted so far
     rejected: list[dict] = []
     taken: list[tuple[int, int, str]] = []  # (start, end, op) of accepted matches
     edits: list[tuple[int, int, int, str]] = []
@@ -340,6 +377,11 @@ def parse_patches(
         if reason:
             rejected.append(entry | {"reason": reason})
             continue
+        if item["op"] != "delete":
+            others = _other_sentences(original, item["op"], span) + added
+            if repeat := _near_duplicate(item["text"], others):
+                rejected.append(entry | {"reason": "near_duplicate", "detail": repeat})
+                continue
         at, to, new = _edit(original, item["op"], *span, str(item.get("text") or ""))
         # rebuilt from the original with the accepted patches and this one, then checked
         if broken := new_violations(
@@ -350,6 +392,8 @@ def parse_patches(
         taken.append((*span, item["op"]))
         edits.append((at, to, len(edits), new))
         applied.append(entry)
+        if item["op"] != "delete":
+            added += sentences(item["text"].strip())
     return Revision(_rebuild(original, edits), applied, rejected)
 
 
@@ -507,32 +551,200 @@ def check_json_schema(text: str) -> list[str]:
     return problems
 
 
+MAX_ENDPOINTS = 50
+_COMPONENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,60}")
+_PATH = re.compile(r"/[A-Za-z0-9_./{}:~-]{0,200}")
+_PATH_PARAMETER = re.compile(r"\{([A-Za-z0-9_.-]+)\}")
+
+
 @dataclass(frozen=True)
 class Contracts:
     files: dict[str, str]  # only files that passed their check
     problems: dict[str, list[str]]  # by file name; "schemas/" = no schema at all
+    #: repeated endpoints and components that were left out (the first of each was kept)
+    dropped: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return not self.problems
 
 
-def parse_contracts(text: str) -> Contracts:
-    blocks = split_blocks(text)
+def _unusable_contracts(problem: str) -> Contracts:
+    return Contracts(
+        {}, {"openapi.yaml": [problem], "schemas/": ["no data or event JSON Schema was given"]}
+    )
+
+
+def _contract_object(reply: str) -> dict | str:
+    """The one JSON object of a reply (bare, fenced or with prose around it), or why not."""
+    if len(reply) > MAX_FILE_CHARS:
+        return "too large"
+    blocks = split_blocks(reply)
+    text = (next(iter(blocks.values()), None) or prompts._strip_outer_fence(reply)).strip()
+    start = text.find("{")
+    if start >= 0:
+        try:
+            data, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(text, start)
+        except DuplicateKey as exc:
+            return f"duplicate mapping key: {exc.key}"
+        except (ValueError, RecursionError):
+            pass
+        else:
+            if isinstance(data, dict):
+                return data
+    return "the reply is not a JSON object"
+
+
+def _components(items: object, problems: set[str], dropped: list[str]) -> dict[str, dict]:
+    if not (isinstance(items, list) and items):
+        problems.add("components must be a non-empty list")
+        return {}
+    out: dict[str, dict] = {}
+    seen: set[str] = set()  # without case: two names may not share a schema file
+    for item in items:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not (
+            isinstance(name, str)
+            and _COMPONENT_NAME.fullmatch(name)
+            and isinstance(item.get("schema"), dict)
+            and item["schema"]
+        ):
+            problems.add("a component needs a name and a schema object")
+        elif name.lower() in seen:
+            dropped.append(f"schema {name}")
+        else:
+            seen.add(name.lower())
+            out[name] = item["schema"]
+    if len(out) > MAX_SCHEMAS:
+        problems.add(f"more than {MAX_SCHEMAS} components")
+    return out
+
+
+def _component_ref(value: object, problems: set[str]) -> str | None:
+    """The component an endpoint names, as a $ref; None when it names nothing."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        name = value.removeprefix(_COMPONENT_SCHEMA)
+        if _COMPONENT_NAME.fullmatch(name):
+            return _COMPONENT_SCHEMA + name
+    problems.add("a request or response must name a component, or be null")
+    return None
+
+
+def _json_content(ref: str) -> dict:
+    return {"content": {"application/json": {"schema": {"$ref": ref}}}}
+
+
+def _paths(items: object, problems: set[str], dropped: list[str]) -> dict[str, dict]:
+    """The OpenAPI paths. A repeated (method, path) keeps its first form; a trailing "/" does
+    not make another path."""
+    if not (isinstance(items, list) and items):
+        problems.add("endpoints must be a non-empty list")
+        return {}
+    if len(items) > MAX_ENDPOINTS:
+        problems.add(f"more than {MAX_ENDPOINTS} endpoints")
+        return {}
+    paths: dict[str, dict] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            problems.add("an endpoint is not an object")
+            continue
+        method, path = item.get("method"), item.get("path")
+        method = method.strip().lower() if isinstance(method, str) else ""
+        if method not in _METHODS:
+            problems.add("an endpoint has an unknown method")
+            continue
+        if not (isinstance(path, str) and _PATH.fullmatch(path)):
+            problems.add("an endpoint path must start with / and hold no spaces")
+            continue
+        path = path.rstrip("/") or "/"
+        if method in paths.get(path, {}):
+            dropped.append(f"{method.upper()} {path}")
+            continue
+        operation: dict = {}
+        if isinstance(item.get("summary"), str) and item["summary"].strip():
+            operation["summary"] = item["summary"].strip()[:300]
+        if names := dict.fromkeys(_PATH_PARAMETER.findall(path)):
+            operation["parameters"] = [
+                {"name": n, "in": "path", "required": True, "schema": {"type": "string"}}
+                for n in names
+            ]
+        request = _component_ref(item.get("request"), problems)
+        if request and method in _BODY_METHODS:
+            operation["requestBody"] = {"required": True} | _json_content(request)
+        if answer := _component_ref(item.get("response"), problems):
+            operation["responses"] = {"200": {"description": "OK"} | _json_content(answer)}
+        else:
+            operation["responses"] = {"204": {"description": "No content"}}
+        paths.setdefault(path, {})[method] = operation
+    return paths
+
+
+def _standalone(node: object, depth: int = 0) -> object:
+    """A component schema for its own file: references point at the other files."""
+    if depth > 60:
+        return {}
+    if isinstance(node, dict):
+        out = {k: _standalone(v, depth + 1) for k, v in node.items()}
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith(_COMPONENT_SCHEMA):
+            out["$ref"] = f"{ref.removeprefix(_COMPONENT_SCHEMA).lower()}.schema.json"
+        return out
+    if isinstance(node, list):
+        return [_standalone(v, depth + 1) for v in node]
+    return node
+
+
+def parse_contracts(reply: str) -> Contracts:
+    """openapi.yaml and the schema files, written by this code from the model's JSON. A mapping
+    cannot hold a key twice, so the YAML cannot either; it is still read back by the strict
+    loader and put through the same checks as before."""
+    data = _contract_object(reply)
+    if isinstance(data, str):
+        return _unusable_contracts(data)
+    found: set[str] = set()
+    dropped: list[str] = []
+    components = _components(data.get("components"), found, dropped)
+    paths = _paths(data.get("endpoints"), found, dropped)
     files: dict[str, str] = {}
     problems: dict[str, list[str]] = {}
-    schemas = [n for n in blocks if _SCHEMA_NAME.fullmatch(n)][:MAX_SCHEMAS]
-    for name in (["openapi.yaml"] if "openapi.yaml" in blocks else []) + schemas:
-        check = check_openapi if name == "openapi.yaml" else check_json_schema
-        if found := check(blocks[name]):
-            problems[name] = found
+    if not found:
+        document = {
+            "openapi": "3.0.3",
+            "info": {"title": "API contract", "version": "0.1"},
+            "paths": paths,
+            "components": {"schemas": components},
+        }
+        try:
+            # through JSON first: no object is shared, so the YAML has no anchors
+            text = yaml.safe_dump(
+                json.loads(json.dumps(document, allow_nan=False)),
+                sort_keys=False,
+                allow_unicode=True,
+            )
+        except (ValueError, RecursionError, yaml.YAMLError):
+            found.add("the schemas cannot be written as YAML")
         else:
-            files[name] = blocks[name]
-    if "openapi.yaml" not in blocks:
-        problems["openapi.yaml"] = ["missing"]
-    if not schemas:
+            found |= set(check_openapi(text))
+    if found:
+        problems["openapi.yaml"] = sorted(found)
+    else:
+        files["openapi.yaml"] = text
+    for name, schema in list(components.items())[:MAX_SCHEMAS]:
+        file = f"schemas/{name.lower()}.schema.json"
+        try:
+            body = json.dumps(_standalone(schema), indent=2, ensure_ascii=False, allow_nan=False)
+        except (ValueError, RecursionError):
+            problems[file] = ["not valid JSON"]
+            continue
+        if wrong := check_json_schema(body):
+            problems[file] = wrong
+        else:
+            files[file] = body + "\n"
+    if not components:
         problems["schemas/"] = ["no data or event JSON Schema was given"]
-    return Contracts(files, problems)
+    return Contracts(files, problems, dropped)
 
 
 # ---------------------------------------------------------------- architecture

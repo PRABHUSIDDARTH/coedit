@@ -2,7 +2,7 @@
 
 import openai
 
-from app.council.adapters.base import Completion, ProviderError
+from app.council.adapters.base import Completion, ProviderError, ProviderTimeout
 
 
 class OpenAIAdapter:
@@ -31,7 +31,9 @@ class OpenAIAdapter:
         # `from None`: SDK errors carry request details, which include the API key header.
         except openai.APIStatusError as exc:
             raise ProviderError(self.name, exc.status_code) from None
-        except openai.APIConnectionError:  # includes timeouts
+        except openai.APITimeoutError:
+            raise ProviderTimeout(self.name, None) from None
+        except openai.APIConnectionError:
             raise ProviderError(self.name, None) from None
         choice = response.choices[0] if response.choices else None
         if choice is None or choice.message.refusal or choice.finish_reason == "content_filter":

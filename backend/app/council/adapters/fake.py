@@ -9,30 +9,29 @@ from app.council.adapters.base import Completion
 
 FAKE_MODEL = "fake-model"
 
-_FAKE_CONTRACTS = """=== FILE: openapi.yaml ===
-openapi: 3.0.3
-info:
-  title: Demo API from the fake provider
-  version: "0.1"
-paths:
-  /items:
-    get:
-      responses:
-        "200":
-          description: A list of items
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Item"
-components:
-  schemas:
-    Item:
-      type: object
-=== FILE: schemas/item.schema.json ===
-{"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
-"""
+_FAKE_CONTRACTS = json.dumps(
+    {
+        "endpoints": [
+            {
+                "method": "GET",
+                "path": "/items",
+                "summary": "A list of items from the fake provider",
+                "request": None,
+                "response": "Item",
+            }
+        ],
+        "components": [
+            {
+                "name": "Item",
+                "schema": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}},
+                    "required": ["id"],
+                },
+            }
+        ],
+    }
+)
 
 
 def _fake_revision(user: str, name: str, digest: str) -> str:

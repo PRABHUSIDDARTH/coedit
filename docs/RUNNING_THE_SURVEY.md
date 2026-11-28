@@ -6,7 +6,7 @@ Run every command from the repository root, on the `docllm-feature` branch. Foll
 
 ## 0. Why the order matters
 
-The `api` container runs `alembic upgrade head` **every time it starts**. This branch adds migrations `0010` and `0011`. They add values to two PostgreSQL enum types, and **PostgreSQL cannot remove enum values**, so there is no downgrade. The only way back is to restore a backup.
+The `api` container runs `alembic upgrade head` **every time it starts**. This branch adds migrations `0010`, `0011` and `0012`. The first two add values to PostgreSQL enum types, and **PostgreSQL cannot remove enum values**, so they cannot be fully undone: the only way back is to restore a backup. (`0012` only adds three columns and can be downgraded on its own; that does not undo the other two.)
 
 Until step 2 is finished, do **not** run `docker compose up`, `docker compose up -d api`, `make up`, `make dev`, `make migrate` or `make seed`. (`make db` is safe: it starts only the database. `make test` is safe too: it uses its own test databases.)
 
@@ -20,7 +20,7 @@ make db
 docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select version_num from alembic_version"'
 ```
 
-It should print `0009`. If it prints `0010` or `0011`, the migrations have already been applied and a backup made now cannot take you back to `0009`.
+It should print `0009`. If it prints `0010` or later, the migrations have already been applied and a backup made now cannot take you back to `0009`.
 
 If it is not ready yet, wait a few seconds and try again (`docker compose ps` should show `db` as healthy).
 
@@ -84,12 +84,12 @@ Read this now. Keep a copy of this page: the older code does not contain it.
 
 Never run `docker compose down -v` on this project: it deletes the volumes with your data.
 
-## 4. Rebuild (applies 0010 and 0011)
+## 4. Rebuild (applies 0010, 0011 and 0012)
 
 ```bash
 docker compose up --build -d
 docker compose ps                      # all four services healthy
-docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select version_num from alembic_version"'   # 0011
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "select version_num from alembic_version"'   # 0012
 ```
 
 If `api` is not healthy: `docker compose logs api`.
@@ -142,6 +142,7 @@ Open <http://localhost:5173>, sign in, and open **AI Council**. Only a workspace
 1. **Brief:** write the plan as **full sentences ending in `.`, `!` or `?`**, one per line. Plan changes work on whole sentences, so a heading or a bullet without a full stop can never be changed.
 2. Tick **Founder survey** and choose N. (If the step is missing, `DOCLM_URL` did not reach the API: repeat step 6.)
 3. **Add two seats** under "OpenAI-compatible seats". For each: Provider **Other (base URL)…**, Base URL `http://host.docker.internal:8009/v1`, model `phi4-mini-base`, no key, price in `0`, price out `0`, seat token cap `100000`.
+   **Call timeout** may stay empty: a seat on your own machine gets **300 s** per attempt, any other seat **110 s** (10 to 900 can be typed; built-in providers are always 110 s).
 4. **Writes the final:** one of those seats. Token cap: `100000`. Spend cap: `1.00`.
 5. **Run the Council.**
 
@@ -162,14 +163,14 @@ This path has been tested with stand-in seats only, never with a real paid provi
 
 ## 8. What each stage should show
 
-Times are from runs with local seats on the machine this was built on, when nothing goes wrong. A reply that loops adds up to 2 minutes, and **a call to a seat is cut off after about 110 s, which fails the stage** (see Known limits).
+Times are from runs with local seats on the machine this was built on, when nothing goes wrong. A reply that loops adds up to 2 minutes. The app **gives up on a call 10 s after the seat's timeout** (310 s for a local seat), which can fail the stage. The client library also retries a failed request once inside that time. The run view shows each call's time limit and counts timeouts and repeated calls.
 
 | Status shown | What happens | Rough time |
 |---|---|---|
 | Starting | the run is created | seconds |
 | Asking the simulated respondents | progress bar counts answers; **Cancel run** is available | about 1.1 s per respondent (N=200: about 4 minutes) |
 | Revising the plan from the findings | one seat proposes patches; code applies or rejects them | 3 to 15 s |
-| Writing the contracts | OpenAPI file and JSON Schemas, checked by code | about 20 s |
+| Writing the contracts | the seat replies with JSON; code writes openapi.yaml and the schema files and checks them | about 20 s |
 | Council drafts of the revised plan | each council seat drafts | about 15 s |
 | Council critiques | each seat critiques the others | a few seconds |
 | Writing the architecture and other files | AGENTS.md and PRD.md, then ARCHITECTURE.md from the contract | about 15 s |
@@ -183,7 +184,9 @@ In the results:
 
 If something goes wrong:
 
-- **Failed** or **Stopped at the cap** names the stage. **Resume run** (failed or cancelled) keeps stored answers and asks only the missing respondents. **Re-run the stages after the survey** repeats everything after the survey without asking anyone again.
+- **Partial: failed at …** means the plan was revised but something after it is missing (contracts, drafts, critiques, synthesis or architecture). Everything made so far is kept. The button under the survey then reads **Resume from …** and runs only what is missing; stored drafts and critiques are used again if their seats are still in the form. On any other finished run the same button reads **Re-run the stages after the survey** and repeats everything after the survey. Neither asks a respondent again. A partial run offers no full re-run.
+- **Resume run** (failed or cancelled) is different: it keeps stored answers, asks only the missing respondents and then repeats every later stage.
+- A run **stopped at the cap** keeps its caps, so resuming it will usually stop at the same place.
 - A file that a resume or re-run did not replace is **kept and marked "from an earlier plan"**, in the results and in the workspace folder. Do not use it together with the new files.
 - "The local model server (DOCLM_URL) is not available": start the server (step 5) and resume.
 
@@ -204,22 +207,28 @@ docker compose up -d --force-recreate api
 - Answers lean on the wording of your brief: a fee in the brief tends to produce price concerns.
 - Concern, must-have and dealbreaker groups come from simple keyword matching.
 
-**Seen in the last test run (local seats, one model)**
+**Seen in an earlier test run (local seats, one model, before seat timeouts, JSON contracts and the repeat checks)**
 
-- **The synthesis call timed out**, so that run ended **Failed** with no AGENTS.md, PRD.md or ARCHITECTURE.md. The limit is built in, a timed-out call is not retried, and why the model took that long is not known (its reply never arrived). Use **Re-run the stages after the survey**; there is no guarantee the next attempt finishes.
+- **The synthesis call timed out**, so that run ended **Failed** with no AGENTS.md, PRD.md or ARCHITECTURE.md. The limit then was about 120 s for every seat, and why the model took that long is not known (its reply never arrived).
 - The contracts stage looped once (about 2 minutes), and openapi.yaml was then **not saved** because it declared `/rent_list` twice.
 - One applied patch **repeated a sentence of the plan** with a few words added, leaving two near-identical sentences. Another only added a comma while citing ease-of-use and privacy findings. Read the revised plan before using it.
 
 **What the checks do not check**
 
-- A plan patch is checked for form only: whole sentences, no obvious broken text, citable findings. Nothing checks that the finding supports it, that the new text makes sense, or that it does not contradict another sentence.
+- A plan patch is refused if it only changes case, spacing or punctuation, or if a new sentence is 0.8 or more alike another sentence (difflib ratio over words). A repeat with a longer addition, or reworded, **scores lower and gets through**; two short sentences that differ in one word out of five or more are refused although they may mean different things.
+- Otherwise a plan patch is checked for form only: whole sentences, no obvious broken text, citable findings. Nothing checks that the finding supports it, that the new text makes sense, or that it does not contradict another sentence.
 - The sentence splitter is simple: "Dr. Smith" is treated as two sentences, and abbreviations other than e.g., i.e., etc., vs. and cf. can be too.
 - **Contracts often lack `required` fields**, and may miss operations the plan needs. The check is structural only.
 - **The schemas may conflict with the architecture's choices**, for example a password field in a schema while the architecture assumes OAuth.
 - In ARCHITECTURE.md only endpoints written as `METHOD /path` are checked against the contract. The "Assumption" label on technology your plan does not name is requested, not checked.
 - AGENTS.md, PRD.md, ARCHITECTURE.md and the contracts are written from the same revised plan, but **nothing makes them agree with each other**: the stage that writes AGENTS.md and PRD.md does not see the contracts. Read them against each other.
 
+- Repeated endpoints or schema names in the contract reply are **merged by keeping the first**; the later ones are dropped even if they differ, and the run report lists them. A request body given for GET or DELETE is left out. Two paths that differ only in a parameter's name are not recognised as the same.
+
 **Operation**
+
+- The local server answers **one request at a time**, so a seat's clock includes waiting for the others. A request the app gave up on keeps running on the server, and the library's own retry waits behind it.
+- Retries made by the client library are counted for your own OpenAI-compatible seats only, not for built-in providers.
 
 - Seats on the local server are all one model. The run says so: it is not a multi-model debate, and a seat's critique scores often cannot be read.
 - A resume or re-run adds **new copies** of AGENTS.md, PRD.md and ARCHITECTURE.md to the folder; the older ones stay. The newest copy is the current one.

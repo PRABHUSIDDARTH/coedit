@@ -114,6 +114,7 @@ async def test_a_survey_run_from_start_to_artifacts(world: World, fakes, server:
     assert set(files) == {
         "original_plan.md", "findings.json", "changes.json", "revised_plan.md", "openapi.yaml",
         "schemas/item.schema.json", "AGENTS.md", "ARCHITECTURE.md", "PRD.md", "provenance.json",
+        "contracts_report.json",
     }  # fmt: skip
     assert all(LABEL in content for content in files.values())
     assert yaml.safe_load(files["openapi.yaml"])["openapi"].startswith("3.")
@@ -232,7 +233,7 @@ async def test_an_unusable_revision_is_retried_once_then_fails(
 async def test_bad_contracts_are_not_saved_and_the_run_says_so(
     world: World, fakes, server: Server
 ) -> None:
-    fakes[Provider.anthropic].stage_text = {"contracts": "=== FILE: openapi.yaml ===\na: [\n"}
+    fakes[Provider.anthropic].stage_text = {"contracts": "not json"}
     run = await run_to_end(world, survey=SURVEY)
     got = await survey_of(world, run["id"])
     assert run["status"] == "done"

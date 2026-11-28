@@ -74,6 +74,8 @@ class SeatIn(BaseModel):
     price_out: Decimal | None = Field(default=None, ge=0, le=10_000)
     token_cap: int = Field(gt=0)
     api_key: SecretStr | None = None
+    #: per attempt; left out = 300 for a local server, 110 for any other
+    timeout_seconds: int | None = Field(default=None, ge=10, le=900)
 
 
 def get_survey_transport() -> httpx.AsyncBaseTransport | None:
@@ -138,6 +140,9 @@ class StepOut(BaseModel):
     ok: bool
     error: str | None
     scores: dict[str, int] | None = None
+    timeout_seconds: int | None = None
+    sdk_retries: int | None = None
+    retry_of: str | None = None
 
 
 class RunOut(BaseModel):
@@ -162,6 +167,13 @@ class RunOut(BaseModel):
     has_survey: bool = False
     #: every seat is one underlying model: not a multi-model debate
     single_model: bool = False
+    #: calls that ran out of time, and calls repeated (by the pipeline or the client library)
+    timeouts: int = 0
+    retries: int = 0
+    #: a survey run that ended with something missing: what is kept, and where a re-run goes on
+    partial: bool = False
+    failed_stage: str | None = None
+    resume_stages: list[str] = []
 
 
 class ProviderInfo(BaseModel):
@@ -276,6 +288,7 @@ async def _validated_seats(seats: list[SeatIn]) -> list[SeatConfig]:
                 seat.price_out,
                 seat.token_cap,
                 key or None,
+                seat.timeout_seconds,
             )
         )
     return out
@@ -455,10 +468,24 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
             ok=s.error is None,
             error=s.error,
             scores=s.scores,
+            timeout_seconds=s.timeout_seconds,
+            sdk_retries=s.sdk_retries,
+            retry_of=s.retry_of,
         )
         for s in steps
     ]
     out.report = [f"{s.stage.value} by {s.provider}: {s.error}" for s in steps if s.error]
+    out.timeouts = sum(1 for s in steps if (s.error or "").startswith("timed out"))
+    out.retries = sum((s.retry_of is not None) + (s.sdk_retries or 0) for s in steps)
+    if survey is not None and (resume := await job.resume_point(run)):
+        out.partial, out.failed_stage = True, resume.failed_stage
+        out.resume_stages = list(resume.stages)
+        out.report.append(f"partial: failed at {resume.failed_stage}")
+    if survey is not None and (dropped := await job.dropped_duplicates(run.id)):
+        out.report.append(
+            f"contracts: {len(dropped)} repeated endpoint or schema left out (the first was "
+            f"kept): {', '.join(dropped)}"
+        )
     if survey is not None and survey.revised_plan is not None:
         if not survey.changes:
             out.report.append("survey did not change the plan")

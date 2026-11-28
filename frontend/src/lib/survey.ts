@@ -81,7 +81,8 @@ const REJECT_TEXT: Record<string, string> = {
   insert_not_at_sentence_end: "the insertion point is not at the end of a sentence",
   text_not_whole_sentences: "the new text is not whole sentences",
   breaks_sentences: "the result would break a sentence, punctuation, spacing or line",
-  no_change: "the new text is the same as the old",
+  no_op: "the new text only changes case, spacing or punctuation",
+  near_duplicate: "the new text nearly repeats a sentence of the plan",
   text_already_in_plan: "the added text is already in the plan",
   overlaps_earlier_patch: "overlaps an earlier patch",
   no_finding_ids: "cites no finding",
@@ -97,6 +98,15 @@ export const stageSeatChoice = (picked: string, seatIds: string[]): string => (s
 
 /** The header mark the server puts on a file that a later pass did not replace. */
 export const isEarlierFile = (content: string): boolean => content.slice(0, 600).includes("EARLIER FILE: ");
+
+export const rerunLabel = (failedStage: string | null): string => (failedStage ? `Resume from ${failedStage}` : "Re-run the stages after the survey");
+
+/** What the re-run button will do; `resume` is empty for a run that is not partial. */
+export const rerunNote = (resume: string[]): string =>
+  (resume.length
+    ? `Runs only: ${resume.join(", ")}. The revised plan and everything already made are kept.`
+    : "Revision, contracts, drafts, critiques, the final files and architecture run again; a file that is not replaced is kept and marked.") +
+  " No respondent is asked. Keep your own seats filled in on the left: their keys are not stored.";
 
 export const rejectReason = (code: string): string => REJECT_TEXT[code] ?? code.replace(/_/g, " ");
 

@@ -1,5 +1,10 @@
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
+
+#: a one-item list the pipeline sets around a call: how many HTTP requests the call sent, where
+#: the adapter can count them. The client library's own retry is otherwise invisible.
+SENT_REQUESTS: ContextVar[list[int] | None] = ContextVar("sent_requests", default=None)
 
 
 @dataclass(frozen=True)
@@ -18,6 +23,10 @@ class ProviderError(Exception):
         super().__init__(message)
         self.provider = provider
         self.status = status
+
+
+class ProviderTimeout(ProviderError):
+    """The provider did not answer in time."""
 
 
 class LLMAdapter(Protocol):

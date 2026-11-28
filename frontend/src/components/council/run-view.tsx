@@ -36,6 +36,11 @@ function Steps({ steps }: { steps: RunStep[] }) {
           </div>
           <p className="mt-0.5 font-mono text-[11px] text-ink-3">{s.model} · {s.input_tokens.toLocaleString()} in, {s.output_tokens.toLocaleString()} out</p>
           {!s.ok && s.error && <p className="mt-1 text-xs text-danger">{s.error}</p>}
+          {(s.timeout_seconds !== null || s.retry_of) && (
+            <p className="mt-0.5 break-words font-mono text-[11px] text-ink-3">
+              {[s.timeout_seconds !== null && `time limit ${s.timeout_seconds} s`, !!s.sdk_retries && `the client library retried ${s.sdk_retries === 1 ? "once" : `${s.sdk_retries} times`}`, s.retry_of && `a repeat after: ${s.retry_of}`].filter(Boolean).join(" · ")}
+            </p>
+          )}
           {s.scores && <p className="mt-1 font-mono text-[11px] text-ink-3">scores: {Object.entries(s.scores).map(([k, v]) => `${k} ${v}`).join(", ")}</p>}
         </li>
       ))}
@@ -52,7 +57,8 @@ function seatIds(run: Run): string[] {
 
 export function RunView({ run, tree }: { run: Run; tree: Tree | undefined }) {
   const active = isActive(run.status);
-  const outputs = run.status === "done" && tree
+  const finished = run.status === "done" || run.partial; // a partial run keeps its files
+  const outputs = finished && tree
     ? OUTPUT_NAMES.map((name) => tree.files.filter((f) => f.kind === "blob" && f.name === name && f.folder_id === run.output_folder_id).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]).filter((f) => f !== undefined)
     : [];
   const tokenShare = Math.min(100, Math.round((run.tokens_used / run.token_cap) * 100));
@@ -74,15 +80,18 @@ export function RunView({ run, tree }: { run: Run; tree: Tree | undefined }) {
               );
             })}
             <li className="ml-auto text-sm">
-              {run.status === "done" && <span className="rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success">Done</span>}
-              {run.status === "capped" && <span className="rounded-full bg-warning/20 px-2 py-0.5 text-xs font-medium text-warning">Stopped at the cap</span>}
+              {run.partial && <span className="rounded-full bg-warning/20 px-2 py-0.5 text-xs font-medium text-warning">Partial: failed at {run.failed_stage}</span>}
+              {!run.partial && run.status === "done" && <span className="rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success">Done</span>}
+              {!run.partial && run.status === "capped" && <span className="rounded-full bg-warning/20 px-2 py-0.5 text-xs font-medium text-warning">Stopped at the cap</span>}
               {run.status === "cancelled" && <span className="rounded-full bg-raised px-2 py-0.5 text-xs font-medium text-ink-2">Cancelled</span>}
-              {run.status === "failed" && <span className="rounded-full bg-danger/15 px-2 py-0.5 text-xs font-medium text-danger">Failed</span>}
+              {!run.partial && run.status === "failed" && <span className="rounded-full bg-danger/15 px-2 py-0.5 text-xs font-medium text-danger">Failed</span>}
               {active && <span className="text-xs text-ink-3">{run.status === "queued" ? "Starting" : "Working"}…</span>}
             </li>
           </ol>
           {run.error && <p role="alert" className="mt-3 text-sm text-danger">{run.error}</p>}
           {run.status === "capped" && <p className="mt-3 text-sm text-ink-2">The run stopped before a step that could have gone over your cap. Whatever finished was saved.</p>}
+          {run.partial && <p className="mt-3 text-sm text-ink-2">Everything made before it was kept. The re-run button under the survey goes on from {run.failed_stage}.</p>}
+          {run.steps.length > 0 && <p className="mt-3 text-xs text-ink-3">Timeouts: {run.timeouts}. Repeated calls: {run.retries}.</p>}
           <dl className="mt-4 grid gap-3 sm:grid-cols-2">
             <div><dt className="flex justify-between text-xs text-ink-3"><span>Tokens</span><span>{run.tokens_used.toLocaleString()} / {run.token_cap.toLocaleString()}</span></dt><dd><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-raised" role="img" aria-label={`${tokenShare}% of the token cap`}><div className="h-full rounded-full bg-azure" style={{ width: `${tokenShare}%` }} /></div></dd></div>
             <div><dt className="flex justify-between text-xs text-ink-3"><span>Spend</span><span>${Number(run.cost_usd).toFixed(4)} / ${Number(run.cost_cap_usd).toFixed(2)}</span></dt><dd><div className="mt-1 h-1.5 overflow-hidden rounded-full bg-raised" role="img" aria-label={`${costShare}% of the cost cap`}><div className="h-full rounded-full bg-azure" style={{ width: `${costShare}%` }} /></div></dd></div>
@@ -107,7 +116,7 @@ export function RunView({ run, tree }: { run: Run; tree: Tree | undefined }) {
         </section>
       )}
 
-      {run.status === "done" && (
+      {finished && (
         <section aria-label="Output files" className="rounded-xl border border-border bg-panel p-4">
           <h3 className="mb-2 text-sm font-semibold text-ink">Handoff pack</h3>
           {run.has_survey && <div className="mb-2"><SimulatedLabel /></div>}

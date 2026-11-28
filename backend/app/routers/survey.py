@@ -63,6 +63,11 @@ class SurveyOut(BaseModel):
     can_rerun: bool
     #: files a later pass did not replace; each says so in its header
     earlier_files: list[str]
+    #: a partial run: the stage that failed and what a re-run will do (see RunOut)
+    failed_stage: str | None
+    resume_stages: list[str]
+    #: repeated endpoints or schemas the contracts stage left out
+    contract_duplicates_dropped: list[str]
     contracts_ok: bool | None  # None = the contracts stage has not run
     contract_problems: dict[str, list[str]] | None
     architecture_ok: bool | None  # None = that stage has not been reached
@@ -106,7 +111,11 @@ def _completed(survey: SurveyRun) -> bool:
 
 
 async def _view(run: CouncilRun, survey: SurveyRun) -> SurveyOut:
+    resume = await job.resume_point(run)
     return SurveyOut(
+        failed_stage=resume.failed_stage if resume else None,
+        resume_stages=list(resume.stages) if resume else [],
+        contract_duplicates_dropped=await job.dropped_duplicates(run.id),
         run_id=run.id,
         status=run.status,
         error=run.error,
@@ -177,10 +186,10 @@ async def rerun_survey_stages(
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
     seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],
 ) -> RunOut:
-    """Run everything after the survey again on a finished one: revision, contracts, drafts,
-    critiques, the final files and architecture, as in a first run. No persona is asked and the
-    survey's model server is not needed. The run's caps and spend carry over. Files that are
-    not replaced stay, marked as from an earlier plan."""
+    """No persona is asked and the survey's model server is not needed; the run's caps and
+    spend carry over. A PARTIAL run goes on from the stage that failed: the revision and
+    everything already made from it are kept. Otherwise everything after the survey runs again
+    as in a first run, and files that are not replaced stay, marked as from an earlier plan."""
     run, survey = await _load(db, user, workspace_id, run_id)
     if not _completed(survey):
         raise HTTPException(
@@ -192,6 +201,7 @@ async def rerun_survey_stages(
     )
     adapters, stage = split_stage_seat(adapters, body.stage_seat, run.synth_provider)
     cap = run.cost_cap_usd if stage is None else min(run.cost_cap_usd, STAGE_SEAT_COST_CAP_USD)
+    resume = await job.resume_point(run, set(adapters))  # before the status changes
     claimed = None
     if not pipeline.is_running(run_id):
         # one atomic step, so two requests cannot both start the run
@@ -211,7 +221,7 @@ async def rerun_survey_stages(
     if claimed is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This run is still working.")
     await db.refresh(run)
-    pipeline.launch(run_id, adapters, later_stages_only=True, stage_seat=stage)
+    pipeline.launch(run_id, adapters, later_stages_only=True, stage_seat=stage, resume=resume)
     return run_summary(run, True)
 
 
