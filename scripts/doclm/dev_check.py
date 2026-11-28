@@ -57,6 +57,34 @@ def metrics(rows: Sequence[tuple[Example, str, bool]]) -> dict:
     }
 
 
+def load_models(model_path: Path, adapter: Path):
+    """The base in bf16 plus the adapter on top. Base outputs: use model.disable_adapter()."""
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(model_path)
+    base = AutoModelForCausalLM.from_pretrained(model_path, dtype=torch.bfloat16).cuda()
+    model = PeftModel.from_pretrained(base, adapter)
+    model.eval()
+    return model, tok
+
+
+def generate(model, tok, ex: Example) -> tuple[str, int, bool]:
+    """Greedy: (reply, new tokens, whether it ran into MAX_NEW_TOKENS without ending)."""
+    import torch
+
+    enc = tok.apply_chat_template(
+        build_messages(ex), add_generation_prompt=True, return_tensors="pt", return_dict=True
+    ).to("cuda")
+    with torch.inference_mode():
+        gen = model.generate(**enc, max_new_tokens=MAX_NEW_TOKENS, do_sample=False)
+    new = gen[0][enc["input_ids"].shape[1] :]
+    reply = tok.decode(new, skip_special_tokens=True)
+    stopped = int(new[-1]) in (tok.eos_token_id, tok.convert_tokens_to_ids("<|end|>"))
+    return reply, len(new), len(new) >= MAX_NEW_TOKENS and not stopped
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--dev", type=Path, required=True)
@@ -70,8 +98,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     os.environ["HF_HUB_OFFLINE"] = os.environ["TRANSFORMERS_OFFLINE"] = "1"
     import torch
-    from peft import PeftModel
-    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     if not torch.cuda.is_available():
         print("ERROR: no CUDA device", file=sys.stderr)
@@ -79,30 +105,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     examples = read_jsonl(args.dev.expanduser())
     out = args.out.expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    tok = AutoTokenizer.from_pretrained(args.model.expanduser())
-    base = AutoModelForCausalLM.from_pretrained(
-        args.model.expanduser(), dtype=torch.bfloat16
-    ).cuda()
-    model = PeftModel.from_pretrained(base, args.adapter.expanduser())
-    model.eval()
+    model, tok = load_models(args.model.expanduser(), args.adapter.expanduser())
 
     table = {}
     for name in ("base", "lora"):
         context = model.disable_adapter() if name == "base" else contextlib.nullcontext()
         rows, t0 = [], time.perf_counter()
-        with context, torch.inference_mode(), (out / f"dev_outputs.{name}.jsonl").open("w") as f:
+        with context, (out / f"dev_outputs.{name}.jsonl").open("w") as f:
             for ex in examples:
-                enc = tok.apply_chat_template(
-                    build_messages(ex),
-                    add_generation_prompt=True,
-                    return_tensors="pt",
-                    return_dict=True,
-                ).to("cuda")
-                gen = model.generate(**enc, max_new_tokens=MAX_NEW_TOKENS, do_sample=False)
-                new = gen[0][enc["input_ids"].shape[1] :]
-                reply = tok.decode(new, skip_special_tokens=True)
-                stopped = int(new[-1]) in (tok.eos_token_id, tok.convert_tokens_to_ids("<|end|>"))
-                hit = len(new) >= MAX_NEW_TOKENS and not stopped
+                reply, n_new, hit = generate(model, tok, ex)
                 score = score_example(ex, reply)
                 rows.append((ex, reply, hit))
                 f.write(
@@ -110,7 +121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         {
                             "id": ex.id,
                             "reply": reply,
-                            "new_tokens": len(new),
+                            "new_tokens": n_new,
                             "hit_max_new_tokens": hit,
                             "score": score.total,
                             "items": score.items,
