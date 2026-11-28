@@ -4,15 +4,18 @@ import { AlertTriangle, Check, FileText, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { isActive, PROVIDERS, seatLabel, type Run, type RunStep } from "@/api/council";
 import type { Tree } from "@/api/workspaces";
+import { SimulatedLabel } from "@/components/council/survey-view";
 import { SeatAvatar } from "@/components/presence/seat-avatar";
 import { cn } from "@/lib/utils";
 
 const OUTPUT_NAMES = ["AGENTS.md", "ARCHITECTURE.md", "PRD.md"];
 const STAGES = [{ key: "draft", label: "Drafts", active: "drafting" }, { key: "critique", label: "Critiques", active: "critiquing" }, { key: "synthesis", label: "Synthesis", active: "synthesizing" }] as const;
-const STAGE_LABEL = { draft: "Draft", critique: "Critique", synthesis: "Synthesis" } as const;
+const STAGE_LABEL = { draft: "Draft", critique: "Critique", synthesis: "Synthesis", revision: "Plan revision", contracts: "Contracts" } as const;
+const BEFORE_DRAFTS = ["surveying", "revising", "contracting"];
 
 function stageState(run: Run, i: number): "done" | "active" | "waiting" {
   if (run.status === "done") return "done";
+  if (BEFORE_DRAFTS.includes(run.status)) return "waiting"; // the survey stages come first
   const order = ["queued", "drafting", "critiquing", "synthesizing"];
   const at = order.indexOf(run.status);
   if (at < 0) return run.steps.some((s) => s.stage === STAGES[i].key) ? "done" : "waiting"; // failed or capped: what actually ran
@@ -71,6 +74,7 @@ export function RunView({ run, tree }: { run: Run; tree: Tree | undefined }) {
             <li className="ml-auto text-sm">
               {run.status === "done" && <span className="rounded-full bg-success/15 px-2 py-0.5 text-xs font-medium text-success">Done</span>}
               {run.status === "capped" && <span className="rounded-full bg-warning/20 px-2 py-0.5 text-xs font-medium text-warning">Stopped at the cap</span>}
+              {run.status === "cancelled" && <span className="rounded-full bg-raised px-2 py-0.5 text-xs font-medium text-ink-2">Cancelled</span>}
               {run.status === "failed" && <span className="rounded-full bg-danger/15 px-2 py-0.5 text-xs font-medium text-danger">Failed</span>}
               {active && <span className="text-xs text-ink-3">{run.status === "queued" ? "Starting" : "Working"}…</span>}
             </li>
@@ -104,6 +108,7 @@ export function RunView({ run, tree }: { run: Run; tree: Tree | undefined }) {
       {run.status === "done" && (
         <section aria-label="Output files" className="rounded-xl border border-border bg-panel p-4">
           <h3 className="mb-2 text-sm font-semibold text-ink">Handoff pack</h3>
+          {run.has_survey && <div className="mb-2"><SimulatedLabel /></div>}
           {outputs.length === 0 ? <p className="text-sm text-ink-3">The files are saved in the output folder.</p> : (
             <ul className="space-y-1">{outputs.map((f) => <li key={f.id}><Link href={`/app/file/${f.id}`} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-ink hover:bg-raised"><FileText className="size-4 text-ink-3" aria-hidden />{f.name}</Link></li>)}</ul>
           )}

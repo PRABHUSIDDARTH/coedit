@@ -57,6 +57,19 @@ Open **http://localhost:5173**. `make seed` creates demo accounts and a workspac
 
 `website/` is the static product page, deployed separately from the app. It uses two extra dependencies that are not part of the app stack: three.js (bundled into `website/assets/hero.js` for the 3D logo) and esbuild (to build that bundle). See `website/README.md`.
 
+## Founder survey (experimental, simulated respondents)
+
+An optional first stage of a council run. A **local** language model plays generated personas (default 200, at most 1,000, from a stored seed) and answers six questions about the brief. Plain code totals the answers into score distributions, segments and grouped concerns. One council seat then revises the plan, citing the finding behind each change, and writes an OpenAPI file and JSON Schemas; the council's usual stages work from the revised plan.
+
+> **Simulated respondents - hypotheses to test, not market evidence.** The same line is on every results screen and in every exported file of a survey run.
+
+- Off unless `DOCLM_URL` points at `scripts/doclm/serve_doclm.py`; the UI then shows the step. Persona calls go only to that server, with the docLM adapter off, and never fall back to a cloud provider. If it is down the run fails and can be resumed.
+- The plan revision, contracts and later stages use your council seats, as any run does.
+- Persona weights can be replaced per run through the API (`survey.weights`); the UI sets N and the seed only. Attributes are sampled independently, so the mix is whatever the weights say, not a model of a market.
+- Contract checks are basic: the YAML and JSON must parse and the OpenAPI file must have its basic structure. That does not show the contracts are right.
+- Docker Compose: the model server listens on `127.0.0.1` only, so the API container should not be able to reach it as configured (not tested). Running the API on the host (`make dev`) can.
+- New direct dependency: PyYAML (`pyyaml`, already installed with `uvicorn[standard]`), used with `safe_load` to check the OpenAPI file.
+
 ## docLM (experimental local edit suggestions)
 
 docLM v2 is a LoRA adapter on Phi-4-mini-instruct, trained for one task, `suggest_edits`, on 1,200 documentation paragraphs and 800 model-generated passages, all with errors injected by code. Full numbers, data sources and limits are in the [model card](docs/doclm/MODEL_CARD.md).

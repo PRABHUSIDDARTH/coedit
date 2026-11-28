@@ -120,6 +120,8 @@ class World:
             "folder_id": self.folder_id,
             "file_id": self.file_id,
             "user_id": self.users["viewer"]["id"],
+            # no such run: the role check must answer before the run is looked up
+            "run_id": "00000000-0000-4000-8000-000000000001",
         }
 
 

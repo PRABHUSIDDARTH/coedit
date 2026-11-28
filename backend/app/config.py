@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     # Base URL of scripts/doclm/serve_doclm.py, e.g. http://127.0.0.1:8009. Empty = docLM is off.
     # Operator setting only (never user input), so it does not pass the seat SSRF guard.
     doclm_url: str = ""
+    # Founder survey: persona calls in flight at once. The local server generates one at a time,
+    # so more mostly queues them.
+    survey_concurrency: int = Field(default=2, ge=1, le=8)
 
     @model_validator(mode="after")
     def _database_url_from_parts(self) -> "Settings":

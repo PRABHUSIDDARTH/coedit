@@ -1,9 +1,11 @@
+import secrets
 import uuid
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from sqlalchemy import select
@@ -17,8 +19,20 @@ from app.council.adapters.openai_compat import OpenAICompatAdapter
 from app.council.models_list import list_models
 from app.council.presets import get_presets, preset_hosts
 from app.council.seats import SeatConfig
+from app.council.survey import personas
+from app.council.survey.runner import MAX_CONCURRENCY
 from app.deps import CurrentUser, DbSession, require_role
-from app.models import CouncilRun, CouncilStep, Provider, ProviderKey, Role, RunStatus, Stage, User
+from app.models import (
+    CouncilRun,
+    CouncilStep,
+    Provider,
+    ProviderKey,
+    Role,
+    RunStatus,
+    Stage,
+    SurveyRun,
+    User,
+)
 from app.routers.folders import folder_in_workspace
 from app.services import crypto
 
@@ -52,6 +66,20 @@ class SeatIn(BaseModel):
     api_key: SecretStr | None = None
 
 
+def get_survey_transport() -> httpx.AsyncBaseTransport | None:
+    """FastAPI dependency: how persona calls reach DOCLM_URL (tests override it with a mock)."""
+    return None
+
+
+class SurveyIn(BaseModel):
+    """Run a founder survey before the council. `weights` replaces whole persona attributes."""
+
+    n: int = Field(default=personas.DEFAULT_N, ge=1, le=personas.MAX_N)
+    seed: int | None = Field(default=None, ge=0, le=2**31 - 1)  # None = pick one and store it
+    concurrency: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY)
+    weights: dict[str, dict[str, float]] | None = None
+
+
 class RunIn(BaseModel):
     brief: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
     output_folder_id: uuid.UUID | None = None
@@ -60,6 +88,7 @@ class RunIn(BaseModel):
     # Larger values are accepted and clamped to the server maximum (200k tokens / $5).
     token_cap: int = Field(gt=0)
     cost_cap_usd: Decimal = Field(gt=0)
+    survey: SurveyIn | None = None
 
 
 class StepOut(BaseModel):
@@ -92,6 +121,8 @@ class RunOut(BaseModel):
     steps: list[StepOut] = []
     #: one line per failed step ("critique by groq: critique scores could not be parsed")
     report: list[str] = []
+    #: this run began with a founder survey (see /survey)
+    has_survey: bool = False
 
 
 class ProviderInfo(BaseModel):
@@ -113,6 +144,9 @@ class ConfigOut(BaseModel):
     allow_local_providers: bool
     max_token_cap: int
     max_cost_cap_usd: Decimal
+    survey_available: bool  # DOCLM_URL is set; the URL itself is never sent
+    survey_default_n: int
+    survey_max_n: int
 
 
 @router.get("/council/config", response_model=ConfigOut)
@@ -143,6 +177,9 @@ async def council_config(user: CurrentUser, db: DbSession) -> ConfigOut:
         allow_local_providers=settings.council_allow_local_providers,
         max_token_cap=pipeline.HARD_TOKEN_CAP,
         max_cost_cap_usd=pipeline.HARD_COST_CAP_USD,
+        survey_available=bool(settings.doclm_url.strip()),
+        survey_default_n=personas.DEFAULT_N,
+        survey_max_n=personas.MAX_N,
     )
 
 
@@ -262,24 +299,14 @@ async def start_run(
     db: DbSession,
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
     seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],
-) -> CouncilRun:
+    survey_transport: Annotated[httpx.AsyncBaseTransport | None, Depends(get_survey_transport)],
+) -> RunOut:
     await require_role(db, user, workspace_id, Role.owner)
     await folder_in_workspace(db, body.output_folder_id, workspace_id)
-    keys = await _decrypted_keys(db, user)
-    adapters: dict[str, LLMAdapter] = dict(factory(keys))
-    if body.seats:
-        # Custom seats make their own council: native providers take part only with a key of
-        # their own (no demo seats next to real ones), unless the demo mode is switched on.
-        if not get_settings().council_fake:
-            adapters = {p: a for p, a in adapters.items() if Provider(p) in keys}
-        for seat in await _validated_seats(body.seats):
-            adapters[seat.seat_id] = seat_factory(seat)
-    if len(adapters) < 2 or body.synth_provider not in adapters:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "The council needs at least two seats, and the synthesis seat must be one of them. "
-            "Add a provider API key under Settings or add an OpenAI-compatible seat.",
-        )
+    survey = _survey_row(body.survey) if body.survey else None
+    adapters = await council_adapters(
+        db, user, body.seats, body.synth_provider, factory, seat_factory
+    )
     run = CouncilRun(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -294,10 +321,71 @@ async def start_run(
         cost_usd=Decimal(0),
     )
     db.add(run)
+    if survey is not None:
+        await db.flush()
+        survey.run_id = run.id
+        db.add(survey)
     await db.commit()
     await db.refresh(run)
-    pipeline.launch(run.id, adapters)  # the decrypted keys live only inside these adapters
-    return run
+    # the decrypted keys live only inside these adapters
+    pipeline.launch(run.id, adapters, survey_transport)
+    return run_summary(run, survey is not None)
+
+
+def run_summary(run: CouncilRun, has_survey: bool) -> RunOut:
+    out = RunOut.model_validate(run)
+    out.has_survey = has_survey
+    return out
+
+
+def require_survey_available() -> None:
+    if not get_settings().doclm_url.strip():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The founder survey is not available: DOCLM_URL is not set.",
+        )
+
+
+def _survey_row(body: SurveyIn) -> SurveyRun:
+    require_survey_available()
+    try:
+        weights = personas.resolve_config(body.weights)
+    except ValueError as exc:
+        raise _bad(f"Survey weights: {exc}") from None
+    seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
+    return SurveyRun(
+        n=body.n,
+        seed=seed,
+        concurrency=body.concurrency or get_settings().survey_concurrency,
+        weights=weights,
+    )
+
+
+async def council_adapters(
+    db: AsyncSession,
+    user: User,
+    seats: list[SeatIn],
+    synth_provider: str,
+    factory: AdapterFactory,
+    seat_factory: SeatFactory,
+) -> dict[str, LLMAdapter]:
+    """The seats a run (or a resumed run) works with; 409 if they cannot make a council."""
+    keys = await _decrypted_keys(db, user)
+    adapters: dict[str, LLMAdapter] = dict(factory(keys))
+    if seats:
+        # Custom seats make their own council: native providers take part only with a key of
+        # their own (no demo seats next to real ones), unless the demo mode is switched on.
+        if not get_settings().council_fake:
+            adapters = {p: a for p, a in adapters.items() if Provider(p) in keys}
+        for seat in await _validated_seats(seats):
+            adapters[seat.seat_id] = seat_factory(seat)
+    if len(adapters) < 2 or synth_provider not in adapters:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The council needs at least two seats, and the synthesis seat must be one of them. "
+            "Add a provider API key under Settings or add an OpenAI-compatible seat.",
+        )
+    return adapters
 
 
 async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
@@ -306,7 +394,7 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
             select(CouncilStep).where(CouncilStep.run_id == run.id).order_by(CouncilStep.created_at)
         )
     ).all()
-    out = RunOut.model_validate(run)
+    out = run_summary(run, await db.get(SurveyRun, run.id) is not None)
     out.steps = [
         StepOut(
             stage=s.stage,
@@ -334,7 +422,11 @@ async def list_runs(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -
         .order_by(CouncilRun.created_at.desc())
         .limit(10)
     )
-    return [RunOut.model_validate(run) for run in runs]
+    runs = list(runs)
+    surveyed = set(
+        await db.scalars(select(SurveyRun.run_id).where(SurveyRun.run_id.in_([r.id for r in runs])))
+    )
+    return [run_summary(run, run.id in surveyed) for run in runs]
 
 
 @router.get("/council/runs/{run_id}", response_model=RunOut)

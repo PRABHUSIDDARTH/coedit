@@ -1,0 +1,178 @@
+"""The founder survey of a council run: progress and findings, artifacts, cancel and resume.
+Starting one is `POST .../council/runs` with a `survey` object. Owner only, like the council."""
+
+import uuid
+from typing import Annotated
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.council import pipeline
+from app.council.adapters import AdapterFactory, get_adapter_factory
+from app.council.survey import LABEL, job, outputs
+from app.deps import CurrentUser, DbSession, require_role
+from app.models import CouncilRun, Role, RunStatus, SurveyArtifact, SurveyRun, User
+from app.routers.council import (
+    RunOut,
+    SeatFactory,
+    SeatIn,
+    council_adapters,
+    get_seat_factory,
+    get_survey_transport,
+    require_survey_available,
+    run_summary,
+)
+
+router = APIRouter(prefix="/api/workspaces/{workspace_id}/council/runs", tags=["survey"])
+RESUMABLE = (RunStatus.failed, RunStatus.cancelled)
+
+
+class ProgressOut(BaseModel):
+    total: int
+    valid: int
+    invalid: int
+    remaining: int
+
+
+class SurveyOut(BaseModel):
+    label: str = LABEL  # must be shown with every result
+    run_id: uuid.UUID
+    status: RunStatus
+    error: str | None
+    n: int
+    seed: int
+    concurrency: int
+    weights: dict
+    progress: ProgressOut
+    stats: dict | None
+    findings: dict | None
+    original_plan: str
+    revised_plan: str | None
+    diff: list[dict[str, str]]
+    changes: list[dict] | None
+    rejected_changes: list[dict] | None
+    contracts_ok: bool | None  # None = the contracts stage has not run
+    contract_problems: dict[str, list[str]] | None
+
+
+class ArtifactOut(BaseModel):
+    name: str
+    content: str
+
+
+class ArtifactsOut(BaseModel):
+    label: str = LABEL
+    artifacts: list[ArtifactOut]
+
+
+class ResumeIn(BaseModel):
+    """Custom seats must be sent again: their keys are never stored."""
+
+    seats: list[SeatIn] = Field(default_factory=list, max_length=5)
+
+
+async def _load(
+    db: AsyncSession, user: User, workspace_id: uuid.UUID, run_id: uuid.UUID
+) -> tuple[CouncilRun, SurveyRun]:
+    # the role comes first, so a viewer gets 403 whether or not the run exists
+    await require_role(db, user, workspace_id, Role.owner)
+    run = await db.get(CouncilRun, run_id)
+    survey = await db.get(SurveyRun, run_id)
+    if run is None or survey is None or run.workspace_id != workspace_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    return run, survey
+
+
+async def _view(run: CouncilRun, survey: SurveyRun) -> SurveyOut:
+    return SurveyOut(
+        run_id=run.id,
+        status=run.status,
+        error=run.error,
+        n=survey.n,
+        seed=survey.seed,
+        concurrency=survey.concurrency,
+        weights=survey.weights,
+        progress=ProgressOut(**await job.progress(run.id, survey.n)),
+        stats=survey.stats,
+        findings=survey.findings,
+        original_plan=run.brief,
+        revised_plan=survey.revised_plan,
+        diff=outputs.plan_diff(run.brief, survey.revised_plan) if survey.revised_plan else [],
+        changes=survey.changes,
+        rejected_changes=survey.rejected_changes,
+        contracts_ok=None if survey.contract_problems is None else not survey.contract_problems,
+        contract_problems=survey.contract_problems,
+    )
+
+
+@router.get("/{run_id}/survey", response_model=SurveyOut)
+async def get_survey(
+    workspace_id: uuid.UUID, run_id: uuid.UUID, user: CurrentUser, db: DbSession
+) -> SurveyOut:
+    return await _view(*await _load(db, user, workspace_id, run_id))
+
+
+@router.get("/{run_id}/survey/artifacts", response_model=ArtifactsOut)
+async def get_artifacts(
+    workspace_id: uuid.UUID, run_id: uuid.UUID, user: CurrentUser, db: DbSession
+) -> ArtifactsOut:
+    await _load(db, user, workspace_id, run_id)
+    rows = await db.scalars(
+        select(SurveyArtifact)
+        .where(SurveyArtifact.run_id == run_id)
+        .order_by(SurveyArtifact.created_at, SurveyArtifact.name)
+    )
+    return ArtifactsOut(artifacts=[ArtifactOut(name=a.name, content=a.content) for a in rows])
+
+
+@router.post("/{run_id}/survey/cancel", response_model=SurveyOut)
+async def cancel_survey(
+    workspace_id: uuid.UUID, run_id: uuid.UUID, user: CurrentUser, db: DbSession
+) -> SurveyOut:
+    run, survey = await _load(db, user, workspace_id, run_id)
+    if not await pipeline.cancel(run_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This run is not running.")
+    await db.refresh(run)
+    await db.refresh(survey)
+    return await _view(run, survey)
+
+
+@router.post("/{run_id}/survey/resume", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)
+async def resume_survey(
+    workspace_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: ResumeIn,
+    user: CurrentUser,
+    db: DbSession,
+    factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
+    seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],
+    survey_transport: Annotated[httpx.AsyncBaseTransport | None, Depends(get_survey_transport)],
+) -> RunOut:
+    """Continue a failed or cancelled survey run: stored answers are kept, only the remaining
+    personas are asked, and the later stages run again. The run's caps and spend carry over."""
+    run, _ = await _load(db, user, workspace_id, run_id)
+    require_survey_available()
+    adapters = await council_adapters(
+        db, user, body.seats, run.synth_provider, factory, seat_factory
+    )
+    claimed = None
+    if not pipeline.is_running(run_id):
+        # one atomic step, so two resume requests cannot both start the run
+        claimed = await db.scalar(
+            update(CouncilRun)
+            .where(CouncilRun.id == run_id, CouncilRun.status.in_(RESUMABLE))
+            .values(status=RunStatus.queued, error=None, finished_at=None)
+            .returning(CouncilRun.id)
+        )
+        await db.commit()
+    if claimed is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Only a failed or cancelled run can be resumed."
+        )
+    await job.clear_results(run_id)
+    await db.refresh(run)
+    pipeline.launch(run_id, adapters, survey_transport)
+    return run_summary(run, True)

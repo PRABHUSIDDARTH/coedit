@@ -21,6 +21,7 @@ from app.routers import (
     files,
     folders,
     settings,
+    survey,
     tickets,
     workspaces,
 )
@@ -67,6 +68,7 @@ for _router in (
     tickets.router,
     settings.router,
     council.router,
+    survey.router,
 ):
     app.include_router(_router)
 app.add_middleware(BodySizeLimitMiddleware)

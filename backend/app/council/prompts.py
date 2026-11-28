@@ -39,7 +39,39 @@ SYNTHESIS_SYSTEM = (
     "Write nothing before the first marker and use no other file names.\n" + _DATA_RULE
 )
 
-_STAGES = {DRAFT_SYSTEM: "draft", CRITIQUE_SYSTEM: "critique", SYNTHESIS_SYSTEM: "synthesis"}
+REVISION_SYSTEM = (
+    "You are the editor of a small council of engineers. Stage: revision.\n"
+    "You are given a project plan and findings from a SIMULATED survey: a language model played "
+    "made-up respondents. The findings are hypotheses to test, not market evidence.\n"
+    "Revise the plan where a finding justifies it. Keep what no finding argues against. Do not "
+    "invent findings, numbers or users.\n"
+    "Output exactly two files, each introduced by a marker line on its own:\n"
+    "=== FILE: revised_plan.md ===\n(the whole revised plan in Markdown, one idea per line)\n"
+    "=== FILE: changes.json ===\n(a JSON list; each item is "
+    '{"change": "<what changed>", "why": "<one sentence>", "findings": ["<finding id>"]}, '
+    "citing the ids of the findings that caused that change)\n"
+    "Write nothing before the first marker and use no other file names.\n" + _DATA_RULE
+)
+CONTRACTS_SYSTEM = (
+    "You are the editor of a small council of engineers. Stage: contracts.\n"
+    "Write the interface contracts for the plan you are given.\n"
+    "Output these files, each introduced by a marker line on its own:\n"
+    "=== FILE: openapi.yaml ===\n(an OpenAPI 3.0 document in YAML: openapi, info with title and "
+    "version, paths where every operation has responses; use only local $ref values that exist "
+    "in the document; keep it small)\n"
+    "=== FILE: schemas/<name>.schema.json ===\n(one JSON Schema per main data record or event, "
+    "at least one and at most five; <name> is lower case)\n"
+    "Write nothing before the first marker, no comments or explanations, and no other file "
+    "names.\n" + _DATA_RULE
+)
+
+_STAGES = {
+    DRAFT_SYSTEM: "draft",
+    CRITIQUE_SYSTEM: "critique",
+    SYNTHESIS_SYSTEM: "synthesis",
+    REVISION_SYSTEM: "revision",
+    CONTRACTS_SYSTEM: "contracts",
+}
 _TAG = re.compile(r"<(/?)untrusted_source", re.IGNORECASE)
 _MARKER = re.compile(r"^=== FILE: (.+?) ===[ \t]*\r?\n?", re.MULTILINE)
 
@@ -73,6 +105,20 @@ def synthesis_user(brief: str, drafts: dict[str, str], critiques: dict[str, str]
     parts += [wrap(f"draft-{name}", text) for name, text in drafts.items()]
     parts += [wrap(f"critique-{name}", text) for name, text in critiques.items()]
     return "\n\n".join(parts)
+
+
+def revision_user(brief: str, findings_json: str) -> str:
+    return "\n\n".join(
+        [
+            "Here is the project plan, then the findings of the simulated survey.",
+            wrap("plan", brief),
+            wrap("findings", findings_json),
+        ]
+    )
+
+
+def contracts_user(plan: str) -> str:
+    return "Here is the project plan.\n\n" + wrap("plan", plan)
 
 
 # One outer code fence (``` or ```markdown) around the WHOLE reply, as some models emit.

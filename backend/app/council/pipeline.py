@@ -10,13 +10,23 @@ import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+import httpx
 from sqlalchemy import func, select, update
 
 from app.council import prompts
 from app.council.adapters.base import Completion, LLMAdapter, ProviderError
 from app.council.prices import Price, UnknownModelPrice, price_for
 from app.db import SessionLocal
-from app.models import CouncilRun, CouncilStep, File, FileKind, Folder, RunStatus, Stage
+from app.models import (
+    CouncilRun,
+    CouncilStep,
+    File,
+    FileKind,
+    Folder,
+    RunStatus,
+    Stage,
+    SurveyRun,
+)
 from app.services import storage
 
 logger = logging.getLogger(__name__)
@@ -25,12 +35,27 @@ HARD_TOKEN_CAP = 200_000
 HARD_COST_CAP_USD = Decimal(5)
 CALL_TIMEOUT_SECONDS = 120
 # Output allowance per call (for Claude this includes thinking tokens).
-MAX_TOKENS = {Stage.draft: 4000, Stage.critique: 3000, Stage.synthesis: 12000}
+MAX_TOKENS = {
+    Stage.draft: 4000,
+    Stage.critique: 3000,
+    Stage.synthesis: 12000,
+    Stage.revision: 4000,
+    Stage.contracts: 6000,
+}
 # A seat with less than this left under its own token cap sits the stage out.
 MIN_OUTPUT_TOKENS = 200
-ACTIVE = (RunStatus.queued, RunStatus.drafting, RunStatus.critiquing, RunStatus.synthesizing)
+ACTIVE = (
+    RunStatus.queued,
+    RunStatus.surveying,
+    RunStatus.revising,
+    RunStatus.contracting,
+    RunStatus.drafting,
+    RunStatus.critiquing,
+    RunStatus.synthesizing,
+)
 
-_tasks: set[asyncio.Task[None]] = set()  # strong references so running tasks are not collected
+# strong references so running tasks are not collected, and so one run can be cancelled
+_tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
 
 
 def seat_price(adapter: LLMAdapter) -> Price:
@@ -146,7 +171,12 @@ async def _set_status(run_id: uuid.UUID, status: RunStatus, error: str | None = 
     if status not in ACTIVE:
         values |= {"error": error, "finished_at": func.now()}
     async with SessionLocal() as db:
-        await db.execute(update(CouncilRun).where(CouncilRun.id == run_id).values(**values))
+        # a cancelled run stays cancelled, whatever its dying task still tries to record
+        await db.execute(
+            update(CouncilRun)
+            .where(CouncilRun.id == run_id, CouncilRun.status != RunStatus.cancelled)
+            .values(**values)
+        )
         await db.commit()
 
 
@@ -204,8 +234,15 @@ async def _run_stage(
     return outputs
 
 
-async def _save_files(run: CouncilRun, files: dict[str, str]) -> None:
+async def _save_files(run: CouncilRun, files: dict[str, str], *, survey: bool = False) -> None:
     from app.routers.blobs import add_version  # local import: routers import this module
+
+    if survey:  # exports of a survey run carry the "simulated respondents" line
+        from app.council.survey import job, outputs
+
+        for name, content in files.items():
+            await job.save_artifact(run.id, name, content)
+        files = {name: outputs.labelled(name, content) for name, content in files.items()}
 
     async with SessionLocal() as db:
         folder_id = run.output_folder_id
@@ -229,7 +266,11 @@ async def _save_files(run: CouncilRun, files: dict[str, str]) -> None:
         await db.commit()
 
 
-async def _run(run_id: uuid.UUID, adapters: dict[str, LLMAdapter]) -> None:
+async def _run(
+    run_id: uuid.UUID,
+    adapters: dict[str, LLMAdapter],
+    survey_transport: httpx.AsyncBaseTransport | None = None,
+) -> None:
     adapters = {str(seat): adapter for seat, adapter in adapters.items()}
     async with SessionLocal() as db:
         run = await db.get_one(CouncilRun, run_id)
@@ -245,8 +286,33 @@ async def _run(run_id: uuid.UUID, adapters: dict[str, LLMAdapter]) -> None:
         )
         return
 
-    budget = Budget(run.token_cap, run.cost_cap_usd)
+    async with SessionLocal() as db:
+        survey = await db.get(SurveyRun, run_id) is not None
+        # a resumed run keeps what it already spent, so the caps hold across resumes
+        used = await db.execute(
+            select(
+                CouncilStep.provider,
+                func.sum(CouncilStep.input_tokens + CouncilStep.output_tokens),
+            )
+            .where(CouncilStep.run_id == run_id)
+            .group_by(CouncilStep.provider)
+        )
+        seat_tokens = {provider: int(total) for provider, total in used.all()}
+    budget = Budget(
+        run.token_cap,
+        run.cost_cap_usd,
+        tokens=run.tokens_used or 0,
+        cost=run.cost_usd or Decimal(0),
+        seat_tokens=seat_tokens,
+    )
     brief = run.brief
+    if survey:  # survey -> revision -> contracts; the stages below then use the revised plan
+        from app.council.survey import job  # local import: job imports this module
+
+        revised = await job.run_survey_stages(run, adapters, budget, survey_transport)
+        if revised is None:
+            return
+        brief = revised
 
     drafts = await _run_stage(
         run_id,
@@ -310,22 +376,60 @@ async def _run(run_id: uuid.UUID, adapters: dict[str, LLMAdapter]) -> None:
             run_id, RunStatus.failed, f"The synthesis output is missing {' and '.join(missing)}."
         )
         return
-    await _save_files(run, files)
+    await _save_files(run, files, survey=survey)
     await _set_status(run_id, RunStatus.done)
 
 
-async def run_council(run_id: uuid.UUID, adapters: dict[str, LLMAdapter]) -> None:
+async def run_council(
+    run_id: uuid.UUID,
+    adapters: dict[str, LLMAdapter],
+    survey_transport: httpx.AsyncBaseTransport | None = None,
+) -> None:
     try:
-        await _run(run_id, adapters)
+        await _run(run_id, adapters, survey_transport)
     except Exception as exc:  # noqa: BLE001
         logger.error("council run %s crashed: %s", run_id, type(exc).__name__)
         await _set_status(run_id, RunStatus.failed, f"Internal error ({type(exc).__name__}).")
 
 
-def launch(run_id: uuid.UUID, adapters: dict[str, LLMAdapter]) -> None:
-    task = asyncio.create_task(run_council(run_id, adapters), name=f"council-{run_id}")
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+def launch(
+    run_id: uuid.UUID,
+    adapters: dict[str, LLMAdapter],
+    survey_transport: httpx.AsyncBaseTransport | None = None,
+) -> None:
+    task = asyncio.create_task(
+        run_council(run_id, adapters, survey_transport), name=f"council-{run_id}"
+    )
+    _tasks[run_id] = task
+
+    def forget(done: asyncio.Task[None]) -> None:
+        if _tasks.get(run_id) is done:
+            del _tasks[run_id]
+
+    task.add_done_callback(forget)
+
+
+def is_running(run_id: uuid.UUID) -> bool:
+    task = _tasks.get(run_id)
+    return task is not None and not task.done()
+
+
+async def cancel(run_id: uuid.UUID) -> bool:
+    """Mark an active run cancelled and stop its task. False if it was not active."""
+    async with SessionLocal() as db:
+        changed = await db.scalar(
+            update(CouncilRun)
+            .where(CouncilRun.id == run_id, CouncilRun.status.in_(ACTIVE))
+            .values(status=RunStatus.cancelled, error=None, finished_at=func.now())
+            .returning(CouncilRun.id)
+        )
+        await db.commit()
+    if changed is None:
+        return False
+    if task := _tasks.get(run_id):
+        task.cancel()
+        await asyncio.wait([task], timeout=10)
+    return True
 
 
 async def fail_interrupted_runs() -> int:

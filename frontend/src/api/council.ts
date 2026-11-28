@@ -3,7 +3,7 @@ import { api } from "./client";
 
 export type Provider = "anthropic" | "openai" | "google";
 export type ProviderMode = "live" | "demo" | "missing";
-export type RunStatus = "queued" | "drafting" | "critiquing" | "synthesizing" | "done" | "failed" | "capped";
+export type RunStatus = "queued" | "surveying" | "revising" | "contracting" | "drafting" | "critiquing" | "synthesizing" | "done" | "failed" | "capped" | "cancelled";
 
 export const PROVIDERS: Provider[] = ["anthropic", "openai", "google"];
 export const PROVIDER_LABEL: Record<Provider, string> = {
@@ -11,7 +11,7 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   openai: "OpenAI",
   google: "Google",
 };
-const TERMINAL: RunStatus[] = ["done", "failed", "capped"];
+const TERMINAL: RunStatus[] = ["done", "failed", "capped", "cancelled"];
 export const isActive = (status: RunStatus) => !TERMINAL.includes(status);
 
 export interface StoredKey {
@@ -35,10 +35,14 @@ export interface CouncilConfig {
   allow_local_providers: boolean;
   max_token_cap: number;
   max_cost_cap_usd: string;
+  /** False when the server has no DOCLM_URL: the founder-survey step is then hidden. */
+  survey_available: boolean;
+  survey_default_n: number;
+  survey_max_n: number;
 }
 
 export interface RunStep {
-  stage: "draft" | "critique" | "synthesis";
+  stage: "draft" | "critique" | "synthesis" | "revision" | "contracts";
   provider: string; // a built-in provider or a custom seat id
   model: string;
   input_tokens: number;
@@ -64,6 +68,8 @@ export interface Run {
   steps: RunStep[];
   /** One line per failed step, e.g. a critique whose scores could not be read. */
   report: string[];
+  /** The run began with a founder survey. */
+  has_survey: boolean;
 }
 
 /** An OpenAI-compatible seat as the API takes it. Prices are USD per million tokens (0 = free or local). */
@@ -92,6 +98,8 @@ export interface RunRequest {
   seats?: SeatRequest[];
   token_cap: number;
   cost_cap_usd: string;
+  /** Run a founder survey first. Left out = the council runs on the brief as written. */
+  survey?: { n: number; seed?: number };
 }
 
 export function useCouncilConfig() {
@@ -148,5 +156,113 @@ export function useSeatModels(workspaceId: string) {
   return useMutation({
     mutationFn: (body: { preset: string | null; base_url: string | null; api_key: string | null }) =>
       api<ModelList>(`/workspaces/${workspaceId}/council/models`, { method: "POST", body }),
+  });
+}
+
+// ---- founder survey (simulated respondents) -------------------------------------------------
+
+export interface SurveyProgress {
+  total: number;
+  valid: number;
+  invalid: number;
+  remaining: number;
+}
+
+export interface SurveyDistribution {
+  counts: Record<string, number>;
+  mean: number | null;
+}
+
+export interface SurveyGroup {
+  n: number;
+  problem_severity: SurveyDistribution;
+  would_use: SurveyDistribution;
+  would_pay: Record<string, number>;
+}
+
+export interface SurveyTextGroup {
+  label: string;
+  count: number;
+  share: number;
+  examples: string[];
+}
+
+export interface SurveyStats {
+  respondents: { requested: number; valid: number; invalid: number; unanswered: number; invalid_reasons: Record<string, number>; distinct_answer_sets: number };
+  overall: SurveyGroup;
+  segments: Record<string, Record<string, SurveyGroup>>;
+  concerns: SurveyTextGroup[];
+  must_haves: SurveyTextGroup[];
+  dealbreakers: SurveyTextGroup[];
+}
+
+export interface SurveyFinding {
+  id: string;
+  kind: string;
+  summary: string;
+  examples?: string[];
+}
+
+export interface SurveyChange {
+  change: string;
+  why: string;
+  findings: string[];
+  unknown_findings?: string[];
+}
+
+export interface Survey {
+  label: string;
+  run_id: string;
+  status: RunStatus;
+  error: string | null;
+  n: number;
+  seed: number;
+  concurrency: number;
+  progress: SurveyProgress;
+  stats: SurveyStats | null;
+  findings: { findings: SurveyFinding[] } | null;
+  original_plan: string;
+  revised_plan: string | null;
+  diff: { op: "same" | "add" | "del"; text: string }[];
+  changes: SurveyChange[] | null;
+  rejected_changes: SurveyChange[] | null;
+  contracts_ok: boolean | null;
+  contract_problems: Record<string, string[]> | null;
+}
+
+export interface SurveyArtifact {
+  name: string;
+  content: string;
+}
+
+const surveyPath = (workspaceId: string, runId: string) => `/workspaces/${workspaceId}/council/runs/${runId}/survey`;
+
+/** Progress and results; polls once a second while the run is working. */
+export function useSurvey(workspaceId: string, runId: string, status: RunStatus) {
+  return useQuery({
+    queryKey: ["survey", runId, status],
+    queryFn: () => api<Survey>(surveyPath(workspaceId, runId)),
+    refetchInterval: isActive(status) ? 1000 : false,
+  });
+}
+
+export function useSurveyArtifacts(workspaceId: string, runId: string, status: RunStatus) {
+  return useQuery({
+    queryKey: ["survey-artifacts", runId, status],
+    queryFn: () => api<{ label: string; artifacts: SurveyArtifact[] }>(`${surveyPath(workspaceId, runId)}/artifacts`),
+  });
+}
+
+/** Cancel a running survey run, or resume a failed or cancelled one (custom seats are sent again). */
+export function useSurveyAction(workspaceId: string, runId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (action: { kind: "cancel" } | { kind: "resume"; seats: SeatRequest[] }): Promise<unknown> =>
+      api(`${surveyPath(workspaceId, runId)}/${action.kind}`, { method: "POST", body: action.kind === "resume" ? { seats: action.seats } : undefined }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["run", runId] });
+      void qc.invalidateQueries({ queryKey: ["runs", workspaceId] });
+      void qc.invalidateQueries({ queryKey: ["survey", runId] });
+    },
   });
 }

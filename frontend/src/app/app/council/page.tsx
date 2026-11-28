@@ -8,11 +8,14 @@ import type { Tree } from "@/api/workspaces";
 import { CustomSeats, seatProblem, toRequest, type SeatDraft } from "@/components/council/custom-seats";
 import { ProviderKeys } from "@/components/council/keys";
 import { RunView } from "@/components/council/run-view";
+import { SurveyStep, type SurveyDraft } from "@/components/council/survey-step";
+import { SurveyView } from "@/components/council/survey-view";
 import { EmptyState, ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { useCurrentWorkspace } from "@/hooks/use-workspace";
+import { surveyRequest, clampN } from "@/lib/survey";
 import { timeAgo } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -42,6 +45,7 @@ export default function CouncilPage() {
   const [tokenCap, setTokenCap] = useState(60_000);
   const [costCap, setCostCap] = useState("1.00");
   const [pickedId, setPickedId] = useState<string | null>(null);
+  const [survey, setSurvey] = useState<SurveyDraft>({ on: false, n: 200, seed: "" });
 
   useEffect(() => { if (seed) setSeed(""); }, [seed, setSeed]);
 
@@ -56,6 +60,8 @@ export default function CouncilPage() {
   const folders = useMemo(() => (tree.data ? folderOptions(tree.data) : []), [tree.data]);
   const isOwner = current?.role === "owner";
   const busy = start.isPending || (run.data ? isActive(run.data.status) : false);
+  const surveyAvailable = config.data?.survey_available ?? false;
+  const maxN = config.data?.survey_max_n ?? 1000;
   const anyDemo = usableNative.some((p) => modes.get(p) === "demo");
 
   // When a run finishes its files appear in the tree.
@@ -65,7 +71,7 @@ export default function CouncilPage() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!synthChoice) return;
-    start.mutate({ brief: brief.trim(), output_folder_id: folderId || null, synth_provider: synthChoice, seats: seats.map(toRequest), token_cap: tokenCap, cost_cap_usd: costCap },
+    start.mutate({ brief: brief.trim(), output_folder_id: folderId || null, synth_provider: synthChoice, seats: seats.map(toRequest), token_cap: tokenCap, cost_cap_usd: costCap, ...(surveyAvailable && survey.on ? { survey: surveyRequest(clampN(survey.n, maxN), survey.seed) } : {}) },
       { onSuccess: (created) => { setPickedId(created.id); toast.success("The Council is working"); }, onError: (err) => toast.error(err.message) });
   };
 
@@ -103,6 +109,7 @@ export default function CouncilPage() {
               <input type="number" min={0.01} max={Number(config.data?.max_cost_cap_usd ?? 5)} step={0.01} value={costCap} onChange={(e) => setCostCap(e.target.value)} disabled={busy} className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm font-normal" />
             </label>
           </div>
+          {surveyAvailable && <SurveyStep value={survey} maxN={maxN} disabled={busy || !isOwner} onChange={setSurvey} />}
           <CustomSeats seats={seats} setSeats={setSeats} presets={config.data?.presets ?? []} allowLocal={config.data?.allow_local_providers ?? false} workspaceId={current.id} disabled={busy || !isOwner} />
           {seatIssue && <p role="status" className="text-sm text-warning">{seatIssue}</p>}
           <p className="text-xs text-ink-3">A run stops before any step that could pass either cap. Server maximum: {(config.data?.max_token_cap ?? 200000).toLocaleString()} tokens and ${Number(config.data?.max_cost_cap_usd ?? 5).toFixed(0)}.</p>
@@ -123,6 +130,7 @@ export default function CouncilPage() {
         {!runId && !runs.isPending && <EmptyState icon={Sparkles} className="py-24" title="No runs yet" body="Write a brief on the left and run the Council. You'll see each model's steps, tokens and spend as it goes." />}
         {run.isError && <ErrorState title="This run didn't load" error={run.error} onRetry={() => run.refetch()} />}
         {run.data && <RunView run={run.data} tree={tree.data} />}
+        {run.data?.has_survey && <SurveyView key={run.data.id} run={run.data} workspaceId={current.id} seats={seats.map(toRequest)} canManage={isOwner} />}
         {runs.data && runs.data.length > 1 && (
           <div>
             <h3 className="mb-2 text-xs font-medium text-ink-3">Earlier runs</h3>

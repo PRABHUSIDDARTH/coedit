@@ -36,6 +36,9 @@ __all__ = [
     "Role",
     "RunStatus",
     "Stage",
+    "SurveyAnswer",
+    "SurveyArtifact",
+    "SurveyRun",
     "User",
     "Workspace",
 ]
@@ -199,12 +202,19 @@ class RunStatus(enum.StrEnum):
     done = "done"
     failed = "failed"
     capped = "capped"
+    # added with the founder survey
+    surveying = "surveying"
+    revising = "revising"
+    contracting = "contracting"
+    cancelled = "cancelled"
 
 
 class Stage(enum.StrEnum):
     draft = "draft"
     critique = "critique"
     synthesis = "synthesis"
+    revision = "revision"
+    contracts = "contracts"
 
 
 class ProviderKey(Base):
@@ -267,4 +277,62 @@ class CouncilStep(Base):
     output_text: Mapped[str] = mapped_column(Text, default="")
     error: Mapped[str | None] = mapped_column(Text)
     scores: Mapped[dict | None] = mapped_column(JSONB)  # critique stage: {draft seat: 0..10}
+    created_at: Mapped[datetime] = _created_at()
+
+
+class SurveyRun(Base):
+    """The founder survey of one council run (a run without a row here has no survey)."""
+
+    __tablename__ = "survey_runs"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("council_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    n: Mapped[int]
+    seed: Mapped[int] = mapped_column(BigInteger)
+    concurrency: Mapped[int]
+    weights: Mapped[dict] = mapped_column(JSONB)  # the resolved persona config
+    stats: Mapped[dict | None] = mapped_column(JSONB)
+    findings: Mapped[dict | None] = mapped_column(JSONB)
+    revised_plan: Mapped[str | None] = mapped_column(Text)
+    changes: Mapped[list | None] = mapped_column(JSONB)
+    rejected_changes: Mapped[list | None] = mapped_column(JSONB)
+    # {file: [problem]}; {} = both contract kinds passed; NULL = the stage has not run
+    contract_problems: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class SurveyAnswer(Base):
+    """One simulated respondent. Written as soon as it arrives, so a run can resume."""
+
+    __tablename__ = "survey_answers"
+    __table_args__ = (
+        UniqueConstraint("run_id", "persona_index", name="uq_survey_answers_persona"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("survey_runs.run_id", ondelete="CASCADE"), index=True
+    )
+    persona_index: Mapped[int]
+    persona: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(Text)  # "valid" | "invalid"
+    answers: Mapped[dict | None] = mapped_column(JSONB)
+    attempts: Mapped[int]
+    reason: Mapped[str | None] = mapped_column(Text)  # why it is invalid: a code, no text
+    created_at: Mapped[datetime] = _created_at()
+
+
+class SurveyArtifact(Base):
+    """An exported file of a survey run, stored with the label in it."""
+
+    __tablename__ = "survey_artifacts"
+    __table_args__ = (UniqueConstraint("run_id", "name", name="uq_survey_artifacts_name"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("survey_runs.run_id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
