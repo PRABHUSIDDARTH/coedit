@@ -223,6 +223,7 @@ docker compose up -d --force-recreate api
 - In ARCHITECTURE.md only endpoints written as `METHOD /path` are checked against the contract. The "Assumption" label on technology your plan does not name is requested, not checked.
 - AGENTS.md, PRD.md, ARCHITECTURE.md and the contracts are written from the same revised plan, but **nothing makes them agree with each other**: the stage that writes AGENTS.md and PRD.md does not see the contracts. Read them against each other.
 
+- The contract is **saved whole or not at all**: more than `SURVEY_CONTRACT_MAX_COMPONENTS` schemas (default 30), any failed check or any `$ref` that leads nowhere refuses every contract file, and the run is partial at contracts. A schema that refers to a **part** of another one (`#/components/schemas/Name/properties/x`) is valid OpenAPI but cannot be written as a separate file, so it also refuses the whole contract. The model is still asked for at most five schemas.
 - Repeated endpoints or schema names in the contract reply are **merged by keeping the first**; the later ones are dropped even if they differ, and the run report lists them. A request body given for GET or DELETE is left out. Two paths that differ only in a parameter's name are not recognised as the same.
 
 **Operation**

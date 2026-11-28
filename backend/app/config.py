@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     # A finding may be cited for a plan change only if at least this share of the valid
     # respondents raised it.
     survey_min_cite_share: float = Field(default=0.10, ge=0, le=1)
+    # The most component schemas a contract may have (repeated names count once). A contract
+    # over this is refused whole.
+    survey_contract_max_components: int = Field(default=30, ge=1, le=200)
 
     @model_validator(mode="after")
     def _database_url_from_parts(self) -> "Settings":

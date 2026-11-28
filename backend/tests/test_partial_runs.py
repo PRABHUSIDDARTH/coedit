@@ -187,3 +187,24 @@ async def test_a_run_without_a_survey_is_never_partial(world: World, scripted, s
     fail_at(scripted[Provider.anthropic], "synthesis")
     run = await run_to_end(world)
     assert run["status"] == "failed" and run["partial"] is False
+
+
+async def test_a_contract_over_the_cap_saves_no_contract_file_and_leaves_the_run_partial(
+    world: World, scripted, server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "survey_contract_max_components", 1)
+    schema = {"type": "object", "properties": {}}
+    scripted[Provider.anthropic].stage_text["contracts"] = json.dumps(
+        {
+            "endpoints": [{"method": "GET", "path": "/a", "request": None, "response": "A"}],
+            "components": [{"name": "A", "schema": schema}, {"name": "B", "schema": schema}],
+        }
+    )
+    run = await run_to_end(world, survey=SURVEY)
+    assert run["partial"] is True and run["failed_stage"] == "contracts"
+    saved = await artifacts_of(world, run["id"])
+    assert not [n for n in saved if n == "openapi.yaml" or n.startswith("schemas/")]
+    got = await survey_of(world, run["id"])
+    assert got["contracts_ok"] is False
+    assert "2 components; the limit is 1" in got["contract_problems"]["openapi.yaml"][0]
+    assert any("schemas/ not saved" in line for line in run["report"])

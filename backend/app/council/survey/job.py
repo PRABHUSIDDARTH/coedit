@@ -45,18 +45,24 @@ STAGE_ATTEMPTS = 2
 CONTRACTS_REPORT = "contracts_report.json"
 
 
-async def save_artifact(run_id: uuid.UUID, name: str, content: str) -> None:
-    content = outputs.labelled(name, content)
+async def save_artifacts(run_id: uuid.UUID, files: dict[str, str]) -> None:
+    """All in one transaction: a set is saved whole or not at all."""
     async with SessionLocal() as db:
-        statement = insert(SurveyArtifact).values(
-            id=uuid.uuid4(), run_id=run_id, name=name, content=content
-        )
-        await db.execute(
-            statement.on_conflict_do_update(
-                constraint="uq_survey_artifacts_name", set_={"content": content}
+        for name, text in files.items():
+            content = outputs.labelled(name, text)
+            statement = insert(SurveyArtifact).values(
+                id=uuid.uuid4(), run_id=run_id, name=name, content=content
             )
-        )
+            await db.execute(
+                statement.on_conflict_do_update(
+                    constraint="uq_survey_artifacts_name", set_={"content": content}
+                )
+            )
         await db.commit()
+
+
+async def save_artifact(run_id: uuid.UUID, name: str, content: str) -> None:
+    await save_artifacts(run_id, {name: content})
 
 
 async def _update(run_id: uuid.UUID, **values: object) -> None:
@@ -448,14 +454,13 @@ async def _write_contracts(
     )  # fmt: skip
     if stopped:
         return None, True
-    # the attempt with the fewest problems; invalid files are never saved
+    # the attempt with the fewest problems; a refused contract has no files at all
     best = min(
         attempts,
         key=lambda c: (len(c.problems), -len(c.files)),
         default=outputs.Contracts({}, {"openapi.yaml": [reason or "no usable reply"]}),
     )
-    for name, content in best.files.items():
-        await save_artifact(run.id, name, content)
+    await save_artifacts(run.id, best.files)  # empty unless the whole contract was accepted
     report = {"duplicates_dropped": len(best.dropped), "dropped": best.dropped}
     await save_artifact(run.id, CONTRACTS_REPORT, json.dumps(report))
     await record_plan(run.id, [*best.files, CONTRACTS_REPORT], plan)

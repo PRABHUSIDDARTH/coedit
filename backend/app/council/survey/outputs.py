@@ -14,12 +14,12 @@ from dataclasses import dataclass, field
 
 import yaml
 
+from app.config import get_settings
 from app.council import prompts
 from app.council.survey import LABEL
 
 MAX_FILE_CHARS = 200_000
 MIN_HEADINGS = 3
-MAX_SCHEMAS = 10
 _METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 _BODY_METHODS = ("post", "put", "patch")
 _COMPONENT_SCHEMA = "#/components/schemas/"
@@ -595,7 +595,9 @@ def _contract_object(reply: str) -> dict | str:
     return "the reply is not a JSON object"
 
 
-def _components(items: object, problems: set[str], dropped: list[str]) -> dict[str, dict]:
+def _components(
+    items: object, problems: set[str], dropped: list[str], limit: int
+) -> dict[str, dict]:
     if not (isinstance(items, list) and items):
         problems.add("components must be a non-empty list")
         return {}
@@ -615,8 +617,10 @@ def _components(items: object, problems: set[str], dropped: list[str]) -> dict[s
         else:
             seen.add(name.lower())
             out[name] = item["schema"]
-    if len(out) > MAX_SCHEMAS:
-        problems.add(f"more than {MAX_SCHEMAS} components")
+    if len(out) > limit:
+        problems.add(
+            f"{len(out)} components; the limit is {limit} (SURVEY_CONTRACT_MAX_COMPONENTS)"
+        )
     return out
 
 
@@ -705,7 +709,8 @@ def parse_contracts(reply: str) -> Contracts:
         return _unusable_contracts(data)
     found: set[str] = set()
     dropped: list[str] = []
-    components = _components(data.get("components"), found, dropped)
+    limit = get_settings().survey_contract_max_components  # read now, not at import
+    components = _components(data.get("components"), found, dropped, limit)
     paths = _paths(data.get("endpoints"), found, dropped)
     files: dict[str, str] = {}
     problems: dict[str, list[str]] = {}
@@ -729,9 +734,11 @@ def parse_contracts(reply: str) -> Contracts:
             found |= set(check_openapi(text))
     if found:
         problems["openapi.yaml"] = sorted(found)
-    else:
-        files["openapi.yaml"] = text
-    for name, schema in list(components.items())[:MAX_SCHEMAS]:
+        if not components:
+            problems["schemas/"] = ["no data or event JSON Schema was given"]
+        return checked_contract(files, problems, dropped)  # nothing is written
+    files["openapi.yaml"] = text
+    for name, schema in components.items():
         file = f"schemas/{name.lower()}.schema.json"
         try:
             body = json.dumps(_standalone(schema), indent=2, ensure_ascii=False, allow_nan=False)
@@ -742,9 +749,49 @@ def parse_contracts(reply: str) -> Contracts:
             problems[file] = wrong
         else:
             files[file] = body + "\n"
-    if not components:
-        problems["schemas/"] = ["no data or event JSON Schema was given"]
-    return Contracts(files, problems, dropped)
+    return checked_contract(files, problems, dropped)
+
+
+def dangling_refs(files: dict[str, str]) -> list[str]:
+    """Every $ref in these contract files that does not lead somewhere inside them, as
+    "file -> ref". "#/..." is looked up in the same file; in a schema file,
+    "name.schema.json" (with or without "#/...") needs that file in the set. Anything else
+    leads nowhere."""
+    documents = {
+        name: load_yaml(text) if name == "openapi.yaml" else json.loads(text)
+        for name, text in files.items()
+    }
+    broken = set()
+    for name, document in documents.items():
+        for ref in _refs(document):
+            file, hash_sign, pointer = ref.partition("#")
+            target = document
+            if file:
+                target = documents.get(f"schemas/{file}") if name != "openapi.yaml" else None
+            found = isinstance(target, dict) and (
+                not hash_sign or (pointer.startswith("/") and _lookup(target, "#" + pointer)[0])
+            )
+            if not (found and (file or hash_sign)):
+                broken.add(f"{name} -> {ref[:200]}")
+    return sorted(broken)
+
+
+def checked_contract(
+    files: dict[str, str], problems: dict[str, list[str]], dropped: list[str]
+) -> Contracts:
+    """The last step, for the whole set: all of it is saved or none of it is. Any problem, or
+    any $ref that leads nowhere, refuses every file. (Labelling a file for export later adds
+    only a comment, so no reference changes.)"""
+    problems = dict(problems)
+    if broken := dangling_refs(files):
+        shown = [f"a $ref leads to nothing in the saved files: {b}" for b in broken[:10]]
+        problems["openapi.yaml"] = problems.get("openapi.yaml", []) + shown
+    if not problems:
+        return Contracts(files, {}, dropped)
+    whole = "not saved: the whole contract was rejected"
+    problems.setdefault("openapi.yaml", [whole])
+    problems.setdefault("schemas/", [whole])
+    return Contracts({}, problems, dropped)
 
 
 # ---------------------------------------------------------------- architecture

@@ -5,6 +5,7 @@ import json
 import pytest
 import yaml
 
+from app.config import Settings, get_settings
 from app.council.survey import LABEL
 from app.council.survey import outputs as O
 
@@ -521,6 +522,8 @@ def contract_json(endpoints: list, components: list | None = None) -> str:
 
 def built(*endpoints: dict, components: list | None = None) -> tuple:
     got = O.parse_contracts(contract_json(list(endpoints), components))
+    # every contract test also checks this: all or nothing, and nothing points nowhere
+    assert O.dangling_refs(got.files) == [] if got.ok else got.files == {}
     return got, yaml.safe_load(got.files["openapi.yaml"]) if "openapi.yaml" in got.files else None
 
 
@@ -605,6 +608,131 @@ def test_contract_json_problems(endpoints: list, components, problem: str) -> No
     got, _ = built(*endpoints, components=components)
     assert "openapi.yaml" not in got.files
     assert any(problem in p for found in got.problems.values() for p in found), got.problems
+
+
+# --- the component cap, and all or nothing ------------------------------------------------
+
+#: the 12 components of the contract reply that the cap of 10 refused, in its order
+RUN5_NAMES = ["MemberList", "SignInRequest", "ToolCalendar", "BookToolRequest", "SurplusBoard",
+              "PostSurplusRequest", "RentList", "RecordRentRequest", "Member", "Tool",
+              "SurplusItem", "RentRecord"]  # fmt: skip
+RUN5_REFS = {"RentList": "RentRecord", "SurplusBoard": "SurplusItem"}
+
+
+def listing(of: str) -> dict:
+    return {
+        "type": "object",
+        "properties": {"items": {"type": "array", "items": {"$ref": ref(of)}}},
+    }
+
+
+def twelve() -> list[dict]:
+    return [component(n, listing(RUN5_REFS[n]) if n in RUN5_REFS else None) for n in RUN5_NAMES]
+
+
+def numbered(count: int) -> list[dict]:
+    return [component(), *[component(f"Part{i}") for i in range(count - 1)]]
+
+
+def test_the_cap_is_a_setting_and_30_by_default() -> None:
+    assert Settings.model_fields["survey_contract_max_components"].default == 30
+
+
+def test_a_twelve_component_contract_is_saved_whole() -> None:
+    got, doc = built(endpoint(response="RentList"), components=twelve())
+    assert got.ok, got.problems
+    assert len(doc["components"]["schemas"]) == 12
+    assert set(got.files) == {"openapi.yaml"} | {
+        f"schemas/{n.lower()}.schema.json" for n in RUN5_NAMES
+    }
+
+
+def test_30_components_pass_and_31_are_refused_whole() -> None:
+    fits, _ = built(endpoint(), components=numbered(30))
+    assert fits.ok and len(fits.files) == 31
+    over, _ = built(endpoint(), components=numbered(31))
+    assert over.files == {}
+    assert over.problems == {
+        "openapi.yaml": ["31 components; the limit is 30 (SURVEY_CONTRACT_MAX_COMPONENTS)"],
+        "schemas/": ["not saved: the whole contract was rejected"],
+    }
+
+
+def test_the_cap_is_read_when_the_contract_is_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "survey_contract_max_components", 10)
+    got, _ = built(endpoint(response="RentList"), components=twelve())
+    assert got.files == {} and "12 components; the limit is 10" in got.problems["openapi.yaml"][0]
+
+
+def test_repeated_names_are_merged_before_they_are_counted() -> None:
+    got, _ = built(endpoint(), components=numbered(30) + [component("Part1"), component("part2")])
+    assert got.ok and got.dropped == ["schema Part1", "schema part2"]
+
+
+def test_one_bad_schema_file_rejects_the_whole_contract() -> None:
+    bad = component("Odd", {"type": "banana"})
+    got, _ = built(endpoint(), components=[component(), bad])
+    assert got.files == {} and "schemas/odd.schema.json" in got.problems
+    assert got.problems["schemas/"] == ["not saved: the whole contract was rejected"]
+
+
+# --- dangling references --------------------------------------------------------------------
+
+
+def test_the_files_the_last_run_saved_are_found_to_point_nowhere() -> None:
+    """run5 saved the first ten of twelve schema files; two of them referred to the others."""
+    items = lambda file: {"type": "array", "items": {"$ref": file}}
+    saved = {
+        f"schemas/{n.lower()}.schema.json": json.dumps(
+            items(f"{RUN5_REFS[n].lower()}.schema.json") if n in RUN5_REFS else {"type": "object"}
+        )
+        for n in RUN5_NAMES[:10]
+    }
+    assert O.dangling_refs(saved) == [
+        "schemas/rentlist.schema.json -> rentrecord.schema.json",
+        "schemas/surplusboard.schema.json -> surplusitem.schema.json",
+    ]
+    got = O.checked_contract(dict(saved), {}, [])
+    assert got.files == {} and not got.ok
+    assert any("rentrecord.schema.json" in p for p in got.problems["openapi.yaml"])
+    assert got.problems["schemas/"] == ["not saved: the whole contract was rejected"]
+
+
+@pytest.mark.parametrize(
+    ("target", "resolves"),
+    [
+        ("b.schema.json", True),
+        ("b.schema.json#/properties/id", True),
+        ("#/$defs/x", True),
+        ("b.schema.json#/properties/nope", False),
+        ("#/$defs/nope", False),
+        ("c.schema.json", False),
+        ("../openapi.yaml", False),
+        ("http://example.com/b.schema.json", False),
+        ("#anchor", False),
+    ],
+)
+def test_how_references_in_a_schema_file_resolve(target: str, resolves: bool) -> None:
+    files = {
+        "schemas/a.schema.json": json.dumps({"$ref": target, "$defs": {"x": {}}}),
+        "schemas/b.schema.json": json.dumps({"properties": {"id": {"type": "string"}}}),
+    }
+    assert (O.dangling_refs(files) == []) is resolves
+
+
+def test_references_in_the_openapi_file_stay_inside_it() -> None:
+    assert O.dangling_refs({"openapi.yaml": OPENAPI}) == []
+    broken = OPENAPI.replace("#/components/schemas/Shift", "shift.schema.json")
+    assert O.dangling_refs({"openapi.yaml": broken}) == ["openapi.yaml -> shift.schema.json"]
+
+
+def test_a_reference_into_a_component_cannot_become_a_file_so_the_set_is_refused() -> None:
+    # valid in openapi.yaml, but the schema file would point at "shift/properties/id.schema.json"
+    shift = component("Shift", {"type": "object", "properties": {"id": {"type": "string"}}})
+    deep = component("Note", {"type": "object", "properties": {"of": {"$ref": ref("Shift") + "/properties/id"}}})  # fmt: skip
+    got, _ = built(endpoint(), components=[shift, deep])
+    assert got.files == {}
+    assert any("shift/properties/id.schema.json" in p for p in got.problems["openapi.yaml"])
 
 
 @pytest.mark.parametrize(
