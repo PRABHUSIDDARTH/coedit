@@ -6,11 +6,12 @@ import { isActive, PROVIDERS, seatLabel, type Run, type RunStep } from "@/api/co
 import type { Tree } from "@/api/workspaces";
 import { SimulatedLabel } from "@/components/council/survey-view";
 import { SeatAvatar } from "@/components/presence/seat-avatar";
+import { SINGLE_MODEL_TEXT } from "@/lib/survey";
 import { cn } from "@/lib/utils";
 
 const OUTPUT_NAMES = ["AGENTS.md", "ARCHITECTURE.md", "PRD.md"];
 const STAGES = [{ key: "draft", label: "Drafts", active: "drafting" }, { key: "critique", label: "Critiques", active: "critiquing" }, { key: "synthesis", label: "Synthesis", active: "synthesizing" }] as const;
-const STAGE_LABEL = { draft: "Draft", critique: "Critique", synthesis: "Synthesis", revision: "Plan revision", contracts: "Contracts" } as const;
+const STAGE_LABEL = { draft: "Draft", critique: "Critique", synthesis: "Synthesis", revision: "Plan revision", contracts: "Contracts", architecture: "Architecture" } as const;
 const BEFORE_DRAFTS = ["surveying", "revising", "contracting"];
 
 function stageState(run: Run, i: number): "done" | "active" | "waiting" {
@@ -59,6 +60,7 @@ export function RunView({ run, tree }: { run: Run; tree: Tree | undefined }) {
 
   return (
     <div className="space-y-4">
+      {run.single_model && <p role="note" className="rounded-lg border border-border bg-raised px-3 py-2 text-sm font-medium text-ink">{SINGLE_MODEL_TEXT}</p>}
       <div className={cn("rounded-xl", active && "tidal-glow")}>
         <section aria-label="Run progress" className="rounded-xl border border-border bg-panel p-4">
           <ol className="flex flex-wrap items-center gap-x-6 gap-y-2" aria-live="polite">
@@ -100,7 +102,7 @@ export function RunView({ run, tree }: { run: Run; tree: Tree | undefined }) {
       {run.report.length > 0 && (
         <section aria-label="Run report" className="rounded-xl border border-border bg-panel p-4">
           <h3 className="mb-2 text-sm font-semibold text-ink">Run report</h3>
-          <p className="mb-2 text-xs text-ink-3">These steps failed; the run carried on without them.</p>
+          <p className="mb-2 text-xs text-ink-3">Steps that failed or were discarded and retried, and files that failed their checks.</p>
           <ul className="space-y-1 text-sm text-ink-2">{run.report.map((line, i) => <li key={i} className="flex items-start gap-2"><AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />{line}</li>)}</ul>
         </section>
       )}

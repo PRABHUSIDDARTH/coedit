@@ -62,6 +62,11 @@ def test_valid_invalid_and_unanswered_are_counted() -> None:
         "unanswered": 1,
         "invalid_reasons": {"bad_score": 1, "not_json": 1},
         "distinct_answer_sets": 3,
+        "first_attempt_invalid": 2,
+        "first_attempt_invalid_rate": 0.1429,
+        "recovered": 0,
+        "drop_rate": 0.1429,
+        "loop_retries": 0,
     }
 
 
@@ -171,3 +176,80 @@ def test_findings_stay_compact_with_a_thousand_long_varied_answers() -> None:
 def test_no_valid_answers_gives_no_findings() -> None:
     stats, findings = A.aggregate([invalid(0), invalid(1)], requested=2)
     assert stats["respondents"]["valid"] == 0 and findings["findings"] == []
+
+
+def attempted(i, attempts, reason=None, **kw):
+    return row(i, **kw) | {"attempts": attempts, "reason": reason}
+
+
+def test_first_try_and_recovered_answers_are_kept_apart_so_bias_shows() -> None:
+    rows = [attempted(i, 1, pay="nothing", use=1) for i in range(6)]
+    rows += [attempted(i, 2, "bad_pay_band", pay="under_10", use=4) for i in range(6, 8)]
+    rows += [attempted(8, 2, "not_parsed+loop_retry", pay="under_10", use=4)]
+    rows += [invalid(9, "not_parsed+loop_retry") | {"attempts": 2}]
+    stats = A.aggregate(rows, requested=10)[0]
+    r = stats["respondents"]
+    assert (r["first_attempt_invalid"], r["recovered"], r["invalid"]) == (4, 3, 1)
+    assert (r["first_attempt_invalid_rate"], r["drop_rate"], r["loop_retries"]) == (0.4, 0.1, 2)
+    assert r["invalid_reasons"] == {"not_parsed": 1}
+    first, again = stats["by_attempt"]["first_try"], stats["by_attempt"]["recovered"]
+    assert (first["n"], again["n"]) == (6, 3)
+    assert (first["would_pay"]["nothing"], again["would_pay"]["under_10"]) == (6, 3)
+    assert (first["would_use"]["mean"], again["would_use"]["mean"]) == (1.0, 4.0)
+
+
+def banded(i, budget, pain, use, pay, deal):
+    r = row(i, use=use, pay=pay, deal=deal)
+    return r | {"attributes": {"budget_band": budget, "pain_severity": pain}}
+
+
+def test_the_echo_table_shows_shares_per_budget_band_and_pain_band() -> None:
+    rows = [banded(i, "no budget", "none", 1, "nothing", "monthly fee") for i in range(4)]
+    rows += [banded(4, "high", "severe", 5, "30_to_99", "data privacy")]
+    rows += [banded(5, "high", "severe", 5, "30_to_99", "a monthly price")]
+    echo = A.aggregate(rows, requested=6)[0]["echo"]
+    assert set(echo) == {"budget_band", "pain_severity"}
+    poor, rich = echo["budget_band"]["no budget"], echo["budget_band"]["high"]
+    assert (poor["n"], rich["n"]) == (4, 2)
+    assert poor["would_use"] == {"1": 1.0, "2": 0.0, "3": 0.0, "4": 0.0, "5": 0.0}
+    assert poor["would_pay"]["nothing"] == 1.0 and rich["would_pay"]["30_to_99"] == 1.0
+    # one grouping over everyone, so the columns mean the same in every row
+    assert list(poor["dealbreakers"]) == list(rich["dealbreakers"])
+    assert poor["dealbreakers"] == {"price and cost": 1.0, "privacy and security": 0.0}
+    assert rich["dealbreakers"] == {"price and cost": 0.5, "privacy and security": 0.5}
+    assert echo["pain_severity"]["severe"]["n"] == 2
+
+
+def test_dealbreaker_columns_beyond_the_top_five_are_folded_into_other() -> None:
+    words = ["zebra", "yak", "walrus", "vole", "urchin", "toad", "stoat"]
+    rows = [banded(i, "low", "mild", 3, "nothing", words[i]) for i in range(7)]
+    shares = A.aggregate(rows, 7)[0]["echo"]["budget_band"]["low"]["dealbreakers"]
+    assert len(shares) == A.ECHO_GROUPS + 1 and list(shares)[-1] == "other"
+    assert abs(sum(shares.values()) - 1) < 0.01
+
+
+def test_the_echo_table_never_reaches_the_council() -> None:
+    _, findings = A.aggregate(ROWS, requested=15)
+    assert "echo" not in findings and "by_attempt" not in findings
+
+
+def test_only_findings_raised_by_enough_respondents_can_be_cited() -> None:
+    deals = ["monthly fee"] * 18 + ["purple unicorn", "purple unicorn", "green sloth"]
+    rows = [row(i, deal=d, concern="monthly fee", must="reminders") for i, d in enumerate(deals)]
+    stats, findings = A.aggregate(rows, requested=21)  # 2 of 21 is 9.5%
+    assert [g["count"] for g in stats["dealbreakers"]] == [18, 2, 1]  # stats keep everything
+    assert [f["id"] for f in findings["findings"] if f["id"][0] == "D"] == ["D1"]
+    assert findings["min_share_to_cite"] == A.MIN_CITE_SHARE == 0.10
+    looser = A.aggregate(rows, 21, min_cite_share=0.09)[1]
+    assert [f["id"] for f in looser["findings"] if f["id"][0] == "D"] == ["D1", "D2"]
+    exact = A.aggregate(rows[:20], 20)[1]  # 2 of 20 is exactly 10%
+    assert [f["id"] for f in exact["findings"] if f["id"][0] == "D"] == ["D1", "D2"]
+
+
+def test_a_segment_too_small_a_share_of_everyone_is_not_citable() -> None:
+    rows = [row(i, "founder", use=3) for i in range(100)]
+    rows += [row(i, "student", use=1) for i in range(100, 106)]  # 6 of 106 is under 10%
+    assert not [f for f in A.aggregate(rows, 106)[1]["findings"] if f["id"][0] == "G"]
+    assert [
+        f for f in A.aggregate(rows, 106, min_cite_share=0.05)[1]["findings"] if f["id"][0] == "G"
+    ]

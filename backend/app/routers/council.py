@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -46,8 +47,17 @@ def get_seat_factory() -> SeatFactory:
     """FastAPI dependency (tests override it): builds the adapter for a custom seat."""
     settings = get_settings()
     return lambda seat: OpenAICompatAdapter(
-        seat, allow_local=settings.council_allow_local_providers, preset_hosts=preset_hosts()
+        seat,
+        allow_local=settings.council_allow_local_providers,
+        preset_hosts=preset_hosts(),
+        local_server=_same_server(seat.base_url, settings.doclm_url),
     )
+
+
+def _same_server(url: str, other: str) -> bool:
+    """Same scheme, host and port. (Two names for one host are not recognised.)"""
+    a, b = urlsplit(url.strip()), urlsplit(other.strip())
+    return bool(b.netloc) and (a.scheme, a.netloc.lower()) == (b.scheme, b.netloc.lower())
 
 
 class SeatIn(BaseModel):
@@ -123,6 +133,8 @@ class RunOut(BaseModel):
     report: list[str] = []
     #: this run began with a founder survey (see /survey)
     has_survey: bool = False
+    #: every seat is one underlying model: not a multi-model debate
+    single_model: bool = False
 
 
 class ProviderInfo(BaseModel):
@@ -315,6 +327,7 @@ async def start_run(
         brief=body.brief,
         synth_provider=body.synth_provider,
         status=RunStatus.queued,
+        single_model=pipeline.single_model(adapters),
         token_cap=min(body.token_cap, pipeline.HARD_TOKEN_CAP),
         cost_cap_usd=min(body.cost_cap_usd, pipeline.HARD_COST_CAP_USD),
         tokens_used=0,
@@ -394,7 +407,8 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
             select(CouncilStep).where(CouncilStep.run_id == run.id).order_by(CouncilStep.created_at)
         )
     ).all()
-    out = run_summary(run, await db.get(SurveyRun, run.id) is not None)
+    survey = await db.get(SurveyRun, run.id)
+    out = run_summary(run, survey is not None)
     out.steps = [
         StepOut(
             stage=s.stage,
@@ -410,6 +424,11 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
         for s in steps
     ]
     out.report = [f"{s.stage.value} by {s.provider}: {s.error}" for s in steps if s.error]
+    if survey is not None:  # files that failed their checks are not saved: say so here
+        for problems in (survey.contract_problems, survey.architecture_problems):
+            out.report += [
+                f"{name} not saved: {'; '.join(found)}" for name, found in (problems or {}).items()
+            ]
     return out
 
 

@@ -2,6 +2,7 @@
 
 import contextlib
 import http.client
+import ipaddress
 import json
 import sys
 import threading
@@ -166,9 +167,82 @@ class Http(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertNotIn(b"Zebra", data)
 
+    def sent_to_the_model(self, payload):
+        status, _ = self.chat(payload)
+        self.assertEqual(status, 200)
+        return self.engine.calls[-1][2]
+
+    def test_repetition_penalty_applies_when_the_adapter_is_off(self):
+        other = {"messages": messages("summarize")}
+        self.assertNotIn("repetition_penalty", self.sent_to_the_model(other))
+        self.assertNotIn(
+            "repetition_penalty", self.sent_to_the_model(other | {"repetition_penalty": 1.0})
+        )
+        got = self.sent_to_the_model(other | {"repetition_penalty": 1.15})
+        self.assertEqual(got, {"do_sample": False, "repetition_penalty": 1.15})
+
+    def test_repetition_penalty_never_reaches_suggest_edits(self):
+        payload = {"messages": messages(), "repetition_penalty": 1.5}
+        self.assertEqual(self.sent_to_the_model(payload), {"do_sample": False})
+
+    def test_a_bad_repetition_penalty_is_a_400(self):
+        for bad in (0.9, 2.5, "Zebra", [1], True, float("nan")):
+            body = json.dumps({"messages": messages("summarize"), "repetition_penalty": bad})
+            status, data = self.call("POST", "/v1/chat/completions", body)
+            self.assertEqual(status, 400, bad)
+            self.assertNotIn(b"Zebra", data)
+
     def test_unknown_paths_are_404(self):
         self.assertEqual(self.call("GET", "/other")[0], 404)
         self.assertEqual(self.call("POST", "/other", "{}")[0], 404)
+
+
+class Exposure(unittest.TestCase):
+    """Who may connect when the server listens beyond loopback."""
+
+    def test_the_default_is_loopback_only(self):
+        hosts, allowed = S.exposure(None, None)
+        self.assertEqual(hosts, ["127.0.0.1"])
+        self.assertTrue(S.may_connect("127.0.0.1", allowed))
+        self.assertFalse(S.may_connect("172.17.0.2", allowed))
+
+    def test_a_bridge_address_needs_a_list_of_who_may_connect(self):
+        with self.assertRaisesRegex(ValueError, "--allow-client"):
+            S.exposure(["172.17.0.1"], None)
+        hosts, allowed = S.exposure(["127.0.0.1", "172.17.0.1"], ["172.20.0.0/16"])
+        self.assertEqual(hosts, ["127.0.0.1", "172.17.0.1"])
+        for ok in ("127.0.0.1", "172.20.0.4"):
+            self.assertTrue(S.may_connect(ok, allowed), ok)
+        for no in ("172.17.0.2", "172.19.0.3", "192.168.76.99", "10.10.19.1", "junk"):
+            self.assertFalse(S.may_connect(no, allowed), no)
+
+    def test_every_interface_and_wide_open_lists_are_refused(self):
+        for host in ("0.0.0.0", "::", "", "localhost", "8.8.8.8"):  # noqa: S104 - all refused
+            with self.assertRaises(ValueError, msg=host):
+                S.exposure([host], ["172.20.0.0/16"])
+        for cidr in ("0.0.0.0/0", "10.0.0.0/7", "nonsense", "8.8.8.0/24"):
+            with self.assertRaises(ValueError, msg=cidr):
+                S.exposure(["172.17.0.1"], [cidr])
+
+
+class Refused(unittest.TestCase):
+    """A client outside the list gets 403 before its request body is read."""
+
+    def test_403_for_every_route(self):
+        engine = FakeEngine()
+        nobody = [ipaddress.ip_network("10.255.0.0/24")]  # not even this test's loopback
+        server = ThreadingHTTPServer(("127.0.0.1", 0), S.make_handler(engine, nobody))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for method, path in (("GET", "/health"), ("POST", "/v1/chat/completions")):
+                conn = http.client.HTTPConnection(*server.server_address, timeout=10)
+                conn.request(method, path, body=None if method == "GET" else "{}")
+                self.assertEqual(conn.getresponse().status, 403)
+                conn.close()
+            self.assertEqual(engine.calls, [])
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadText } from "@/lib/download";
-import { artifactMime, citedFindings, distributionRows, PAY_LABEL, phaseText, progressPercent, segmentRows, SURVEY_LABEL } from "@/lib/survey";
+import { artifactMime, citedFindings, distributionRows, ECHO_LABEL, PAY_LABEL, payRows, percent, phaseText, progressPercent, segmentRows, SURVEY_LABEL, unverifiedText } from "@/lib/survey";
 import { cn } from "@/lib/utils";
 
 const card = "rounded-xl border border-border bg-panel p-4";
@@ -47,7 +47,7 @@ function Bars({ title, rows }: { title: string; rows: { label: string; count: nu
 
 function GroupCharts({ group }: { group: SurveyGroup }) {
   const scores = (key: "problem_severity" | "would_use") => distributionRows(group[key], group.n).map((r) => ({ label: `Rated ${r.score}`, count: r.count, percent: r.percent }));
-  const pay = Object.entries(group.would_pay).map(([band, count]) => ({ label: PAY_LABEL[band] ?? band, count, percent: group.n ? Math.round((100 * count) / group.n) : 0 }));
+  const pay = payRows(group.would_pay, group.n);
   return (
     <div className="grid gap-4 lg:grid-cols-3">
       <Bars title={`Problem severity (mean ${group.problem_severity.mean ?? "-"} of 5)`} rows={scores("problem_severity")} />
@@ -73,6 +73,70 @@ function TextGroups({ title, groups }: { title: string; groups: SurveyTextGroup[
   );
 }
 
+/** How many replies needed the retry, and whether the recovered answers look different. */
+function AnswerQuality({ stats }: { stats: NonNullable<Survey["stats"]> }) {
+  const r = stats.respondents;
+  const rows: [string, SurveyGroup][] = [["Usable first time", stats.by_attempt.first_try], ["Recovered by the retry", stats.by_attempt.recovered]];
+  return (
+    <section aria-label="Answer quality" className={card}>
+      <h4 className="mb-1 text-sm font-semibold text-ink">Answer quality</h4>
+      <p className="text-xs text-ink-2">First reply unusable: {r.first_attempt_invalid} ({percent(r.first_attempt_invalid_rate)}). Recovered by the retry: {r.recovered}. Dropped: {r.invalid} ({percent(r.drop_rate)}). Retries with a repetition penalty: {r.loop_retries}.</p>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead className="text-ink-3"><tr><th className="py-1 pr-3 font-medium">Answers</th><th className="pr-3 font-medium">n</th><th className="pr-3 font-medium">Severity</th><th className="pr-3 font-medium">Would use</th>{payRows({}, 0).map((p) => <th key={p.band} className="pr-3 font-medium">{p.label}</th>)}</tr></thead>
+          <tbody>
+            {rows.map(([name, g]) => (
+              <tr key={name} className="border-t border-border text-ink">
+                <td className="py-1 pr-3">{name}</td><td className="pr-3 tabular-nums">{g.n}</td><td className="pr-3 tabular-nums">{g.problem_severity.mean ?? "-"}</td><td className="pr-3 tabular-nums">{g.would_use.mean ?? "-"}</td>
+                {payRows(g.would_pay, g.n).map((p) => <td key={p.band} className="pr-3 tabular-nums">{g.n ? `${p.percent}%` : "-"}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1 text-xs text-ink-3">A difference between the two rows would mean the retry changes who is counted. Dropped replies cannot be shown: they could not be read.</p>
+    </section>
+  );
+}
+
+const ECHO_TITLES: Record<string, string> = { budget_band: "By the budget each persona was given", pain_severity: "By the pain level each persona was given" };
+
+/** Shares per budget and pain band: attributes the model was told, so it can simply repeat them. */
+function EchoTables({ echo }: { echo: NonNullable<Survey["stats"]>["echo"] }) {
+  return (
+    <section aria-label="Sampler echo check" className={card}>
+      <h4 className="mb-2 text-sm font-semibold text-ink">Sampler echo check</h4>
+      <p role="note" className="mb-3 rounded-md border border-warning bg-warning/15 px-3 py-2 text-xs font-semibold text-ink">{ECHO_LABEL}</p>
+      {Object.entries(ECHO_TITLES).map(([key, title]) => {
+        const rows = Object.entries(echo[key] ?? {});
+        const deals = Object.keys(rows[0]?.[1].dealbreakers ?? {});
+        const cell = "px-2 py-1 text-right tabular-nums";
+        return (
+          <div key={key} className="mb-3 overflow-x-auto last:mb-0">
+            <table className="w-full text-left text-xs">
+              <caption className="mb-1 text-left font-medium text-ink-2">{title}</caption>
+              <thead className="text-ink-3">
+                <tr><th rowSpan={2} className="py-1 pr-2 align-bottom font-medium">Band</th><th rowSpan={2} className="px-2 align-bottom font-medium">n</th><th colSpan={5} className="px-2 text-center font-medium">Would use (1 to 5)</th><th colSpan={5} className="px-2 text-center font-medium">Would pay</th><th colSpan={deals.length} className="px-2 text-center font-medium">Dealbreaker</th></tr>
+                <tr>{[1, 2, 3, 4, 5].map((s) => <th key={s} className="px-2 font-medium">{s}</th>)}{payRows({}, 0).map((p) => <th key={p.band} className="px-2 font-medium">{PAY_LABEL[p.band]}</th>)}{deals.map((d) => <th key={d} className="px-2 font-medium">{d}</th>)}</tr>
+              </thead>
+              <tbody>
+                {rows.map(([name, row]) => (
+                  <tr key={name} className="border-t border-border text-ink">
+                    <th scope="row" className="py-1 pr-2 font-normal">{name}</th><td className={cell}>{row.n}</td>
+                    {[1, 2, 3, 4, 5].map((s) => <td key={s} className={cell}>{percent(row.would_use[String(s)])}</td>)}
+                    {payRows({}, 0).map((p) => <td key={p.band} className={cell}>{percent(row.would_pay[p.band])}</td>)}
+                    {deals.map((d) => <td key={d} className={cell}>{percent(row.dealbreakers[d])}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 function Results({ survey }: { survey: Survey }) {
   const stats = survey.stats;
   const attributes = Object.keys(stats?.segments ?? {});
@@ -86,6 +150,7 @@ function Results({ survey }: { survey: Survey }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-ink-2">{r.valid} valid and {r.invalid} dropped of {r.requested} simulated respondents. {r.distinct_answer_sets} different answer sets among the valid ones.</p>
+      {stats.by_attempt && <AnswerQuality stats={stats} />}
       <section aria-label="All respondents" className={card}><h4 className="mb-3 text-sm font-semibold text-ink">All respondents (n={stats.overall.n})</h4><GroupCharts group={stats.overall} /></section>
       {shown && (
         <section aria-label="By segment" className={card}>
@@ -114,6 +179,7 @@ function Results({ survey }: { survey: Survey }) {
           <GroupCharts group={shown[1]} />
         </section>
       )}
+      {stats.echo && <EchoTables echo={stats.echo} />}
       <div className="grid gap-3 xl:grid-cols-3">
         <TextGroups title="Top concerns" groups={stats.concerns} />
         <TextGroups title="Must-haves" groups={stats.must_haves} />
@@ -140,19 +206,25 @@ function PlanChanges({ survey }: { survey: Survey }) {
         </div>
       </section>
       <section aria-label="Changes and their findings" className={card}>
-        <h4 className="mb-2 text-sm font-semibold text-ink">Changes, with the findings they cite</h4>
+        <h4 className="mb-2 text-sm font-semibold text-ink">Verified changes, with the findings they cite</h4>
+        {survey.unverified_changes > 0 && <p role="status" className="mb-3 rounded-md border border-warning bg-warning/15 px-3 py-2 text-sm font-medium text-ink">{unverifiedText(survey.unverified_changes)}</p>}
+        {survey.plan_source === "original" && <p className="mb-3 text-sm text-ink-2">No change could be verified, so the contracts and the other files were written from the original plan.</p>}
         <ol className="space-y-3">
           {(survey.changes ?? []).map((c, i) => (
             <li key={i} className="text-sm">
               <p className="text-ink">{c.change}</p>
               {c.why && <p className="text-ink-2">{c.why}</p>}
-              <ul className="mt-1 space-y-0.5">{citedFindings(c.findings, findings).map((f) => <li key={f.id} className="text-xs text-ink-3"><span className="mr-1 rounded border border-border px-1 font-mono">{f.id}</span>{f.summary}</li>)}</ul>
-              {c.unknown_findings && <p className="mt-1 text-xs text-warning">Also cited ids that do not exist: {c.unknown_findings.join(", ")}</p>}
+              <dl className="mt-1 space-y-0.5 rounded-md bg-raised p-2 font-mono text-xs">
+                <div><dt className="inline text-ink-3">Before: </dt><dd className="inline break-words text-ink-2">{c.plan_before_quote ?? "(nothing: added)"}</dd></div>
+                <div><dt className="inline text-ink-3">After: </dt><dd className="inline break-words text-ink">{c.plan_after_quote}</dd></div>
+              </dl>
+              <ul className="mt-1 space-y-0.5">{citedFindings(c.finding_ids, findings).map((f) => <li key={f.id} className="text-xs text-ink-3"><span className="mr-1 rounded border border-border px-1 font-mono">{f.id}</span>{f.summary}</li>)}</ul>
+              {c.unknown_findings && <p className="mt-1 text-xs text-warning">Also cited ids that are not citable: {c.unknown_findings.join(", ")}</p>}
             </li>
           ))}
         </ol>
-        {(survey.rejected_changes?.length ?? 0) > 0 && <p className="mt-3 text-xs text-warning">{survey.rejected_changes?.length} proposed change(s) cited no existing finding and are not listed.</p>}
-        <p className="mt-3 text-xs text-ink-3">A citation shows which finding the model named. It does not show that the finding really supports the change: check it.</p>
+        {(survey.changes ?? []).length === 0 && <p className="text-sm text-ink-3">No verified changes.</p>}
+        <p className="mt-3 text-xs text-ink-3">Checked by code: both quotes are really in the plans, the new wording is new and the replaced wording is gone. Not checked: that the description matches the quotes, or that the finding supports the change. The comparison above may also show edits no change lists.</p>
       </section>
     </div>
   );
@@ -174,7 +246,7 @@ function Files({ survey, artifacts }: { survey: Survey; artifacts: SurveyArtifac
   const contracts = artifacts.filter((a) => a.name === "openapi.yaml" || a.name.startsWith("schemas/"));
   return (
     <div className="space-y-3">
-      {survey.contracts_ok === true && <p className="text-sm text-ink-2">The OpenAPI file parsed and passed a basic structural check; the schemas parsed. This does not show that they are correct or complete.</p>}
+      {survey.contracts_ok === true && <p className="text-sm text-ink-2">The OpenAPI file passed the structural checks (including request bodies and response schemas that point to existing components); the schemas parsed. This does not show that they are correct or complete.</p>}
       {survey.contracts_ok === false && (
         <div role="alert" className="rounded-lg border border-danger p-3 text-sm text-ink">
           <p className="flex items-center gap-2 font-medium"><AlertTriangle className="size-4 text-danger" aria-hidden />Some contracts failed their checks and were not saved.</p>
@@ -222,7 +294,16 @@ export function SurveyView({ run, workspaceId, seats, canManage }: { run: Run; w
         <TabsContent value="results"><div className="space-y-3"><SimulatedLabel /><Results survey={data} /></div></TabsContent>
         <TabsContent value="plan"><div className="space-y-3"><SimulatedLabel /><PlanChanges survey={data} /></div></TabsContent>
         <TabsContent value="contracts"><div className="space-y-3"><SimulatedLabel /><Files survey={data} artifacts={files} /></div></TabsContent>
-        <TabsContent value="architecture"><div className="space-y-3"><SimulatedLabel />{architecture.length ? architecture.map((a) => <FileBlock key={a.name} artifact={a} />) : <p className="text-sm text-ink-3">ARCHITECTURE.md appears when the council has finished.</p>}</div></TabsContent>
+        <TabsContent value="architecture"><div className="space-y-3"><SimulatedLabel />
+          {data.architecture_ok === false && (
+            <div role="alert" className="rounded-lg border border-danger p-3 text-sm text-ink">
+              <p className="flex items-center gap-2 font-medium"><AlertTriangle className="size-4 text-danger" aria-hidden />ARCHITECTURE.md was not saved.</p>
+              <ul className="mt-1 text-xs text-ink-2">{Object.values(data.architecture_problems ?? {}).flat().map((problem) => <li key={problem}>{problem}</li>)}</ul>
+            </div>
+          )}
+          {data.architecture_ok === true && <p className="text-sm text-ink-2">Checked by code: at least three headings, and every endpoint written with a method is in the contract. Technology choices are not checked: the model was only asked to mark those the plan does not name as Assumption.</p>}
+          {architecture.length ? architecture.map((a) => <FileBlock key={a.name} artifact={a} />) : data.architecture_ok === false ? null : <p className="text-sm text-ink-3">ARCHITECTURE.md appears when the council has finished.</p>}
+        </div></TabsContent>
       </Tabs>
     </section>
   );

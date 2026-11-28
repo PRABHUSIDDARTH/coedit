@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  artifactMime, citedFindings, clampN, distributionRows, phaseText, progressPercent, segmentRows, surveyRequest, SURVEY_LABEL,
+  artifactMime, citedFindings, clampN, distributionRows, ECHO_LABEL, payRows, percent, phaseText, progressPercent, segmentRows, SINGLE_MODEL_TEXT,
+  surveyRequest, SURVEY_LABEL, unverifiedText,
 } from "./survey";
 import { isActive } from "@/api/council";
 
@@ -53,6 +54,33 @@ describe("survey helpers", () => {
   it("resolves the findings a change cites, skipping unknown ids", () => {
     const findings = [{ id: "C1", kind: "concern", summary: "price" }];
     expect(citedFindings(["C1", "Z9"], findings).map((f) => f.summary)).toEqual(["price"]);
+  });
+
+  it("keeps the pay bands in band order whatever order the object's keys arrive in", () => {
+    // PostgreSQL JSONB returns keys shortest first: the order seen on screen after the first real run
+    const fromServer = { nothing: 7, "10_to_29": 4, "30_to_99": 0, under_10: 14, "100_or_more": 0 };
+    expect(payRows(fromServer, 25).map((r) => r.label)).toEqual(["Nothing", "Under $10", "$10 to $29", "$30 to $99", "$100 or more"]);
+    expect(payRows(fromServer, 25).map((r) => [r.count, r.percent])).toEqual([[7, 28], [14, 56], [4, 16], [0, 0], [0, 0]]);
+    expect(payRows({}, 0).map((r) => r.percent)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("uses exactly the sampler-echo wording", () => {
+    expect(ECHO_LABEL).toBe("These differ because the personas were given different budgets, not because the model learned anything about real users.");
+  });
+
+  it("says how many claimed changes could not be verified, and nothing when all could", () => {
+    expect(unverifiedText(0)).toBe("");
+    expect(unverifiedText(1)).toBe("1 claimed change could not be verified");
+    expect(unverifiedText(5)).toBe("5 claimed changes could not be verified");
+  });
+
+  it("calls a one-model council what it is", () => {
+    expect(SINGLE_MODEL_TEXT).toMatch(/single underlying model/i);
+    expect(SINGLE_MODEL_TEXT).toMatch(/not a multi-model debate/);
+  });
+
+  it("formats a share as a percentage", () => {
+    expect([percent(0), percent(0.5), percent(0.0667), percent(undefined)]).toEqual(["0%", "50%", "7%", "0%"]);
   });
 
   it("picks a download type by file name", () => {

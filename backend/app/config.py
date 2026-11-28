@@ -94,6 +94,9 @@ class Settings(BaseSettings):
     # Founder survey: persona calls in flight at once. The local server generates one at a time,
     # so more mostly queues them.
     survey_concurrency: int = Field(default=2, ge=1, le=8)
+    # A finding may be cited for a plan change only if at least this share of the valid
+    # respondents raised it.
+    survey_min_cite_share: float = Field(default=0.10, ge=0, le=1)
 
     @model_validator(mode="after")
     def _database_url_from_parts(self) -> "Settings":

@@ -42,7 +42,7 @@ export interface CouncilConfig {
 }
 
 export interface RunStep {
-  stage: "draft" | "critique" | "synthesis" | "revision" | "contracts";
+  stage: "draft" | "critique" | "synthesis" | "revision" | "contracts" | "architecture";
   provider: string; // a built-in provider or a custom seat id
   model: string;
   input_tokens: number;
@@ -70,6 +70,8 @@ export interface Run {
   report: string[];
   /** The run began with a founder survey. */
   has_survey: boolean;
+  /** Every seat is one underlying model, so this is not a multi-model debate. */
+  single_model: boolean;
 }
 
 /** An OpenAI-compatible seat as the API takes it. Prices are USD per million tokens (0 = free or local). */
@@ -187,8 +189,21 @@ export interface SurveyTextGroup {
   examples: string[];
 }
 
+export interface SurveyEchoRow {
+  n: number;
+  would_use: Record<string, number>;
+  would_pay: Record<string, number>;
+  dealbreakers: Record<string, number>;
+}
+
 export interface SurveyStats {
-  respondents: { requested: number; valid: number; invalid: number; unanswered: number; invalid_reasons: Record<string, number>; distinct_answer_sets: number };
+  respondents: {
+    requested: number; valid: number; invalid: number; unanswered: number; invalid_reasons: Record<string, number>; distinct_answer_sets: number;
+    first_attempt_invalid: number; first_attempt_invalid_rate: number; recovered: number; drop_rate: number; loop_retries: number;
+  };
+  by_attempt: { first_try: SurveyGroup; recovered: SurveyGroup };
+  /** Per budget band and per pain band: shares given back by personas who were told these. */
+  echo: Record<string, Record<string, SurveyEchoRow>>;
   overall: SurveyGroup;
   segments: Record<string, Record<string, SurveyGroup>>;
   concerns: SurveyTextGroup[];
@@ -206,7 +221,10 @@ export interface SurveyFinding {
 export interface SurveyChange {
   change: string;
   why: string;
-  findings: string[];
+  finding_ids: string[];
+  /** Text of the original plan that was replaced; null for a pure addition. */
+  plan_before_quote: string | null;
+  plan_after_quote: string;
   unknown_findings?: string[];
 }
 
@@ -225,9 +243,13 @@ export interface Survey {
   revised_plan: string | null;
   diff: { op: "same" | "add" | "del"; text: string }[];
   changes: SurveyChange[] | null;
-  rejected_changes: SurveyChange[] | null;
+  rejected_changes: (Partial<SurveyChange> & { change: string; unverified_reason: string })[] | null;
+  unverified_changes: number;
+  plan_source: "revised" | "original" | null;
   contracts_ok: boolean | null;
   contract_problems: Record<string, string[]> | null;
+  architecture_ok: boolean | null;
+  architecture_problems: Record<string, string[]> | null;
 }
 
 export interface SurveyArtifact {

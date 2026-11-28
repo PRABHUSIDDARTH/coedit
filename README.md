@@ -59,7 +59,18 @@ Open **http://localhost:5173**. `make seed` creates demo accounts and a workspac
 
 ## Founder survey (experimental, simulated respondents)
 
-An optional first stage of a council run. A **local** language model plays generated personas (default 200, at most 1,000, from a stored seed) and answers six questions about the brief. Plain code totals the answers into score distributions, segments and grouped concerns. One council seat then revises the plan, citing the finding behind each change, and writes an OpenAPI file and JSON Schemas; the council's usual stages work from the revised plan.
+An optional first stage of a council run. A **local** language model plays generated personas (default 200, at most 1,000, from a stored seed) and answers six questions about the brief. Plain code totals the answers into score distributions, segments and grouped concerns. One council seat then proposes a revised plan and writes an OpenAPI file and JSON Schemas; the council's usual stages work from that plan, and ARCHITECTURE.md is written last, from the contract.
+
+What code checks (no model judges another):
+
+- **Answers:** closed questions are integer codes; an unusable reply is retried once at a lower temperature, then dropped. First-reply failures, recoveries and drops are reported, with the recovered answers shown beside the rest.
+- **Changes:** a change is listed only if its quotes are found in the two plans, the new wording is new, replaced wording is gone, and it cites a finding raised by at least `SURVEY_MIN_CITE_SHARE` (default 10%) of valid respondents. If none passes, the original plan is used. This does not check that the description or the finding fits the quotes.
+- **Contracts:** POST, PUT and PATCH need request bodies; response schemas must `$ref` existing components.
+- **ARCHITECTURE.md:** at least three headings, and every endpoint written as `METHOD /path` must be in the contract. Paths without a method are not checked, and neither is the "Assumption" label on technology the plan does not name (the prompt asks for it).
+- **Model output** is stripped of prompt-wrapper tags and chat tokens; in survey runs a looping or cut-off reply is retried once (with a repetition penalty on the local server only).
+- When every seat is one model, drafts and critiques use a different seeded temperature per seat and the run is marked as not being a multi-model debate.
+
+The budget and pain tables in the results show an **echo**: the model is told each persona's budget and pain level, so differences between those groups say nothing about real users.
 
 > **Simulated respondents - hypotheses to test, not market evidence.** The same line is on every results screen and in every exported file of a survey run.
 
@@ -67,8 +78,22 @@ An optional first stage of a council run. A **local** language model plays gener
 - The plan revision, contracts and later stages use your council seats, as any run does.
 - Persona weights can be replaced per run through the API (`survey.weights`); the UI sets N and the seed only. Attributes are sampled independently, so the mix is whatever the weights say, not a model of a market.
 - Contract checks are basic: the YAML and JSON must parse and the OpenAPI file must have its basic structure. That does not show the contracts are right.
-- Docker Compose: the model server listens on `127.0.0.1` only, so the API container should not be able to reach it as configured (not tested). Running the API on the host (`make dev`) can.
+- Docker Compose: see "Reaching the model server from Docker" below. Running the API on the host (`make dev`) needs nothing extra.
 - New direct dependency: PyYAML (`pyyaml`, already installed with `uvicorn[standard]`), used with `safe_load` to check the OpenAPI file.
+
+### Reaching the model server from Docker
+
+The server listens on `127.0.0.1` by default, which a container cannot reach. Listen on the Docker bridge gateway as well (what `host.docker.internal` resolves to in the `api` service; check with `docker network inspect bridge`), and name the networks that may connect:
+
+```bash
+docker network inspect coedit_default -f '{{(index .IPAM.Config 0).Subnet}}'   # e.g. 172.19.0.0/16
+~/doclm-env/bin/python scripts/doclm/serve_doclm.py \
+    --model-path ~/doclm-models/Phi-4-mini-instruct --adapter ~/doclm-runs/v2-lora/adapter \
+    --host 127.0.0.1 --host 172.17.0.1 --allow-client 172.19.0.0/16
+# in .env: DOCLM_URL=http://host.docker.internal:8009
+```
+
+`0.0.0.0` is refused. **The server has no authentication.** The client list is checked by the server itself, not by a firewall: without firewall rules, other containers, and possibly other machines that route to the bridge network through this host, can still open a connection to the port; the server then answers 403.
 
 ## docLM (experimental local edit suggestions)
 

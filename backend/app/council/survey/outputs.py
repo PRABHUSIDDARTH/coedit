@@ -2,7 +2,8 @@
 
 Both stages answer with `=== FILE: name ===` blocks, like the synthesis stage. A code fence around
 a whole block is removed. The OpenAPI check is a BASIC structural one (version, info, paths,
-operations, responses, local $ref targets), not full validation against the OpenAPI schema.
+operations, request bodies for writing methods, response schemas that $ref existing
+components, local $ref targets), not full validation against the OpenAPI schema.
 """
 
 import difflib
@@ -16,9 +17,15 @@ from app.council import prompts
 from app.council.survey import LABEL
 
 MAX_FILE_CHARS = 200_000
+# shorter quotes appear by accident, so they show nothing
+MIN_AFTER_QUOTE = 12
+MIN_BEFORE_QUOTE = 8
+MIN_HEADINGS = 3
 MAX_SCHEMAS = 10
 _SCHEMA_NAME = re.compile(r"schemas/[a-z0-9][a-z0-9_.-]{0,60}\.schema\.json")
 _METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+_BODY_METHODS = ("post", "put", "patch")
+_COMPONENT_SCHEMA = "#/components/schemas/"
 _JSON_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
 _SCHEMA_WORDS = ("type", "properties", "$ref", "oneOf", "anyOf", "allOf", "$defs", "enum", "items")
 
@@ -45,11 +52,52 @@ def split_blocks(text: str) -> dict[str, str]:
 @dataclass(frozen=True)
 class Revision:
     plan: str
-    changes: list[dict]  # every one cites at least one existing finding
-    rejected: list[dict] = field(default_factory=list)  # cited no existing finding
+    changes: list[dict]  # verified: real findings and quotes that code could check
+    rejected: list[dict] = field(default_factory=list)  # claims that could not be verified
 
 
-def parse_revision(text: str, known_ids: set[str]) -> Revision:
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _verify(item: dict, known_ids: set[str], original: str, revised: str) -> tuple[dict, str]:
+    """(the claim as stored, why it cannot be verified or ""). No model is asked: the quotes
+    are looked up as text, with runs of whitespace treated as one space. The new wording must
+    really be new, and wording said to be replaced must really be gone."""
+    cited = item.get("finding_ids")
+    cited = [str(c) for c in cited] if isinstance(cited, list) else []
+    before, after = item.get("plan_before_quote"), item.get("plan_after_quote")
+    if isinstance(before, str) and before.strip().lower() in ("", "null"):
+        before = None
+    entry = {
+        "change": str(item["change"])[:600],
+        "why": str(item.get("why") or "")[:600],
+        "finding_ids": [c for c in cited if c in known_ids],
+        "plan_before_quote": None if before is None else str(before)[:600],
+        "plan_after_quote": None if after is None else str(after)[:600],
+    }
+    if unknown := [c[:20] for c in cited if c not in known_ids]:
+        entry["unknown_findings"] = unknown
+    old, new = _flat(original), _flat(revised)
+    if not entry["finding_ids"]:
+        return entry, "no_citable_finding"
+    if not isinstance(after, str) or len(_flat(after)) < MIN_AFTER_QUOTE:
+        return entry, "no_after_quote"
+    if _flat(after) not in new:
+        return entry, "after_not_in_revised_plan"
+    if before is not None:
+        if not isinstance(before, str) or len(_flat(before)) < MIN_BEFORE_QUOTE:
+            return entry, "before_not_in_original_plan"
+        if _flat(before) not in old:
+            return entry, "before_not_in_original_plan"
+    if _flat(after) in old:
+        return entry, "after_already_in_original_plan"
+    if before is not None and _flat(before) in new:
+        return entry, "before_still_in_revised_plan"
+    return entry, ""
+
+
+def parse_revision(text: str, known_ids: set[str], original: str) -> Revision:
     blocks = split_blocks(text)
     plan = blocks.get("revised_plan.md", "").strip()
     if not plan:
@@ -58,27 +106,20 @@ def parse_revision(text: str, known_ids: set[str]) -> Revision:
         raise UnusableOutput("changes.json is missing")
     try:
         listed = json.loads(blocks["changes.json"].strip())
-    except ValueError:
+    except (ValueError, RecursionError):
         raise UnusableOutput("changes.json is not valid JSON") from None
     if not isinstance(listed, list):
         raise UnusableOutput("changes.json must be a list")
     changes, rejected = [], []
     for item in listed[:100]:
         if not isinstance(item, dict) or not str(item.get("change") or "").strip():
+            rejected.append({"change": str(item)[:600], "unverified_reason": "not_a_change"})
             continue
-        cited = item.get("findings")
-        cited = [str(c) for c in cited] if isinstance(cited, list) else []
-        entry = {
-            "change": str(item["change"])[:600],
-            "why": str(item.get("why") or "")[:600],
-            "findings": [c for c in cited if c in known_ids],
-        }
-        unknown = [c[:20] for c in cited if c not in known_ids]
-        if unknown:
-            entry["unknown_findings"] = unknown
-        (changes if entry["findings"] else rejected).append(entry)
-    if not changes:
-        raise UnusableOutput("no change cites a real finding")
+        entry, why_not = _verify(item, known_ids, original, plan)
+        if why_not:
+            rejected.append(entry | {"unverified_reason": why_not})
+        else:
+            changes.append(entry)
     return Revision(plan, changes, rejected)
 
 
@@ -109,14 +150,59 @@ def _refs(node: object, depth: int = 0) -> list[str]:
     return []
 
 
-def _resolves(document: dict, ref: str) -> bool:
+def _lookup(document: dict, ref: str) -> tuple[bool, object]:
     node: object = document
     for part in ref[2:].split("/"):
         part = part.replace("~1", "/").replace("~0", "~")
         if not isinstance(node, dict) or part not in node:
-            return False
+            return False, None
         node = node[part]
-    return True
+    return True, node
+
+
+def _followed(document: dict, node: object) -> object:
+    """A request body or response object, following its own $ref into components."""
+    for _ in range(5):
+        if not (isinstance(node, dict) and isinstance(node.get("$ref"), str)):
+            break
+        node = _lookup(document, node["$ref"])[1] if node["$ref"].startswith("#/") else None
+    return node
+
+
+def _media_schemas(node: object) -> list[object]:
+    """The schema of each media type of a request body or response; None where one is missing."""
+    content = node.get("content") if isinstance(node, dict) else None
+    if not isinstance(content, dict):
+        return []
+    return [m.get("schema") if isinstance(m, dict) else None for m in content.values()]
+
+
+def _check_operation(document: dict, method: str, operation: object) -> list[str]:
+    operation = operation if isinstance(operation, dict) else {}
+    problems = []
+    if method in _BODY_METHODS:
+        schemas = _media_schemas(_followed(document, operation.get("requestBody")))
+        if not schemas or not all(isinstance(s, dict) and s for s in schemas):
+            problems.append("a POST, PUT or PATCH operation has no request body schema")
+    responses = operation.get("responses")
+    if not (isinstance(responses, dict) and responses):
+        return problems + ["an operation has no responses"]
+    answered = False
+    for code, raw in responses.items():
+        response = _followed(document, raw)
+        has_content = isinstance(response, dict) and "content" in response
+        schemas = _media_schemas(response)
+        if has_content and (not schemas or not all(isinstance(s, dict) and s for s in schemas)):
+            problems.append("a response with content has no schema")
+            continue
+        for schema in schemas:
+            if not any(r.startswith(_COMPONENT_SCHEMA) for r in _refs(schema)):
+                problems.append("a response schema does not $ref a component schema")
+        success = str(code).upper().startswith("2")
+        answered = answered or (success and (str(code) == "204" or bool(schemas)))
+    if not answered:
+        problems.append("an operation has no 2xx response with a schema (or a 204)")
+    return problems
 
 
 def check_openapi(text: str) -> list[str]:
@@ -143,14 +229,12 @@ def check_openapi(text: str) -> list[str]:
         operations = {m: item[m] for m in _METHODS if m in item} if isinstance(item, dict) else {}
         if not operations:
             problems.append("a path has no operation")
-        for operation in operations.values():
-            responses = operation.get("responses") if isinstance(operation, dict) else None
-            if not (isinstance(responses, dict) and responses):
-                problems.append("an operation has no responses")
+        for method, operation in operations.items():
+            problems += _check_operation(doc, method, operation)
     for ref in _refs(doc):
         if not ref.startswith("#/"):
             problems.append("an external $ref is not allowed")
-        elif not _resolves(doc, ref):
+        elif not _lookup(doc, ref)[0]:
             problems.append("a $ref is unresolved")
     return sorted(set(problems))
 
@@ -206,6 +290,67 @@ def parse_contracts(text: str) -> Contracts:
     if not schemas:
         problems["schemas/"] = ["no data or event JSON Schema was given"]
     return Contracts(files, problems)
+
+
+# ---------------------------------------------------------------- architecture
+
+# only a path that follows a method name is read as an endpoint: "/var/data" is not one
+_ENDPOINT = re.compile(
+    r"(?<![A-Za-z])(GET|PUT|POST|DELETE|OPTIONS|HEAD|PATCH|TRACE)(?![A-Za-z])"
+    r"[\s`*:|]+(/[A-Za-z0-9_./{}:~-]*)"
+)
+
+
+def _path_key(path: str) -> str:
+    """One spelling for /a/{id}, /a/:id and /a/{toolId}/ ."""
+    parts = path.rstrip(".:/").split("/")
+    return "/".join("{}" if p.startswith(":") or "{" in p else p for p in parts) or "/"
+
+
+def openapi_endpoints(openapi_text: str) -> list[str]:
+    """["GET /path", ...] from an OpenAPI file that has passed check_openapi."""
+    paths = yaml.safe_load(openapi_text)["paths"]
+    return [f"{m.upper()} {path}" for path, item in paths.items() for m in _METHODS if m in item]
+
+
+def named_endpoints(text: str) -> list[tuple[str, str]]:
+    return [(m[1], m[2].rstrip(".:")) for m in _ENDPOINT.finditer(text)]
+
+
+def headings(markdown: str) -> list[str]:
+    out, fenced = [], False
+    for line in markdown.splitlines():
+        if prompts._FENCE_LINE.match(line):
+            fenced = not fenced
+        elif not fenced and re.match(r"#{1,6}\s+\S", line):
+            out.append(line.strip())
+    return out
+
+
+def architecture_text(reply: str) -> str:
+    """The file in a reply to the architecture stage, with or without a marker or fence."""
+    blocks = split_blocks(reply)
+    text = blocks.get("ARCHITECTURE.md") or prompts._strip_outer_fence(reply)
+    return text.strip() + "\n"
+
+
+def check_architecture(text: str, openapi_text: str) -> list[str]:
+    if len(text) > MAX_FILE_CHARS:
+        return ["too large"]
+    problems = []
+    if len(headings(text)) < MIN_HEADINGS:
+        problems.append(f"fewer than {MIN_HEADINGS} headings")
+    allowed: dict[str, set[str]] = {}
+    for endpoint in openapi_endpoints(openapi_text):
+        method, path = endpoint.split(" ", 1)
+        allowed.setdefault(_path_key(path), set()).add(method)
+    unknown = sorted(
+        {f"{m} {p}" for m, p in named_endpoints(text) if m not in allowed.get(_path_key(p), ())}
+    )
+    problems += [f"names an endpoint the contract does not have: {e[:100]}" for e in unknown[:10]]
+    if len(unknown) > 10:
+        problems.append(f"and {len(unknown) - 10} more such endpoints")
+    return problems
 
 
 # ---------------------------------------------------------------- exports

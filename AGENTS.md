@@ -37,7 +37,7 @@ backend/
   app/middleware.py                                    # request body size limit (413)
   app/routers/  auth.py workspaces.py folders.py files.py blobs.py tickets.py settings.py council.py   # blobs.py = upload/versions/download
   app/services/ storage.py crypto.py
-  app/council/  pipeline.py prompts.py prices.py fetch.py doclm.py
+  app/council/  pipeline.py prompts.py prices.py fetch.py doclm.py model_text.py   # model_text: clean model output, spot loops
   app/council/survey/  personas.py runner.py aggregate.py outputs.py job.py   # optional founder survey; routes in routers/survey.py
   app/council/adapters/ base.py anthropic.py openai.py google.py fake.py
   alembic/  tests/

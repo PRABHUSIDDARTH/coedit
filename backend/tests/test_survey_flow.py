@@ -84,7 +84,7 @@ async def test_a_survey_run_from_start_to_artifacts(world: World, fakes, server:
     assert len(server.bodies) == 12
 
     stages = [s["stage"] for s in run["steps"]]
-    assert stages[:2] == ["revision", "contracts"] and stages[-1] == "synthesis"
+    assert stages[:2] == ["revision", "contracts"] and stages[-1] == "architecture"
     synth = fakes[Provider.anthropic]
     # revision gets the plan and the findings, never the raw answers
     (revision_input,) = calls(synth, "revision")
@@ -103,8 +103,9 @@ async def test_a_survey_run_from_start_to_artifacts(world: World, fakes, server:
     assert got["weights"]["role"] and got["stats"]["overall"]["n"] == 12
     assert got["original_plan"] == BRIEF and got["revised_plan"].startswith("## Revised plan")
     known = {f["id"] for f in got["findings"]["findings"]}
-    assert got["changes"] and all(set(c["findings"]) <= known for c in got["changes"])
-    assert {d["op"] for d in got["diff"]} >= {"add", "del"}
+    assert got["changes"] and all(set(c["finding_ids"]) <= known for c in got["changes"])
+    assert got["plan_source"] == "revised" and got["unverified_changes"] == 0
+    assert {d["op"] for d in got["diff"]} >= {"add", "same"}
     assert got["contracts_ok"] is True and got["contract_problems"] == {}
 
     files = await artifacts_of(world, run["id"])
@@ -130,7 +131,7 @@ async def test_invalid_answers_are_dropped_and_counted(world: World, fakes, serv
     got = await survey_of(world, run["id"])
     assert run["status"] == "done"
     assert got["progress"] == {"total": 12, "valid": 10, "invalid": 2, "remaining": 0}
-    assert got["stats"]["respondents"]["invalid_reasons"] == {"not_json": 2}
+    assert got["stats"]["respondents"]["invalid_reasons"] == {"not_parsed": 2}
 
 
 async def test_no_valid_answer_fails_before_any_council_call(world: World, fakes, server) -> None:
@@ -239,7 +240,9 @@ async def test_bad_contracts_are_not_saved_and_the_run_says_so(
     }
     assert len(calls(fakes[Provider.anthropic], "contracts")) == 2
     files = await artifacts_of(world, run["id"])
-    assert "openapi.yaml" not in files and "ARCHITECTURE.md" in files
+    # without a valid contract there is no endpoint list, so no ARCHITECTURE.md either
+    assert "openapi.yaml" not in files and "ARCHITECTURE.md" not in files
+    assert "AGENTS.md" in files and got["architecture_ok"] is False
 
 
 async def test_council_caps_still_apply(world: World, fakes, server: Server) -> None:

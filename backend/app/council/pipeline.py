@@ -5,15 +5,16 @@ short session at a time; the parallel provider calls never touch the database.
 """
 
 import asyncio
+import hashlib
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 import httpx
 from sqlalchemy import func, select, update
 
-from app.council import prompts
+from app.council import model_text, prompts
 from app.council.adapters.base import Completion, LLMAdapter, ProviderError
 from app.council.prices import Price, UnknownModelPrice, price_for
 from app.db import SessionLocal
@@ -41,7 +42,11 @@ MAX_TOKENS = {
     Stage.synthesis: 12000,
     Stage.revision: 4000,
     Stage.contracts: 6000,
+    Stage.architecture: 3000,
 }
+# drafts and critiques of seats that are one model are sampled at these, by seat order
+SEAT_TEMPERATURES = (0.3, 0.8, 0.55, 1.0, 0.7)
+LOOP_PENALTY = 1.15
 # A seat with less than this left under its own token cap sits the stage out.
 MIN_OUTPUT_TOKENS = 200
 ACTIVE = (
@@ -76,6 +81,8 @@ class Call:
     seat_tokens_left: int | None = None
     #: draft seat ids a critique should score
     expect: tuple[str, ...] = ()
+    #: temperature, seed, repetition_penalty; None = the provider's defaults
+    sampling: dict | None = None
 
     @property
     def input_estimate(self) -> int:
@@ -110,10 +117,11 @@ class Budget:
         system: str,
         user: str,
         expect: tuple[str, ...] = (),
+        sampling: dict | None = None,
     ) -> Call:
         cap = getattr(adapter, "token_cap", None)
         left = None if cap is None else cap - self.seat_tokens.get(seat, 0)
-        return Call(seat, adapter, stage, system, user, left, expect)
+        return Call(seat, adapter, stage, system, user, left, expect, sampling)
 
     def affordable(self, calls: list[Call]) -> bool:
         """Would this whole stage fit? Checked once for all its parallel calls together, so
@@ -141,6 +149,20 @@ def stage_estimate_tokens(adapters: list[LLMAdapter], brief: str) -> int:
     )
 
 
+def single_model(adapters: dict) -> bool:
+    """True when every seat resolves to the same underlying model."""
+    keys = {getattr(a, "model_key", f"{type(a).__name__}|{a.model}") for a in adapters.values()}
+    return len(adapters) >= 2 and len(keys) == 1
+
+
+def seat_sampling(base_seed: int, order: int, seat: str, stage: Stage) -> dict:
+    digest = hashlib.sha256(f"{base_seed}:{seat}:{stage.value}".encode()).digest()
+    return {
+        "temperature": SEAT_TEMPERATURES[order % len(SEAT_TEMPERATURES)],
+        "seed": int.from_bytes(digest[:4], "big") % 2**31,
+    }
+
+
 def safe_error(exc: BaseException) -> str:
     """A description that is safe to store and show: never the exception's own message, which
     can quote request details such as an API key."""
@@ -152,10 +174,16 @@ def safe_error(exc: BaseException) -> str:
 
 
 async def _invoke(call: Call) -> Completion | BaseException:
+    options = {}
+    if call.sampling and getattr(call.adapter, "accepts_sampling", False):
+        options["sampling"] = call.sampling
     try:
-        return await asyncio.wait_for(
-            call.adapter.complete(call.system, call.user, call.max_tokens), CALL_TIMEOUT_SECONDS
+        completion = await asyncio.wait_for(
+            call.adapter.complete(call.system, call.user, call.max_tokens, **options),
+            CALL_TIMEOUT_SECONDS,
         )
+        # cleaned before anything stores it, compares it or passes it to another call
+        return replace(completion, text=model_text.sanitise(completion.text))
     except Exception as exc:  # noqa: BLE001  (any provider failure is recorded, not raised)
         logger.warning(
             "council call failed: provider=%s stage=%s error=%s",
@@ -180,13 +208,64 @@ async def _set_status(run_id: uuid.UUID, status: RunStatus, error: str | None = 
         await db.commit()
 
 
+def _degenerate(call: Call, result: Completion | BaseException) -> str | None:
+    """Why a reply should be asked for again. Servers do not all say that a reply was cut
+    off, so the token limit is read from the token count."""
+    if isinstance(result, BaseException):
+        return None
+    if model_text.is_looping(result.text):
+        return "repetition loop"
+    return "token limit" if result.output_tokens >= call.max_tokens else None
+
+
+async def _attempts(
+    budget: Budget, call: Call, result: Completion | BaseException
+) -> list[tuple[Call, Completion | BaseException, Decimal, str | None]]:
+    """One call and, if it looped or hit the token limit, its single retry with a repetition
+    penalty: [(call, result, cost, why its output is not used)]."""
+
+    def charge(made: Call, got: Completion | BaseException) -> Decimal:
+        return Decimal(0) if isinstance(got, BaseException) else budget.charge(made, got)
+
+    cost = charge(call, result)
+    why = _degenerate(call, result)
+    if why is None:
+        return [(call, result, cost, None)]
+    again = budget.call(
+        call.provider,
+        call.adapter,
+        call.stage,
+        call.system,
+        call.user,
+        call.expect,
+        (call.sampling or {}) | {"repetition_penalty": LOOP_PENALTY},
+    )
+    if again.max_tokens < MIN_OUTPUT_TOKENS or not budget.affordable([again]):
+        # a cut-off reply is still usable by the checks that follow; a looping one is not
+        unused = f"discarded: {why}, and no budget to retry" if "loop" in why else None
+        return [(call, result, cost, unused)]
+    second = await _invoke(again)
+    still = _degenerate(again, second)
+    unused = "discarded: still repeating after the retry" if still == "repetition loop" else None
+    return [
+        (call, result, cost, f"discarded: {why}; retried once with a repetition penalty"),
+        (again, second, charge(again, second), unused),
+    ]
+
+
 async def _run_stage(
-    run_id: uuid.UUID, budget: Budget, status: RunStatus, all_calls: list[Call]
+    run_id: uuid.UUID,
+    budget: Budget,
+    status: RunStatus,
+    all_calls: list[Call],
+    *,
+    retry_loops: bool = False,
 ) -> dict[str, str] | None:
     """Run one stage's calls in parallel and record them. Returns the successful outputs by
     seat, or None if the stage did not fit in the budget (the run is then `capped`). A seat that
     is out of its own token cap sits the stage out; a critique whose scores cannot be parsed is
-    recorded as failed. Neither stops the run."""
+    recorded as failed. Neither stops the run. With `retry_loops` (survey runs), a reply that
+    loops or hits the token limit is asked for once more; both calls are recorded and paid."""
     calls = [c for c in all_calls if c.max_tokens >= MIN_OUTPUT_TOKENS]
     over_cap = [c for c in all_calls if c not in calls]
     if not budget.affordable(calls):
@@ -194,37 +273,37 @@ async def _run_stage(
         return None
     await _set_status(run_id, status)
     results = await asyncio.gather(*(_invoke(call) for call in calls))
+    made: list[tuple[Call, Completion | BaseException, Decimal, str | None]] = []
+    for call, result in zip(calls, results, strict=True):
+        if retry_loops:
+            made += await _attempts(budget, call, result)
+        else:
+            failed = isinstance(result, BaseException)
+            cost = Decimal(0) if failed else budget.charge(call, result)
+            made.append((call, result, cost, None))
 
     outputs: dict[str, str] = {}
+    for call in over_cap:
+        await _record(run_id, call, error="seat token cap reached")
+    for call, result, cost, unused in made:
+        values: dict = {"error": unused}
+        if isinstance(result, BaseException):
+            values["error"] = safe_error(result)
+        else:
+            values |= {
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "cost_usd": cost,
+                "output_text": result.text,
+            }
+            if call.stage == Stage.critique and not unused:
+                values["scores"] = prompts.parse_scores(result.text, call.expect)
+                if values["scores"] is None:
+                    values["error"] = "critique scores could not be parsed"
+            if values["error"] is None:
+                outputs[call.provider] = result.text
+        await _record(run_id, call, **values)
     async with SessionLocal() as db:
-        for call in over_cap:
-            db.add(
-                CouncilStep(
-                    run_id=run_id,
-                    stage=call.stage,
-                    provider=call.provider,
-                    model=call.adapter.model,
-                    error="seat token cap reached",
-                )
-            )
-        for call, result in zip(calls, results, strict=True):
-            step = CouncilStep(
-                run_id=run_id, stage=call.stage, provider=call.provider, model=call.adapter.model
-            )
-            if isinstance(result, BaseException):
-                step.error = safe_error(result)
-            else:
-                step.input_tokens = result.input_tokens
-                step.output_tokens = result.output_tokens
-                step.cost_usd = budget.charge(call, result)
-                step.output_text = result.text
-                if call.stage == Stage.critique:
-                    step.scores = prompts.parse_scores(result.text, call.expect)
-                    if step.scores is None:
-                        step.error = "critique scores could not be parsed"
-                if step.error is None:
-                    outputs[call.provider] = result.text
-            db.add(step)
         await db.execute(
             update(CouncilRun)
             .where(CouncilRun.id == run_id)
@@ -232,6 +311,21 @@ async def _run_stage(
         )
         await db.commit()
     return outputs
+
+
+async def _record(run_id: uuid.UUID, call: Call, **values: object) -> None:
+    """One step row. Committed one at a time so `created_at` keeps their order."""
+    async with SessionLocal() as db:
+        db.add(
+            CouncilStep(
+                run_id=run_id,
+                stage=call.stage,
+                provider=call.provider,
+                model=call.adapter.model,
+                **values,
+            )
+        )
+        await db.commit()
 
 
 async def _save_files(run: CouncilRun, files: dict[str, str], *, survey: bool = False) -> None:
@@ -287,7 +381,9 @@ async def _run(
         return
 
     async with SessionLocal() as db:
-        survey = await db.get(SurveyRun, run_id) is not None
+        survey_row = await db.get(SurveyRun, run_id)
+        survey = survey_row is not None
+        survey_seed = survey_row.seed if survey_row else 0
         # a resumed run keeps what it already spent, so the caps hold across resumes
         used = await db.execute(
             select(
@@ -314,14 +410,31 @@ async def _run(
             return
         brief = revised
 
+    # one model in several seats would answer alike, so each seat then samples differently
+    base_seed = survey_seed if survey else run.id.int % 2**31
+    order = {seat: i for i, seat in enumerate(adapters)}
+
+    def varied(seat: str, stage: Stage) -> dict | None:
+        if not single_model(adapters):
+            return None
+        return seat_sampling(base_seed, order[seat], seat, stage)
+
     drafts = await _run_stage(
         run_id,
         budget,
         RunStatus.drafting,
         [
-            budget.call(p, a, Stage.draft, prompts.DRAFT_SYSTEM, prompts.draft_user(brief))
+            budget.call(
+                p,
+                a,
+                Stage.draft,
+                prompts.DRAFT_SYSTEM,
+                prompts.draft_user(brief),
+                sampling=varied(p, Stage.draft),
+            )
             for p, a in adapters.items()
         ],
+        retry_loops=survey,
     )
     if drafts is None:
         return
@@ -341,9 +454,11 @@ async def _run(
                 prompts.CRITIQUE_SYSTEM,
                 prompts.critique_user(brief, {q: d for q, d in drafts.items() if q != p}),
                 expect=tuple(q for q in drafts if q != p),
+                sampling=varied(p, Stage.critique),
             )
             for p in drafts
         ],
+        retry_loops=survey,
     )
     if critiques is None:
         return
@@ -362,6 +477,7 @@ async def _run(
                 prompts.synthesis_user(brief, drafts, critiques),
             )
         ],
+        retry_loops=survey,
     )
     if synthesis is None:
         return
@@ -370,12 +486,21 @@ async def _run(
         return
 
     files = prompts.parse_files(synthesis[synth])
-    missing = [name for name in prompts.REQUIRED_FILES if name not in files]
+    # in a survey run ARCHITECTURE.md is written by its own stage, from the contracts
+    required = ("AGENTS.md",) if survey else prompts.REQUIRED_FILES
+    missing = [name for name in required if name not in files]
     if missing:
         await _set_status(
             run_id, RunStatus.failed, f"The synthesis output is missing {' and '.join(missing)}."
         )
         return
+    if survey:
+        files.pop("ARCHITECTURE.md", None)
+        architecture, stopped = await job.write_architecture(run, adapters, budget, brief)
+        if stopped:
+            return
+        if architecture:
+            files["ARCHITECTURE.md"] = architecture
     await _save_files(run, files, survey=survey)
     await _set_status(run_id, RunStatus.done)
 

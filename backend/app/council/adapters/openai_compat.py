@@ -16,6 +16,8 @@ NO_KEY = "not-needed"  # the SDK insists on a non-empty key; keyless servers ign
 
 
 class OpenAICompatAdapter:
+    accepts_sampling = True
+
     def __init__(
         self,
         seat: SeatConfig,
@@ -23,7 +25,14 @@ class OpenAICompatAdapter:
         allow_local: bool,
         preset_hosts: frozenset[str] = frozenset(),
         resolver: netguard.Resolver = netguard.system_resolver,
+        local_server: bool = False,
     ) -> None:
+        #: the seat is the local model server (DOCLM_URL), which serves one model whatever
+        #: name is asked for and accepts a repetition_penalty
+        self.local_server = local_server
+        self.model_key = (
+            "local-model-server" if local_server else f"{seat.base_url.rstrip('/')}|{seat.model}"
+        )
         self.name = seat.seat_id
         self.model = seat.model
         self.price = Price(seat.price_in, seat.price_out)
@@ -38,11 +47,19 @@ class OpenAICompatAdapter:
             ),
         )
 
-    async def complete(self, system: str, user: str, max_tokens: int) -> Completion:
+    async def complete(
+        self, system: str, user: str, max_tokens: int, sampling: dict | None = None
+    ) -> Completion:
+        options = dict(sampling or {})
+        penalty = options.pop("repetition_penalty", None)
+        # not part of the OpenAI API: other providers may reject it, so it goes only to ours
+        if penalty is not None and self.local_server:
+            options["extra_body"] = {"repetition_penalty": penalty}
         try:
             response = await self._client.chat.completions.create(
                 model=self.model,
                 max_tokens=max_tokens,  # the portable spelling; compat servers reject newer ones
+                **options,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},

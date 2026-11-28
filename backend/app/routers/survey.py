@@ -53,9 +53,15 @@ class SurveyOut(BaseModel):
     revised_plan: str | None
     diff: list[dict[str, str]]
     changes: list[dict] | None
+    #: claims whose quotes or citations code could not verify (they are not in `changes`)
     rejected_changes: list[dict] | None
+    unverified_changes: int
+    #: which plan the later stages used; "original" when no change could be verified
+    plan_source: str | None
     contracts_ok: bool | None  # None = the contracts stage has not run
     contract_problems: dict[str, list[str]] | None
+    architecture_ok: bool | None  # None = that stage has not been reached
+    architecture_problems: dict[str, list[str]] | None
 
 
 class ArtifactOut(BaseModel):
@@ -103,8 +109,16 @@ async def _view(run: CouncilRun, survey: SurveyRun) -> SurveyOut:
         diff=outputs.plan_diff(run.brief, survey.revised_plan) if survey.revised_plan else [],
         changes=survey.changes,
         rejected_changes=survey.rejected_changes,
+        unverified_changes=len(survey.rejected_changes or []),
+        plan_source=None
+        if survey.revised_plan is None
+        else ("revised" if survey.changes else "original"),
         contracts_ok=None if survey.contract_problems is None else not survey.contract_problems,
         contract_problems=survey.contract_problems,
+        architecture_ok=None
+        if survey.architecture_problems is None
+        else not survey.architecture_problems,
+        architecture_problems=survey.architecture_problems,
     )
 
 
@@ -164,7 +178,12 @@ async def resume_survey(
         claimed = await db.scalar(
             update(CouncilRun)
             .where(CouncilRun.id == run_id, CouncilRun.status.in_(RESUMABLE))
-            .values(status=RunStatus.queued, error=None, finished_at=None)
+            .values(
+                status=RunStatus.queued,
+                error=None,
+                finished_at=None,
+                single_model=pipeline.single_model(adapters),
+            )
             .returning(CouncilRun.id)
         )
         await db.commit()

@@ -48,8 +48,14 @@ REVISION_SYSTEM = (
     "Output exactly two files, each introduced by a marker line on its own:\n"
     "=== FILE: revised_plan.md ===\n(the whole revised plan in Markdown, one idea per line)\n"
     "=== FILE: changes.json ===\n(a JSON list; each item is "
-    '{"change": "<what changed>", "why": "<one sentence>", "findings": ["<finding id>"]}, '
-    "citing the ids of the findings that caused that change)\n"
+    '{"change": "<what changed>", "why": "<one sentence>", "finding_ids": ["<finding id>"], '
+    '"plan_before_quote": "<text copied exactly from the ORIGINAL plan that you replaced, or '
+    'null if you only added something>", "plan_after_quote": "<new text copied exactly from '
+    'YOUR revised plan>"})\n'
+    "A program looks both quotes up letter for letter. A change is thrown away if a quote is not "
+    "found, if the new text was already in the original plan, or if the replaced text is still "
+    "in the revised plan. Cite only finding ids listed in the findings. List only changes you "
+    "really made to the text.\n"
     "Write nothing before the first marker and use no other file names.\n" + _DATA_RULE
 )
 CONTRACTS_SYSTEM = (
@@ -58,14 +64,29 @@ CONTRACTS_SYSTEM = (
     "Output these files, each introduced by a marker line on its own:\n"
     "=== FILE: openapi.yaml ===\n(an OpenAPI 3.0 document in YAML: openapi, info with title and "
     "version, paths where every operation has responses; use only local $ref values that exist "
-    "in the document; keep it small)\n"
+    "in the document; keep it small. Every POST, PUT and PATCH operation has a requestBody "
+    "with a schema. Every response that has content uses $ref to a schema defined under "
+    "components/schemas. Every operation has a 2xx response with such a schema, or a 204)\n"
     "=== FILE: schemas/<name>.schema.json ===\n(one JSON Schema per main data record or event, "
     "at least one and at most five; <name> is lower case)\n"
     "Write nothing before the first marker, no comments or explanations, and no other file "
     "names.\n" + _DATA_RULE
 )
 
+ARCHITECTURE_SYSTEM = (
+    "You are the editor of a small council of engineers. Stage: architecture.\n"
+    "Write ARCHITECTURE.md for the plan you are given. Use Markdown with at least three "
+    "headings (lines that start with #), for example Overview, Components, Data model, API, "
+    "Key decisions and Risks.\n"
+    "The ONLY endpoints you may name are those in the allowed endpoint list, which comes from "
+    "the API contract. Write each as METHOD /path exactly as listed. Name no other endpoint.\n"
+    "The only technology you may present as decided is technology the plan itself names. Put "
+    "every other technology choice on its own line that starts with 'Assumption:'.\n"
+    "Output only the content of the file: no preamble and no code fence around it.\n" + _DATA_RULE
+)
+
 _STAGES = {
+    ARCHITECTURE_SYSTEM: "architecture",
     DRAFT_SYSTEM: "draft",
     CRITIQUE_SYSTEM: "critique",
     SYNTHESIS_SYSTEM: "synthesis",
@@ -119,6 +140,16 @@ def revision_user(brief: str, findings_json: str) -> str:
 
 def contracts_user(plan: str) -> str:
     return "Here is the project plan.\n\n" + wrap("plan", plan)
+
+
+def architecture_user(plan: str, endpoints: list[str]) -> str:
+    return "\n\n".join(
+        [
+            "Here is the project plan, then the only endpoints the API contract has.",
+            wrap("plan", plan),
+            wrap("allowed-endpoints", "\n".join(endpoints)),
+        ]
+    )
 
 
 # One outer code fence (``` or ```markdown) around the WHOLE reply, as some models emit.

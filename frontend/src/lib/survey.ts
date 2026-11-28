@@ -5,6 +5,14 @@ import type { RunStatus, SurveyDistribution, SurveyFinding, SurveyGroup, SurveyP
 /** Must be visible on every results screen; the API puts the same line in every export. */
 export const SURVEY_LABEL = "Simulated respondents - hypotheses to test, not market evidence";
 
+/** Shown above the per-budget and per-pain tables. */
+export const ECHO_LABEL = "These differ because the personas were given different budgets, not because the model learned anything about real users.";
+
+export const SINGLE_MODEL_TEXT = "Single underlying model: every seat is the same model, sampled differently. This is not a multi-model debate.";
+
+/** Code order: the API stores objects as JSONB, which does not keep the order of keys. */
+export const PAY_BANDS = ["nothing", "under_10", "10_to_29", "30_to_99", "100_or_more"] as const;
+
 export const SURVEY_N_CHOICES = [50, 200, 500, 1000];
 
 export const PAY_LABEL: Record<string, string> = {
@@ -46,6 +54,18 @@ export function distributionRows(d: SurveyDistribution, n: number): { score: num
     return { score, count, percent: n ? Math.round((100 * count) / n) : 0 };
   });
 }
+
+export const percent = (share: number | undefined): string => `${Math.round(100 * (share ?? 0))}%`;
+
+/** The pay bands, always all five and always in band order. */
+export function payRows(wouldPay: Record<string, number>, n: number): { band: string; label: string; count: number; percent: number }[] {
+  return PAY_BANDS.map((band) => {
+    const count = wouldPay[band] ?? 0;
+    return { band, label: PAY_LABEL[band] ?? band, count, percent: n ? Math.round((100 * count) / n) : 0 };
+  });
+}
+
+export const unverifiedText = (count: number): string => (count ? `${count} claimed ${count === 1 ? "change" : "changes"} could not be verified` : "");
 
 export function segmentRows(segments: Record<string, Record<string, SurveyGroup>>, attribute: string): [string, SurveyGroup][] {
   return Object.entries(segments[attribute] ?? {}).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));

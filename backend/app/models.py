@@ -14,6 +14,7 @@ from sqlalchemy import (
     Numeric,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import CITEXT, JSONB
@@ -215,6 +216,7 @@ class Stage(enum.StrEnum):
     synthesis = "synthesis"
     revision = "revision"
     contracts = "contracts"
+    architecture = "architecture"
 
 
 class ProviderKey(Base):
@@ -255,6 +257,8 @@ class CouncilRun(Base):
     tokens_used: Mapped[int] = mapped_column(default=0)
     cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
     error: Mapped[str | None] = mapped_column(Text)
+    # every seat is the same model: the UI must not call it a multi-model debate
+    single_model: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = _created_at()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -299,6 +303,7 @@ class SurveyRun(Base):
     rejected_changes: Mapped[list | None] = mapped_column(JSONB)
     # {file: [problem]}; {} = both contract kinds passed; NULL = the stage has not run
     contract_problems: Mapped[dict | None] = mapped_column(JSONB)
+    architecture_problems: Mapped[dict | None] = mapped_column(JSONB)  # same convention
     created_at: Mapped[datetime] = _created_at()
 
 

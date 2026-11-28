@@ -19,6 +19,10 @@ MAX_GROUPS_IN_STATS = 15
 MIN_SEGMENT = 5  # people a segment needs before a gap is reported as a finding
 MIN_GAP = 0.5  # points on the 1-5 scale
 OVERLAP = 0.5  # Jaccard overlap of normalised words that puts two texts in one group
+MIN_CITE_SHARE = 0.10  # share of valid respondents who must raise a finding for it to be cited
+ECHO_ATTRIBUTES = ("budget_band", "pain_severity")  # given to the model, so it can repeat them
+ECHO_GROUPS = 5  # dealbreaker columns of the echo table, before "other"
+LOOP_MARK = "+loop_retry"
 _TEXT_KINDS = (
     ("concerns", "biggest_concern", "C", "concern"),
     ("must_haves", "must_have", "M", "must_have"),
@@ -128,7 +132,8 @@ _THEME_OF = {_stem(word): label for label, words in THEMES.items() for word in w
 
 
 def group_texts(texts: Iterable[str]) -> list[dict]:
-    """[{label, count, examples}] ordered by count. `examples` are the commonest original texts."""
+    """[{label, count, examples, members}] ordered by count. `examples` are the commonest
+    original texts; `members` all of them (with whitespace collapsed)."""
     themed: dict[str, Counter[str]] = {}
     loose: Counter[tuple[str, ...]] = Counter()
     originals: dict[tuple[str, ...], Counter[str]] = {}
@@ -158,7 +163,12 @@ def group_texts(texts: Iterable[str]) -> list[dict]:
     groups = [(label, members) for label, members in themed.items()]
     groups += [(top(members, 1)[0], members) for _, members in clusters]
     out = [
-        {"label": label, "count": sum(members.values()), "examples": top(members, 3)}
+        {
+            "label": label,
+            "count": sum(members.values()),
+            "examples": top(members, 3),
+            "members": set(members),
+        }
         for label, members in groups
     ]
     return sorted(out, key=lambda g: (-g["count"], g["label"]))
@@ -178,6 +188,35 @@ def _group(rows: Sequence[dict]) -> dict:
         out[field] = _distribution([r["answers"][field] for r in rows])
     pay = Counter(r["answers"]["would_pay_band"] for r in rows)
     out["would_pay"] = {band: pay[band] for band in PAY_BANDS}
+    return out
+
+
+def _shares(counts: dict, n: int) -> dict:
+    return {k: round(v / n, 3) if n else 0.0 for k, v in counts.items()}
+
+
+def _echo(valid: Sequence[dict], label_of: dict[str, str], columns: list[str]) -> dict:
+    """Per budget band and pain band: would-use, price-band and dealbreaker shares. The
+    dealbreaker groups are the ones made over EVERY answer, so rows can be compared."""
+    out: dict = {}
+    for attribute in ECHO_ATTRIBUTES:
+        values = sorted({r["attributes"][attribute] for r in valid if attribute in r["attributes"]})
+        out[attribute] = {}
+        for value in values:
+            rows = [r for r in valid if r["attributes"].get(attribute) == value]
+            group = _group(rows)
+            named = Counter(
+                label_of.get(" ".join(r["answers"]["dealbreaker"].split()), "other") for r in rows
+            )
+            deals = {label: named[label] for label in columns}
+            if len(set(label_of.values())) > len(columns):
+                deals["other"] = len(rows) - sum(deals.values())
+            out[attribute][value] = {
+                "n": len(rows),
+                "would_use": _shares(group["would_use"]["counts"], len(rows)),
+                "would_pay": _shares(group["would_pay"], len(rows)),
+                "dealbreakers": _shares(deals, len(rows)),
+            }
     return out
 
 
@@ -207,7 +246,7 @@ def _segment_gaps(segments: dict, overall: dict) -> list[tuple[float, str]]:
                         f"{field.replace('_', ' ')} mean {group[field]['mean']} vs "
                         f"{overall[field]['mean']} overall"
                     )
-                    gaps.append((abs(gap), text))
+                    gaps.append((abs(gap), text, group["n"]))
     return sorted(gaps, key=lambda g: (-g[0], g[1]))
 
 
@@ -221,9 +260,18 @@ def finding_ids(findings: dict) -> set[str]:
 
 
 def _findings(
-    stats: dict, segments_shown: int, groups_shown: int, examples: int, chars: int
+    stats: dict,
+    min_share: float,
+    segments_shown: int,
+    groups_shown: int,
+    examples: int,
+    chars: int,
 ) -> dict:
     overall = stats["overall"]
+
+    def enough(count: int) -> bool:
+        return count / overall["n"] >= min_share - 1e-9
+
     items: list[dict] = []
     if overall["n"]:
         items += [
@@ -236,13 +284,14 @@ def _findings(
                  f"{band} {_percent(count, overall['n'])}"
                  for band, count in overall["would_pay"].items())},
         ]  # fmt: skip
-        gaps = _segment_gaps(stats["segments"], overall)[:segments_shown]
+        gaps = [g for g in _segment_gaps(stats["segments"], overall) if enough(g[2])]
         items += [
             {"id": f"G{i}", "kind": "segment", "summary": text}
-            for i, (_, text) in enumerate(gaps, 1)
+            for i, (_, text, _n) in enumerate(gaps[:segments_shown], 1)
         ]
         for key, _, letter, kind in _TEXT_KINDS:
-            for i, group in enumerate(stats[key][:groups_shown], 1):
+            citable = [g for g in stats[key] if enough(g["count"])]
+            for i, group in enumerate(citable[:groups_shown], 1):
                 items.append(
                     {
                         "id": f"{letter}{i}",
@@ -256,15 +305,27 @@ def _findings(
     return {
         "notice": LABEL,
         "respondents": {k: r[k] for k in ("requested", "valid", "invalid")},
+        # text and segment findings raised by fewer valid respondents than this are left out
+        "min_share_to_cite": min_share,
         "findings": items,
     }
 
 
-def aggregate(rows: Sequence[dict], requested: int) -> tuple[dict, dict]:
-    """(stats, findings) from stored rows {index, attributes, status, answers, reason}."""
+def aggregate(
+    rows: Sequence[dict], requested: int, min_cite_share: float = MIN_CITE_SHARE
+) -> tuple[dict, dict]:
+    """(stats, findings) from stored rows {index, attributes, status, answers, reason,
+    attempts}."""
     rows = sorted(rows, key=lambda r: r["index"])
     valid = [r for r in rows if r["status"] == "valid"]
     invalid = [r for r in rows if r["status"] != "valid"]
+    first_try = [r for r in valid if r.get("attempts", 1) == 1]
+    recovered = [r for r in valid if r.get("attempts", 1) > 1]
+    reasons = [(r["reason"] or "") for r in rows]
+
+    def rate(count: int) -> float:
+        return round(count / len(rows), 4) if rows else 0.0
+
     attributes = sorted({a for r in valid for a in r["attributes"]})
     segments = {
         attribute: {
@@ -279,20 +340,35 @@ def aggregate(rows: Sequence[dict], requested: int) -> tuple[dict, dict]:
             "valid": len(valid),
             "invalid": len(invalid),
             "unanswered": requested - len(rows),
-            "invalid_reasons": dict(sorted(Counter(r["reason"] for r in invalid).items())),
+            "invalid_reasons": dict(
+                sorted(Counter(r["reason"].removesuffix(LOOP_MARK) for r in invalid).items())
+            ),
             "distinct_answer_sets": len({json.dumps(r["answers"], sort_keys=True) for r in valid}),
+            "first_attempt_invalid": len(invalid) + len(recovered),
+            "first_attempt_invalid_rate": rate(len(invalid) + len(recovered)),
+            "recovered": len(recovered),
+            "drop_rate": rate(len(invalid)),
+            "loop_retries": sum(reason.endswith(LOOP_MARK) for reason in reasons),
         },
+        # set side by side so a bias left by the retry (or by dropping) can be seen
+        "by_attempt": {"first_try": _group(first_try), "recovered": _group(recovered)},
         "overall": _group(valid),
         "segments": segments,
     }
     for key, field, _, _ in _TEXT_KINDS:
-        groups = group_texts(r["answers"][field] for r in valid)[:MAX_GROUPS_IN_STATS]
+        every = group_texts(r["answers"][field] for r in valid)
+        if field == "dealbreaker":
+            label_of = {text: g["label"] for g in every for text in g["members"]}
+            stats["echo"] = _echo(valid, label_of, [g["label"] for g in every[:ECHO_GROUPS]])
+        groups = every[:MAX_GROUPS_IN_STATS]
+        for group in every:
+            del group["members"]
         for group in groups:
             group["share"] = round(group["count"] / len(valid), 3)
         stats[key] = groups
     # shrink until the findings fit: (segment gaps, groups per kind, examples, characters)
     for shape in ((6, 5, 2, 120), (6, 5, 1, 100), (4, 4, 1, 80), (3, 3, 1, 60), (2, 3, 0, 60)):
-        findings = _findings(stats, *shape)
+        findings = _findings(stats, min_cite_share, *shape)
         if estimate_tokens(findings) <= MAX_FINDINGS_TOKENS:
             break
     return stats, findings

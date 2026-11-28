@@ -60,6 +60,7 @@ async def clear_results(run_id: uuid.UUID) -> None:
         changes=None,
         rejected_changes=None,
         contract_problems=None,
+        architecture_problems=None,
     )
     async with SessionLocal() as db:
         await db.execute(delete(SurveyArtifact).where(SurveyArtifact.run_id == run_id))
@@ -92,7 +93,9 @@ def _store(run_id: uuid.UUID) -> Callable:
                     status=result.status,
                     answers=result.answers,
                     attempts=result.attempts,
-                    reason=result.reason,
+                    reason=(result.reason or "")
+                    + (aggregate.LOOP_MARK if result.loop_retry else "")
+                    or None,
                 )
                 .on_conflict_do_nothing(constraint="uq_survey_answers_persona")
             )
@@ -111,6 +114,7 @@ async def _rows(run_id: uuid.UUID) -> list[dict]:
                 "status": a.status,
                 "answers": a.answers,
                 "reason": a.reason,
+                "attempts": a.attempts,
             }
             for a in answers
         ]
@@ -161,35 +165,101 @@ async def _council_call[T](
     system: str,
     user: str,
     parse: Callable[[str], T],
-    good: Callable[[T], bool],
+    shortfall: Callable[[T], str],
+    *,
+    fatal: bool = False,
 ) -> tuple[list[T], str, bool]:
-    """Ask the synthesis seat, once more if the first reply is not good enough.
-    Returns (parsed replies, last reason, stopped) - stopped means the run has already ended."""
+    """Ask the synthesis seat, once more if the first reply has a `shortfall` ("" = good).
+    Returns (parsed replies, last reason, stopped) - stopped means the run has already ended.
+    A call that fails ends the run only when `fatal`; otherwise the caller reports it."""
     seat = run.synth_provider
     parsed: list[T] = []
     reason, ask = "", user
     for _ in range(STAGE_ATTEMPTS):
         got = await pipeline._run_stage(
-            run.id, budget, status, [budget.call(seat, adapters[seat], stage, system, ask)]
+            run.id,
+            budget,
+            status,
+            [budget.call(seat, adapters[seat], stage, system, ask)],
+            retry_loops=True,
         )
         if got is None:  # over a cap: _run_stage has set the status
             return parsed, reason, True
         if seat not in got:
-            await pipeline._set_status(run.id, RunStatus.failed, f"The {stage.value} call failed.")
-            return parsed, reason, True
+            if fatal:
+                await pipeline._set_status(
+                    run.id, RunStatus.failed, f"The {stage.value} call failed."
+                )
+                return parsed, reason, True
+            return parsed, "the call produced no usable reply", False
         try:
             parsed.append(parse(got[seat]))
         except outputs.UnusableOutput as exc:
             reason = str(exc)
         else:
-            if good(parsed[-1]):
+            reason = shortfall(parsed[-1])
+            if not reason:
                 break
-            reason = "some files did not pass their checks"
         ask = (
-            f"{user}\n\nYour previous reply could not be used: {reason}. Reply again with the "
-            "files in exactly the format described."
+            f"{user}\n\nYour previous reply could not be used: {reason}. Reply again in "
+            "exactly the format described."
         )
     return parsed, reason, False
+
+
+def _revision_shortfall(revision: outputs.Revision) -> str:
+    if revision.changes:
+        return ""
+    why = sorted({r["unverified_reason"].replace("_", " ") for r in revision.rejected})
+    return "no change could be verified (" + (", ".join(why) or "no changes listed") + ")"
+
+
+def _contract_shortfall(contracts: outputs.Contracts) -> str:
+    return "; ".join(
+        f"{name}: {', '.join(found)}" for name, found in sorted(contracts.problems.items())
+    )
+
+
+async def write_architecture(
+    run: CouncilRun,
+    adapters: dict[str, LLMAdapter],
+    budget: "pipeline.Budget",
+    plan: str,
+) -> tuple[str | None, bool]:
+    """(ARCHITECTURE.md if it passed its checks, whether the run has already ended). It is
+    written after the contracts, from the plan and the contract's endpoint list."""
+    async with SessionLocal() as db:
+        contract = await db.scalar(
+            select(SurveyArtifact.content).where(
+                SurveyArtifact.run_id == run.id, SurveyArtifact.name == "openapi.yaml"
+            )
+        )
+
+    async def report(found: list[str]) -> None:
+        await _update(run.id, architecture_problems={"ARCHITECTURE.md": found} if found else {})
+
+    if contract is None:
+        await report(["not generated: there is no valid OpenAPI file to take endpoints from"])
+        return None, False
+
+    def parse(reply: str) -> tuple[str, list[str]]:
+        text = outputs.architecture_text(reply)
+        return text, outputs.check_architecture(text, contract)
+
+    attempts, reason, stopped = await _council_call(
+        run, adapters, budget, Stage.architecture, RunStatus.synthesizing,
+        prompts.ARCHITECTURE_SYSTEM,
+        prompts.architecture_user(plan, outputs.openapi_endpoints(contract)),
+        parse, lambda got: "; ".join(got[1]),
+    )  # fmt: skip
+    if stopped:
+        return None, True
+    if not attempts:
+        await report([reason or "no usable reply"])
+        return None, False
+    text, problems = min(attempts, key=lambda a: len(a[1]))
+    await report(problems)
+    return (None if problems else text), False
 
 
 async def run_survey_stages(
@@ -206,7 +276,9 @@ async def run_survey_stages(
     if not await _ask_respondents(run, survey, transport):
         return None
 
-    stats, findings = aggregate.aggregate(await _rows(run.id), survey.n)
+    stats, findings = aggregate.aggregate(
+        await _rows(run.id), survey.n, get_settings().survey_min_cite_share
+    )
     await _update(run.id, stats=stats, findings=findings)
     await save_artifact(run.id, "findings.json", json.dumps(findings))
     if not stats["respondents"]["valid"]:
@@ -222,7 +294,8 @@ async def run_survey_stages(
     revisions, reason, stopped = await _council_call(
         run, adapters, budget, Stage.revision, RunStatus.revising,
         prompts.REVISION_SYSTEM, prompts.revision_user(run.brief, findings_json),
-        lambda text: outputs.parse_revision(text, known), lambda _: True,
+        lambda text: outputs.parse_revision(text, known, run.brief), _revision_shortfall,
+        fatal=True,
     )  # fmt: skip
     if stopped:
         return None
@@ -231,30 +304,42 @@ async def run_survey_stages(
             run.id, RunStatus.failed, f"The plan revision was not usable: {reason}."
         )
         return None
-    revision = revisions[-1]
+    revision = max(revisions, key=lambda r: len(r.changes))
     await _update(
         run.id,
         revised_plan=revision.plan,
         changes=revision.changes,
         rejected_changes=revision.rejected,
     )
+    # with nothing verified, nothing says why the new text differs: keep the original
+    plan = revision.plan if revision.changes else run.brief
     await save_artifact(run.id, "revised_plan.md", revision.plan + "\n")
     await save_artifact(
         run.id,
         "changes.json",
-        json.dumps({"changes": revision.changes, "rejected_uncited": revision.rejected}),
+        json.dumps(
+            {
+                "changes": revision.changes,
+                "unverified_claims": len(revision.rejected),
+                "council_continued_from": "revised plan" if revision.changes else "original plan",
+            }
+        ),
     )
 
-    attempts, _, stopped = await _council_call(
+    attempts, reason, stopped = await _council_call(
         run, adapters, budget, Stage.contracts, RunStatus.contracting,
-        prompts.CONTRACTS_SYSTEM, prompts.contracts_user(revision.plan),
-        outputs.parse_contracts, lambda c: c.ok,
+        prompts.CONTRACTS_SYSTEM, prompts.contracts_user(plan),
+        outputs.parse_contracts, _contract_shortfall,
     )  # fmt: skip
     if stopped:
         return None
     # the attempt with the fewest problems; invalid files are never saved
-    best = min(attempts, key=lambda c: (len(c.problems), -len(c.files)))
+    best = min(
+        attempts,
+        key=lambda c: (len(c.problems), -len(c.files)),
+        default=outputs.Contracts({}, {"openapi.yaml": [reason or "no usable reply"]}),
+    )
     for name, content in best.files.items():
         await save_artifact(run.id, name, content)
     await _update(run.id, contract_problems=best.problems)
-    return revision.plan
+    return plan
