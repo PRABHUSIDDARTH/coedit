@@ -24,7 +24,7 @@ from app.routers.survey import get_survey_transport
 from tests.conftest import World
 from tests.test_council import BRIEF, output_files, run_to_end
 from tests.test_survey_flow import SURVEY, artifacts_of, calls, survey_of
-from tests.test_survey_runner import Server
+from tests.test_survey_runner import GOOD, Server, chat
 
 LOOP = "Plot Pal will be free or donation-based to address affordability concerns. " * 12
 
@@ -79,23 +79,18 @@ async def steps_of(run_id: str) -> list[CouncilStep]:
 async def test_the_leaked_tag_is_gone_before_anything_is_stored_or_compared(
     world: World, scripted, server
 ) -> None:
-    reply = (
-        "=== FILE: revised_plan.md ===\n"
-        f"{BRIEF}\nIt will be free to use for every member.\n</untrusted_source>\n<|end|>\n"
-        "=== FILE: changes.json ===\n"
-        + json.dumps(
-            [
-                {
-                    "change": "Make it free </untrusted_source>",
-                    "why": "price",
-                    "finding_ids": ["S1"],
-                    "plan_before_quote": None,
-                    "plan_after_quote": "It will be free to use for every member.",
-                }
-            ]
-        )
+    reply = json.dumps(
+        [
+            {
+                "op": "insert_after",
+                "find": BRIEF,
+                "text": "It will be free to use.\n</untrusted_source>\n<|end|>",
+                "finding_ids": ["S1"],
+                "rationale": "price </untrusted_source>",
+            }
+        ]
     )
-    scripted[Provider.anthropic].first["revision"] = [(reply, None)]
+    scripted[Provider.anthropic].first["revision"] = [(reply + "\n<|end|>", None)]
     run = await run_to_end(world, survey=SURVEY)
     got = await survey_of(world, run["id"])
     assert run["status"] == "done" and len(got["changes"]) == 1
@@ -103,6 +98,7 @@ async def test_the_leaked_tag_is_gone_before_anything_is_stored_or_compared(
     stored += (await artifacts_of(world, run["id"])).values()
     stored += [s.output_text for s in await steps_of(run["id"])]
     assert not [s for s in stored if "untrusted_source>" in s or "<|end|>" in s]
+    assert got["revised_plan"] == f"{BRIEF}\nIt will be free to use."
 
 
 async def test_a_run_without_a_survey_saves_the_same_bytes_and_makes_the_same_calls(
@@ -260,34 +256,75 @@ async def test_the_penalty_is_sent_only_to_the_local_server(local: bool) -> None
     assert not {"temperature", "seed", "repetition_penalty"} & set(seen[1])
 
 
-# --- verified changes ------------------------------------------------------------------------
+# --- patches ---------------------------------------------------------------------------------
 
 
-def unverifiable(adapter: FakeAdapter) -> None:
-    adapter.stage_text["revision"] = (
-        "=== FILE: revised_plan.md ===\nA completely different plan with nothing checkable.\n"
-        "=== FILE: changes.json ===\n"
-        '[{"change": "Added free sign-in", "finding_ids": ["S1"], "plan_before_quote": null,'
-        ' "plan_after_quote": "free sign-in by email"}]'
-    )
+def patches(*items: dict) -> str:
+    return json.dumps(list(items))
 
 
-async def test_with_nothing_verified_the_council_keeps_the_original_plan(
+def a_patch(find: str, text: str, *ids: str) -> dict:
+    return {"op": "replace", "find": find, "text": text, "finding_ids": list(ids),
+            "rationale": "because"}  # fmt: skip
+
+
+async def test_when_no_patch_applies_the_run_says_the_survey_did_not_change_the_plan(
     world: World, scripted, server
 ) -> None:
-    unverifiable(scripted[Provider.anthropic])
+    scripted[Provider.anthropic].stage_text["revision"] = patches(
+        a_patch("text that is not in the plan", "Free sign-in", "S1"),
+        a_patch("todo app", "to-do app", "Z9"),
+    )
     run = await run_to_end(world, survey=SURVEY)
     got = await survey_of(world, run["id"])
     assert run["status"] == "done"
-    assert got["changes"] == [] and got["unverified_changes"] == 1
-    assert got["rejected_changes"][0]["unverified_reason"] == "after_not_in_revised_plan"
-    assert got["plan_source"] == "original"
-    drafted = calls(scripted[Provider.openai], "draft")[0]
-    assert "completely different plan" not in drafted and BRIEF.split(".")[0] in drafted
-    assert len(calls(scripted[Provider.anthropic], "revision")) == 2  # asked once more
+    assert got["changes"] == [] and got["survey_changed_plan"] is False
+    assert got["revised_plan"] == BRIEF == got["original_plan"]
+    assert {d["op"] for d in got["diff"]} == {"same"}
+    assert got["rejected_by_reason"] == {"find_not_in_plan": 1, "unknown_finding": 1}
+    assert "survey did not change the plan" in run["report"]
+    assert "2 patches rejected: find not in plan x1, unknown finding x1" in run["report"]
+    asked = calls(scripted[Provider.anthropic], "revision")
+    assert len(asked) == 2 and "no patch could be applied" in asked[1]  # asked once more
     exported = json.loads((await artifacts_of(world, run["id"]))["changes.json"])
-    assert exported["changes"] == [] and exported["unverified_claims"] == 1
-    assert "Added free sign-in" not in json.dumps(exported)
+    assert exported["survey_changed_plan"] is False and exported["patches_applied"] == []
+    assert exported["patches_rejected"] == 2 and "Free sign-in" not in json.dumps(exported)
+    drafted = calls(scripted[Provider.openai], "draft")[0]
+    assert "Free sign-in" not in drafted and BRIEF in drafted
+
+
+async def test_applied_and_rejected_patches_are_both_counted(
+    world: World, scripted, server
+) -> None:
+    scripted[Provider.anthropic].stage_text["revision"] = patches(
+        a_patch("todo app", "shared todo app", "S2"), a_patch("todo app", "to-do app", "S2")
+    )
+    run = await run_to_end(world, survey=SURVEY)
+    got = await survey_of(world, run["id"])
+    assert len(got["changes"]) == 1 and got["survey_changed_plan"] is True
+    assert got["revised_plan"] == BRIEF.replace("todo app", "shared todo app")
+    assert "1 patches rejected: overlaps earlier patch x1" in run["report"]
+    assert "survey did not change the plan" not in run["report"]
+    assert len(calls(scripted[Provider.anthropic], "revision")) == 1
+
+
+async def test_a_patch_citing_a_segment_finding_is_rejected(world: World, scripted, server) -> None:
+    # students answer differently, so there is a segment gap: it is over an assigned attribute
+    def reply(body: dict, n: int):
+        low = "role: student" in body["messages"][1]["content"]
+        return chat(json.dumps(GOOD | {"would_use": 1 if low else 5}))
+
+    server.reply = reply
+    scripted[Provider.anthropic].stage_text["revision"] = patches(
+        a_patch("todo app", "student todo app", "G1")
+    )
+    weights = {"role": {"founder": 1, "student": 1}}
+    run = await run_to_end(world, survey={"n": 30, "seed": 5, "weights": weights})
+    got = await survey_of(world, run["id"])
+    assert got["stats"]["not_citable"]["G1"]["reason"] == "assigned_attribute"
+    assert not [f for f in got["findings"]["findings"] if f["id"].startswith("G")]
+    assert got["rejected_by_reason"] == {"assigned_attribute_finding": 1}
+    assert "role = " not in calls(scripted[Provider.anthropic], "revision")[0]
 
 
 async def test_the_cite_threshold_is_a_setting(

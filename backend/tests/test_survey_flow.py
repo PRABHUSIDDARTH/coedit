@@ -93,18 +93,20 @@ async def test_a_survey_run_from_start_to_artifacts(world: World, fakes, server:
     assert '"problem_severity"' not in revision_input
     # the council's own stages work from the REVISED plan
     drafted = calls(fakes[Provider.openai], "draft")[0]
-    assert "Revised plan (fake)" in drafted
-    assert "Revised plan (fake)" in calls(synth, "contracts")[0]
+    added = "Demo output from the fake provider"
+    assert added in drafted and BRIEF in drafted  # the original plus what the patch added
+    assert added in calls(synth, "contracts")[0]
 
     got = await survey_of(world, run["id"])
     assert got["label"] == LABEL and got["status"] == "done"
     assert got["progress"] == {"total": 12, "valid": 12, "invalid": 0, "remaining": 0}
     assert (got["n"], got["seed"], got["concurrency"]) == (12, 42, 2)
     assert got["weights"]["role"] and got["stats"]["overall"]["n"] == 12
-    assert got["original_plan"] == BRIEF and got["revised_plan"].startswith("## Revised plan")
+    assert got["original_plan"] == BRIEF and got["revised_plan"].startswith(BRIEF + "\n")
     known = {f["id"] for f in got["findings"]["findings"]}
     assert got["changes"] and all(set(c["finding_ids"]) <= known for c in got["changes"])
-    assert got["plan_source"] == "revised" and got["unverified_changes"] == 0
+    assert got["survey_changed_plan"] is True and got["rejected_changes"] == []
+    assert got["changes"][0]["op"] == "insert_after" and got["rejected_by_reason"] == {}
     assert {d["op"] for d in got["diff"]} >= {"add", "same"}
     assert got["contracts_ok"] is True and got["contract_problems"] == {}
 

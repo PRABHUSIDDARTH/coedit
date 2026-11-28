@@ -65,7 +65,58 @@ export function payRows(wouldPay: Record<string, number>, n: number): { band: st
   });
 }
 
-export const unverifiedText = (count: number): string => (count ? `${count} claimed ${count === 1 ? "change" : "changes"} could not be verified` : "");
+export const NO_CHANGE_TEXT = "The survey did not change the plan. No patch could be applied, so the plan is exactly as you wrote it.";
+
+/** Shown next to the segment and echo tables. */
+export const ASSIGNED_NOTE = "Every persona attribute (pain, budget, role and the rest) was assigned by the sampler. Differences between these groups are shown here, but a plan patch cannot cite them.";
+
+const REJECT_TEXT: Record<string, string> = {
+  not_a_patch: "not a patch",
+  unknown_op: "unknown operation",
+  no_find: "no text to find",
+  no_text: "no new text",
+  find_not_in_plan: "the text to find is not in the plan",
+  find_not_unique: "the text to find is in the plan more than once",
+  no_change: "the new text is the same as the old",
+  text_already_in_plan: "the added text is already in the plan",
+  overlaps_earlier_patch: "overlaps an earlier patch",
+  no_finding_ids: "cites no finding",
+  unknown_finding: "cites a finding that does not exist",
+  assigned_attribute_finding: "cites a finding about an attribute the sampler assigned",
+  finding_below_threshold: "cites a finding too few respondents raised",
+};
+export const rejectReason = (code: string): string => REJECT_TEXT[code] ?? code.replace(/_/g, " ");
+
+export function rejectedText(byReason: Record<string, number>): string {
+  const parts = Object.entries(byReason).map(([code, count]) => ({ text: rejectReason(code), count })).sort((a, b) => b.count - a.count || a.text.localeCompare(b.text));
+  const total = parts.reduce((sum, p) => sum + p.count, 0);
+  return total ? `${total} ${total === 1 ? "patch" : "patches"} rejected: ${parts.map((p) => `${p.text} (${p.count})`).join("; ")}` : "";
+}
+
+/** Fixed row order for the bands. The API's objects come from JSONB, which does not keep key order. */
+export const BAND_ORDER: Record<string, string[]> = {
+  budget_band: ["no budget", "low", "medium", "high"], // "no budget" is the "none" band
+  pain_severity: ["none", "mild", "moderate", "severe"],
+};
+
+/** Known bands in order, then any value a custom weighting added, alphabetically. */
+export function bandRows<T>(rows: Record<string, T>, attribute: string): [string, T][] {
+  const order = BAND_ORDER[attribute] ?? [];
+  const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length);
+  return Object.entries(rows).sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+/** Segment rows: bands in band order, other attributes largest group first. */
+export function orderedSegmentRows(segments: Record<string, Record<string, SurveyGroup>>, attribute: string): [string, SurveyGroup][] {
+  return BAND_ORDER[attribute] ? bandRows(segments[attribute] ?? {}, attribute) : segmentRows(segments, attribute);
+}
+
+/** Dealbreaker columns: the commonest over all rows first, "other" always last. */
+export function dealColumns(rows: { n: number; dealbreakers: Record<string, number> }[]): string[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) for (const [label, share] of Object.entries(row.dealbreakers)) totals.set(label, (totals.get(label) ?? 0) + Math.round(share * row.n));
+  return [...totals.keys()].sort((a, b) => Number(a === "other") - Number(b === "other") || (totals.get(b) ?? 0) - (totals.get(a) ?? 0) || a.localeCompare(b));
+}
 
 export function segmentRows(segments: Record<string, Record<string, SurveyGroup>>, attribute: string): [string, SurveyGroup][] {
   return Object.entries(segments[attribute] ?? {}).sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));

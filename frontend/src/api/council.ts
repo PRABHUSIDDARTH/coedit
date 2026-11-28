@@ -218,14 +218,13 @@ export interface SurveyFinding {
   examples?: string[];
 }
 
-export interface SurveyChange {
-  change: string;
-  why: string;
+export interface SurveyPatch {
+  op: "replace" | "insert_after" | "delete";
+  /** Text of the original plan the patch is anchored to. */
+  find: string;
+  text: string | null;
   finding_ids: string[];
-  /** Text of the original plan that was replaced; null for a pure addition. */
-  plan_before_quote: string | null;
-  plan_after_quote: string;
-  unknown_findings?: string[];
+  rationale: string;
 }
 
 export interface Survey {
@@ -242,10 +241,13 @@ export interface Survey {
   original_plan: string;
   revised_plan: string | null;
   diff: { op: "same" | "add" | "del"; text: string }[];
-  changes: SurveyChange[] | null;
-  rejected_changes: (Partial<SurveyChange> & { change: string; unverified_reason: string })[] | null;
-  unverified_changes: number;
-  plan_source: "revised" | "original" | null;
+  /** The patches that were applied to make the revised plan. */
+  changes: SurveyPatch[] | null;
+  rejected_changes: { find: string; reason: string }[] | null;
+  rejected_by_reason: Record<string, number>;
+  /** Null until the revision stage ran; false when no patch applied. */
+  survey_changed_plan: boolean | null;
+  can_rerun: boolean;
   contracts_ok: boolean | null;
   contract_problems: Record<string, string[]> | null;
   architecture_ok: boolean | null;
@@ -275,16 +277,18 @@ export function useSurveyArtifacts(workspaceId: string, runId: string, status: R
   });
 }
 
-/** Cancel a running survey run, or resume a failed or cancelled one (custom seats are sent again). */
+/** Cancel a running survey run, resume a failed or cancelled one, or re-run its later stages
+ *  (custom seats are sent again). */
 export function useSurveyAction(workspaceId: string, runId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (action: { kind: "cancel" } | { kind: "resume"; seats: SeatRequest[] }): Promise<unknown> =>
-      api(`${surveyPath(workspaceId, runId)}/${action.kind}`, { method: "POST", body: action.kind === "resume" ? { seats: action.seats } : undefined }),
+    mutationFn: (action: { kind: "cancel" } | { kind: "resume" | "rerun"; seats: SeatRequest[] }): Promise<unknown> =>
+      api(`${surveyPath(workspaceId, runId)}/${action.kind}`, { method: "POST", body: action.kind === "cancel" ? undefined : { seats: action.seats } }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["run", runId] });
       void qc.invalidateQueries({ queryKey: ["runs", workspaceId] });
       void qc.invalidateQueries({ queryKey: ["survey", runId] });
+      void qc.invalidateQueries({ queryKey: ["survey-artifacts", runId] });
     },
   });
 }

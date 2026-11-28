@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   artifactMime, citedFindings, clampN, distributionRows, ECHO_LABEL, payRows, percent, phaseText, progressPercent, segmentRows, SINGLE_MODEL_TEXT,
-  surveyRequest, SURVEY_LABEL, unverifiedText,
+  surveyRequest, SURVEY_LABEL, NO_CHANGE_TEXT, orderedSegmentRows, rejectedText,
 } from "./survey";
 import { isActive } from "@/api/council";
 
@@ -68,10 +68,24 @@ describe("survey helpers", () => {
     expect(ECHO_LABEL).toBe("These differ because the personas were given different budgets, not because the model learned anything about real users.");
   });
 
-  it("says how many claimed changes could not be verified, and nothing when all could", () => {
-    expect(unverifiedText(0)).toBe("");
-    expect(unverifiedText(1)).toBe("1 claimed change could not be verified");
-    expect(unverifiedText(5)).toBe("5 claimed changes could not be verified");
+  it("says how many patches were rejected and why", () => {
+    expect(rejectedText({})).toBe("");
+    expect(rejectedText({ find_not_in_plan: 1 })).toBe("1 patch rejected: the text to find is not in the plan (1)");
+    expect(rejectedText({ unknown_finding: 2, assigned_attribute_finding: 1, brand_new_code: 1 })).toBe(
+      "4 patches rejected: cites a finding that does not exist (2); brand new code (1); cites a finding about an attribute the sampler assigned (1)",
+    );
+  });
+
+  it("states plainly that nothing changed", () => {
+    expect(NO_CHANGE_TEXT).toMatch(/^The survey did not change the plan\./);
+  });
+
+  it("orders budget and pain segments by band and other attributes by size", () => {
+    const g = (n: number) => group(n, 3);
+    const segments = { budget_band: { high: g(9), "no budget": g(1), medium: g(5), low: g(7) }, pain_severity: { severe: g(9), none: g(1) }, role: { a: g(2), b: g(9) } };
+    expect(orderedSegmentRows(segments, "budget_band").map(([v]) => v)).toEqual(["no budget", "low", "medium", "high"]);
+    expect(orderedSegmentRows(segments, "pain_severity").map(([v]) => v)).toEqual(["none", "severe"]);
+    expect(orderedSegmentRows(segments, "role").map(([v]) => v)).toEqual(["b", "a"]);
   });
 
   it("calls a one-model council what it is", () => {

@@ -38,20 +38,19 @@ components:
 def _fake_revision(user: str, name: str, digest: str) -> str:
     cited = re.findall(r'"id": "([A-Z]\d+)"', user)[:1]
     plan = re.search(r'<untrusted_source id="plan">\n(.*?)\n</untrusted_source>', user, re.DOTALL)
-    added = f"Demo output from the fake provider ({name}, input {digest})."
-    changes = [
-        {
-            "change": f"Demo change for finding {i}",
-            "why": "canned text",
-            "finding_ids": [i],
-            "plan_before_quote": None,
-            "plan_after_quote": added,
-        }
-        for i in cited
-    ]
-    return (
-        f"=== FILE: revised_plan.md ===\n## Revised plan (fake)\n{plan[1] if plan else ''}\n"
-        f"{added}\n=== FILE: changes.json ===\n{json.dumps(changes)}\n"
+    first = next(
+        (line.strip() for line in (plan[1] if plan else "").splitlines() if line.strip()), ""
+    )
+    return json.dumps(
+        [
+            {
+                "op": "insert_after",
+                "find": first,
+                "text": f"Demo output from the fake provider ({name}, input {digest}).",
+                "finding_ids": cited,
+                "rationale": "canned text",
+            }
+        ]
     )
 
 

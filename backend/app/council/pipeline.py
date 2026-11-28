@@ -364,6 +364,7 @@ async def _run(
     run_id: uuid.UUID,
     adapters: dict[str, LLMAdapter],
     survey_transport: httpx.AsyncBaseTransport | None = None,
+    later_stages_only: bool = False,
 ) -> None:
     adapters = {str(seat): adapter for seat, adapter in adapters.items()}
     async with SessionLocal() as db:
@@ -401,6 +402,11 @@ async def _run(
         cost=run.cost_usd or Decimal(0),
         seat_tokens=seat_tokens,
     )
+    if later_stages_only:  # revision, contracts, architecture on a finished survey
+        from app.council.survey import job
+
+        await job.rerun_later_stages(run, adapters, budget)
+        return
     brief = run.brief
     if survey:  # survey -> revision -> contracts; the stages below then use the revised plan
         from app.council.survey import job  # local import: job imports this module
@@ -509,9 +515,10 @@ async def run_council(
     run_id: uuid.UUID,
     adapters: dict[str, LLMAdapter],
     survey_transport: httpx.AsyncBaseTransport | None = None,
+    later_stages_only: bool = False,
 ) -> None:
     try:
-        await _run(run_id, adapters, survey_transport)
+        await _run(run_id, adapters, survey_transport, later_stages_only)
     except Exception as exc:  # noqa: BLE001
         logger.error("council run %s crashed: %s", run_id, type(exc).__name__)
         await _set_status(run_id, RunStatus.failed, f"Internal error ({type(exc).__name__}).")
@@ -521,9 +528,11 @@ def launch(
     run_id: uuid.UUID,
     adapters: dict[str, LLMAdapter],
     survey_transport: httpx.AsyncBaseTransport | None = None,
+    later_stages_only: bool = False,
 ) -> None:
     task = asyncio.create_task(
-        run_council(run_id, adapters, survey_transport), name=f"council-{run_id}"
+        run_council(run_id, adapters, survey_transport, later_stages_only),
+        name=f"council-{run_id}",
     )
     _tasks[run_id] = task
 

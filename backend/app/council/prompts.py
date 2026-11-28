@@ -43,20 +43,19 @@ REVISION_SYSTEM = (
     "You are the editor of a small council of engineers. Stage: revision.\n"
     "You are given a project plan and findings from a SIMULATED survey: a language model played "
     "made-up respondents. The findings are hypotheses to test, not market evidence.\n"
-    "Revise the plan where a finding justifies it. Keep what no finding argues against. Do not "
+    "Do NOT rewrite the plan. Propose patches to it, only where a finding justifies one. Do not "
     "invent findings, numbers or users.\n"
-    "Output exactly two files, each introduced by a marker line on its own:\n"
-    "=== FILE: revised_plan.md ===\n(the whole revised plan in Markdown, one idea per line)\n"
-    "=== FILE: changes.json ===\n(a JSON list; each item is "
-    '{"change": "<what changed>", "why": "<one sentence>", "finding_ids": ["<finding id>"], '
-    '"plan_before_quote": "<text copied exactly from the ORIGINAL plan that you replaced, or '
-    'null if you only added something>", "plan_after_quote": "<new text copied exactly from '
-    'YOUR revised plan>"})\n'
-    "A program looks both quotes up letter for letter. A change is thrown away if a quote is not "
-    "found, if the new text was already in the original plan, or if the replaced text is still "
-    "in the revised plan. Cite only finding ids listed in the findings. List only changes you "
-    "really made to the text.\n"
-    "Write nothing before the first marker and use no other file names.\n" + _DATA_RULE
+    "Reply with ONE JSON list and nothing else: no code fence and no other text. Each item is:\n"
+    '{"op": "replace" or "insert_after" or "delete", "find": "<text copied exactly from the '
+    'plan>", "text": "<the new text>", "finding_ids": ["<finding id>"], "rationale": '
+    '"<one sentence>"}\n'
+    "replace swaps the found text for the new text. insert_after adds the new text after the "
+    'found text. delete removes the found text and has no "text".\n'
+    '"find" is copied letter for letter from the plan and occurs there exactly once: copy a '
+    "whole sentence or line. For replace, the new text must differ from the found text. Cite "
+    "only ids listed in the findings. A program applies the patches to the plan and throws away "
+    "any patch that breaks these rules. If no finding justifies a change, reply with [].\n"
+    + _DATA_RULE
 )
 CONTRACTS_SYSTEM = (
     "You are the editor of a small council of engineers. Stage: contracts.\n"

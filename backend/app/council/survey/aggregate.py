@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 
 from app.council.survey import LABEL
+from app.council.survey.personas import DEFAULT_WEIGHTS
 from app.council.survey.runner import PAY_BANDS, SCORE_FIELDS
 
 MAX_FINDINGS_TOKENS = 3000
@@ -20,6 +21,9 @@ MIN_SEGMENT = 5  # people a segment needs before a gap is reported as a finding
 MIN_GAP = 0.5  # points on the 1-5 scale
 OVERLAP = 0.5  # Jaccard overlap of normalised words that puts two texts in one group
 MIN_CITE_SHARE = 0.10  # share of valid respondents who must raise a finding for it to be cited
+# The sampler SETS these and tells the model, so a difference between their groups is the
+# model repeating them. Gaps over them stay in the stats but can never justify a plan change.
+ASSIGNED_ATTRIBUTES = tuple(DEFAULT_WEIGHTS)
 ECHO_ATTRIBUTES = ("budget_band", "pain_severity")  # given to the model, so it can repeat them
 ECHO_GROUPS = 5  # dealbreaker columns of the echo table, before "other"
 LOOP_MARK = "+loop_retry"
@@ -246,7 +250,7 @@ def _segment_gaps(segments: dict, overall: dict) -> list[tuple[float, str]]:
                         f"{field.replace('_', ' ')} mean {group[field]['mean']} vs "
                         f"{overall[field]['mean']} overall"
                     )
-                    gaps.append((abs(gap), text, group["n"]))
+                    gaps.append((abs(gap), text, group["n"], attribute))
     return sorted(gaps, key=lambda g: (-g[0], g[1]))
 
 
@@ -260,19 +264,18 @@ def finding_ids(findings: dict) -> set[str]:
 
 
 def _findings(
-    stats: dict,
-    min_share: float,
-    segments_shown: int,
-    groups_shown: int,
-    examples: int,
-    chars: int,
-) -> dict:
+    stats: dict, min_share: float, groups_shown: int, examples: int, chars: int
+) -> tuple[dict, dict[str, dict]]:
+    """(the findings document the council sees, {id: {reason, summary}} of what it may not
+    cite). Segment gaps over assigned attributes and text groups raised by too few are left out
+    of the document; they keep ids so that a patch citing one can be told why it failed."""
     overall = stats["overall"]
+    items: list[dict] = []
+    blocked: dict[str, dict] = {}
 
     def enough(count: int) -> bool:
         return count / overall["n"] >= min_share - 1e-9
 
-    items: list[dict] = []
     if overall["n"]:
         items += [
             {"id": "S1", "kind": "score",
@@ -281,34 +284,56 @@ def _findings(
              "summary": _score_summary("Would use", overall, "would_use")},
             {"id": "P1", "kind": "price",
              "summary": "Would pay per month (USD): " + ", ".join(
-                 f"{band} {_percent(count, overall['n'])}"
-                 for band, count in overall["would_pay"].items())},
+                 f"{band} {_percent(overall['would_pay'].get(band, 0), overall['n'])}"
+                 for band in PAY_BANDS)},
         ]  # fmt: skip
-        gaps = [g for g in _segment_gaps(stats["segments"], overall) if enough(g[2])]
-        items += [
-            {"id": f"G{i}", "kind": "segment", "summary": text}
-            for i, (_, text, _n) in enumerate(gaps[:segments_shown], 1)
-        ]
+        gaps = _segment_gaps(stats["segments"], overall)
+        for number, (_, text, size, attribute) in enumerate(gaps, 1):
+            reason = None if enough(size) else "below_threshold"
+            if attribute in ASSIGNED_ATTRIBUTES:
+                reason = "assigned_attribute"
+            if reason:
+                blocked[f"G{number}"] = {"reason": reason, "summary": text}
+            else:
+                items.append({"id": f"G{number}", "kind": "segment", "summary": text})
         for key, _, letter, kind in _TEXT_KINDS:
-            citable = [g for g in stats[key] if enough(g["count"])]
-            for i, group in enumerate(citable[:groups_shown], 1):
-                items.append(
-                    {
-                        "id": f"{letter}{i}",
-                        "kind": kind,
-                        "summary": f"{group['label'][:chars]}: {group['count']} of {overall['n']} "
-                        f"({_percent(group['count'], overall['n'])})",
-                        "examples": [e[:chars] for e in group["examples"][:examples]],
-                    }
+            shown = 0
+            for i, group in enumerate(stats[key], 1):  # ordered by count
+                summary = (
+                    f"{group['label'][:chars]}: {group['count']} of {overall['n']} "
+                    f"({_percent(group['count'], overall['n'])})"
                 )
+                if not enough(group["count"]):
+                    blocked[f"{letter}{i}"] = {"reason": "below_threshold", "summary": summary}
+                elif shown < groups_shown:
+                    shown += 1
+                    items.append(
+                        {
+                            "id": f"{letter}{i}",
+                            "kind": kind,
+                            "summary": summary,
+                            "examples": [e[:chars] for e in group["examples"][:examples]],
+                        }
+                    )
     r = stats["respondents"]
-    return {
+    document = {
         "notice": LABEL,
         "respondents": {k: r[k] for k in ("requested", "valid", "invalid")},
-        # text and segment findings raised by fewer valid respondents than this are left out
+        # text findings raised by fewer valid respondents than this are left out
         "min_share_to_cite": min_share,
         "findings": items,
     }
+    return document, blocked
+
+
+def findings_from_stats(stats: dict, min_share: float) -> tuple[dict, dict[str, dict]]:
+    """The findings under the current rules, from stored statistics alone."""
+    # shrink until the findings fit: (groups per kind, examples, characters)
+    for shape in ((5, 2, 120), (5, 1, 100), (4, 1, 80), (3, 1, 60), (3, 0, 60)):
+        findings, blocked = _findings(stats, min_share, *shape)
+        if estimate_tokens(findings) <= MAX_FINDINGS_TOKENS:
+            break
+    return findings, blocked
 
 
 def aggregate(
@@ -366,9 +391,6 @@ def aggregate(
         for group in groups:
             group["share"] = round(group["count"] / len(valid), 3)
         stats[key] = groups
-    # shrink until the findings fit: (segment gaps, groups per kind, examples, characters)
-    for shape in ((6, 5, 2, 120), (6, 5, 1, 100), (4, 4, 1, 80), (3, 3, 1, 60), (2, 3, 0, 60)):
-        findings = _findings(stats, min_cite_share, *shape)
-        if estimate_tokens(findings) <= MAX_FINDINGS_TOKENS:
-            break
+    stats["assigned_attributes"] = [a for a in attributes if a in ASSIGNED_ATTRIBUTES]
+    findings, stats["not_citable"] = findings_from_stats(stats, min_cite_share)
     return stats, findings

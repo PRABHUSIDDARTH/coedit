@@ -20,7 +20,7 @@ from app.council.adapters.openai_compat import OpenAICompatAdapter
 from app.council.models_list import list_models
 from app.council.presets import get_presets, preset_hosts
 from app.council.seats import SeatConfig
-from app.council.survey import personas
+from app.council.survey import outputs, personas
 from app.council.survey.runner import MAX_CONCURRENCY
 from app.deps import CurrentUser, DbSession, require_role
 from app.models import (
@@ -424,6 +424,13 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
         for s in steps
     ]
     out.report = [f"{s.stage.value} by {s.provider}: {s.error}" for s in steps if s.error]
+    if survey is not None and survey.revised_plan is not None:
+        if not survey.changes:
+            out.report.append("survey did not change the plan")
+        if survey.rejected_changes:
+            counts = outputs.rejected_by_reason(survey.rejected_changes)
+            reasons = ", ".join(f"{k.replace('_', ' ')} x{v}" for k, v in counts.items())
+            out.report.append(f"{len(survey.rejected_changes)} patches rejected: {reasons}")
     if survey is not None:  # files that failed their checks are not saved: say so here
         for problems in (survey.contract_problems, survey.architecture_problems):
             out.report += [

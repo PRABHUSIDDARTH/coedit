@@ -9,6 +9,7 @@ components, local $ref targets), not full validation against the OpenAPI schema.
 import difflib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 import yaml
@@ -17,9 +18,6 @@ from app.council import prompts
 from app.council.survey import LABEL
 
 MAX_FILE_CHARS = 200_000
-# shorter quotes appear by accident, so they show nothing
-MIN_AFTER_QUOTE = 12
-MIN_BEFORE_QUOTE = 8
 MIN_HEADINGS = 3
 MAX_SCHEMAS = 10
 _SCHEMA_NAME = re.compile(r"schemas/[a-z0-9][a-z0-9_.-]{0,60}\.schema\.json")
@@ -32,6 +30,43 @@ _SCHEMA_WORDS = ("type", "properties", "$ref", "oneOf", "anyOf", "allOf", "$defs
 
 class UnusableOutput(Exception):
     """The message is a fixed reason, safe to show: it never quotes the model's text."""
+
+
+class DuplicateKey(yaml.YAMLError):
+    """The same mapping key twice. The usual loaders silently keep only the last one."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key[:80]
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses a duplicate mapping key at any depth. Keys are compared as text,
+    so 200 and "200" are one status code. Merge keys (<<) may override, as YAML intends."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict:
+        seen: set[str] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = str(self.construct_object(key_node, deep=True))
+            if key in seen:
+                raise DuplicateKey(key)
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+def load_yaml(text: str) -> object:
+    return yaml.load(text, Loader=_StrictLoader)  # noqa: S506 - a SafeLoader subclass
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    out: dict = {}
+    for key, value in pairs:
+        if key in out:
+            raise DuplicateKey(key)
+        out[key] = value
+    return out
 
 
 def split_blocks(text: str) -> dict[str, str]:
@@ -47,80 +82,154 @@ def split_blocks(text: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- plan revision
+#
+# The council does not rewrite the plan. It proposes patches; this code applies the usable ones
+# to the ORIGINAL plan, so the revised plan holds nothing that no patch put there.
+
+OPS = ("replace", "insert_after", "delete")
 
 
 @dataclass(frozen=True)
 class Revision:
-    plan: str
-    changes: list[dict]  # verified: real findings and quotes that code could check
-    rejected: list[dict] = field(default_factory=list)  # claims that could not be verified
+    plan: str  # the original with the applied patches; equal to it when none applied
+    applied: list[dict]
+    rejected: list[dict] = field(default_factory=list)  # each with a "reason" code
 
 
-def _flat(text: str) -> str:
-    return " ".join(text.split())
+def rejected_by_reason(rejected: list[dict]) -> dict[str, int]:
+    return dict(sorted(Counter(r["reason"] for r in rejected).items()))
 
 
-def _verify(item: dict, known_ids: set[str], original: str, revised: str) -> tuple[dict, str]:
-    """(the claim as stored, why it cannot be verified or ""). No model is asked: the quotes
-    are looked up as text, with runs of whitespace treated as one space. The new wording must
-    really be new, and wording said to be replaced must really be gone."""
-    cited = item.get("finding_ids")
-    cited = [str(c) for c in cited] if isinstance(cited, list) else []
-    before, after = item.get("plan_before_quote"), item.get("plan_after_quote")
-    if isinstance(before, str) and before.strip().lower() in ("", "null"):
-        before = None
-    entry = {
-        "change": str(item["change"])[:600],
-        "why": str(item.get("why") or "")[:600],
-        "finding_ids": [c for c in cited if c in known_ids],
-        "plan_before_quote": None if before is None else str(before)[:600],
-        "plan_after_quote": None if after is None else str(after)[:600],
-    }
-    if unknown := [c[:20] for c in cited if c not in known_ids]:
-        entry["unknown_findings"] = unknown
-    old, new = _flat(original), _flat(revised)
-    if not entry["finding_ids"]:
-        return entry, "no_citable_finding"
-    if not isinstance(after, str) or len(_flat(after)) < MIN_AFTER_QUOTE:
-        return entry, "no_after_quote"
-    if _flat(after) not in new:
-        return entry, "after_not_in_revised_plan"
-    if before is not None:
-        if not isinstance(before, str) or len(_flat(before)) < MIN_BEFORE_QUOTE:
-            return entry, "before_not_in_original_plan"
-        if _flat(before) not in old:
-            return entry, "before_not_in_original_plan"
-    if _flat(after) in old:
-        return entry, "after_already_in_original_plan"
-    if before is not None and _flat(before) in new:
-        return entry, "before_still_in_revised_plan"
-    return entry, ""
-
-
-def parse_revision(text: str, known_ids: set[str], original: str) -> Revision:
-    blocks = split_blocks(text)
-    plan = blocks.get("revised_plan.md", "").strip()
-    if not plan:
-        raise UnusableOutput("revised_plan.md is missing or empty")
-    if "changes.json" not in blocks:
-        raise UnusableOutput("changes.json is missing")
-    try:
-        listed = json.loads(blocks["changes.json"].strip())
-    except (ValueError, RecursionError):
-        raise UnusableOutput("changes.json is not valid JSON") from None
-    if not isinstance(listed, list):
-        raise UnusableOutput("changes.json must be a list")
-    changes, rejected = [], []
-    for item in listed[:100]:
-        if not isinstance(item, dict) or not str(item.get("change") or "").strip():
-            rejected.append({"change": str(item)[:600], "unverified_reason": "not_a_change"})
+def _patch_list(reply: str) -> list:
+    blocks = split_blocks(reply)
+    text = (blocks.get("patches.json") or prompts._strip_outer_fence(reply)).strip()
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
+    if text[:1] in ("[", "{"):
+        starts = [0]  # a whole value: a list found inside the wrong object does not count
+    else:  # prose around the list
+        starts = [m.start() for m in re.finditer(r"\[", text)][:5]
+    for start in starts:
+        try:
+            data, _ = decoder.raw_decode(text, start)
+        except (ValueError, RecursionError, DuplicateKey):
             continue
-        entry, why_not = _verify(item, known_ids, original, plan)
-        if why_not:
-            rejected.append(entry | {"unverified_reason": why_not})
-        else:
-            changes.append(entry)
-    return Revision(plan, changes, rejected)
+        if isinstance(data, dict):
+            data = data.get("patches")
+        if isinstance(data, list):
+            return data
+    raise UnusableOutput("the reply is not a JSON patch list")
+
+
+def _matches(original: str, find: str) -> list[tuple[int, int]]:
+    """Every place `find` occurs, treating any run of whitespace as any other. A match may not
+    start or end inside a word. Overlapping places are all counted."""
+    words = find.split()
+    pattern = r"\s+".join(re.escape(w) for w in words)
+    if re.match(r"\w", words[0]):
+        pattern = r"(?<!\w)" + pattern
+    if re.search(r"\w$", words[-1]):
+        pattern += r"(?!\w)"
+    return [(m.start(1), m.end(1)) for m in re.finditer(f"(?=({pattern}))", original)]
+
+
+def _span(
+    item: dict, original: str, citable: set[str], not_citable: dict[str, str]
+) -> tuple[tuple[int, int] | None, str]:
+    """(where the patch goes in the original, why it is rejected or "")."""
+    op, find, new = item.get("op"), item.get("find"), item.get("text")
+    if op not in OPS:
+        return None, "unknown_op"
+    if not isinstance(find, str) or not find.split():
+        return None, "no_find"
+    if op != "delete" and not (isinstance(new, str) and new.strip()):
+        return None, "no_text"
+    cited = item.get("finding_ids")
+    if not isinstance(cited, list) or not cited:
+        return None, "no_finding_ids"
+    for raw in cited:  # every cited finding has to be citable
+        if str(raw) not in citable:
+            why = not_citable.get(str(raw))
+            reasons = {
+                "assigned_attribute": "assigned_attribute_finding",
+                "below_threshold": "finding_below_threshold",
+            }
+            return None, reasons.get(why, "unknown_finding")
+    found = _matches(original, find)
+    if len(found) != 1:
+        return None, "find_not_unique" if found else "find_not_in_plan"
+    flat = " ".join(original.split())
+    if op == "replace" and " ".join(new.split()) == " ".join(find.split()):
+        return None, "no_change"
+    if op == "insert_after" and " ".join(new.split()) in flat:
+        return None, "text_already_in_plan"
+    return found[0], ""
+
+
+def _edit(original: str, op: str, start: int, end: int, new: str) -> tuple[int, int, str]:
+    """The (start, end, replacement) that carries out one patch on the original."""
+    if op == "replace":
+        return start, end, new.strip()
+    if op == "insert_after":
+        new = new.strip()
+        if end == len(original) or original[end] == "\n":  # the match ends its line
+            return end, end, "\n" + new
+        return end, end, new if new[0] in ",.;:)!?" else " " + new
+    line_start = original.rfind("\n", 0, start) + 1
+    line_end = original.find("\n", end)
+    line_end = len(original) if line_end < 0 else line_end
+    if not (original[line_start:start] + original[end:line_end]).strip():  # the whole line goes
+        if line_end < len(original):
+            return line_start, line_end + 1, ""
+        return max(line_start - 1, 0), line_end, ""
+    while start > line_start and original[start - 1] == " ":  # no doubled or stranded space
+        start -= 1
+    return start, end, ""
+
+
+def parse_patches(
+    reply: str, original: str, citable: set[str], not_citable: dict[str, str]
+) -> Revision:
+    """Apply the usable patches of a reply to `original`. Every `find` is looked up in the
+    original, so no patch can depend on another's output. A patch that overlaps an earlier one
+    is rejected (two insertions after the same text are both kept, in order)."""
+    applied: list[dict] = []
+    rejected: list[dict] = []
+    taken: list[tuple[int, int, str]] = []  # (start, end, op) of accepted matches
+    edits: list[tuple[int, int, int, str]] = []
+    for item in _patch_list(reply)[:100]:
+        if not isinstance(item, dict):
+            rejected.append({"find": str(item)[:600], "reason": "not_a_patch"})
+            continue
+        entry = {
+            "op": str(item.get("op"))[:20],
+            "find": str(item.get("find") or "")[:2000],
+            "text": None if item.get("op") == "delete" else str(item.get("text") or "")[:2000],
+            "finding_ids": [str(c)[:20] for c in item.get("finding_ids") or []]
+            if isinstance(item.get("finding_ids"), list)
+            else [],
+            "rationale": str(item.get("rationale") or "")[:600],
+        }
+        span, reason = _span(item, original, citable, not_citable)
+        if span is not None:
+            start, end = span
+            clash = any(
+                start < e and s < end
+                and not (op == item["op"] == "insert_after" and e == end)
+                for s, e, op in taken
+            )  # fmt: skip
+            reason = "overlaps_earlier_patch" if clash else ""
+        if reason:
+            rejected.append(entry | {"reason": reason})
+            continue
+        taken.append((*span, item["op"]))
+        at, to, new = _edit(original, item["op"], *span, str(item.get("text") or ""))
+        edits.append((at, to, len(edits), new))
+        applied.append(entry)
+    plan = original
+    # right to left, so earlier positions stay valid; at one position, later patches go first
+    for at, to, _, new in sorted(edits, reverse=True):
+        plan = plan[:at] + new + plan[to:]
+    return Revision(plan, applied, rejected)
 
 
 def plan_diff(before: str, after: str) -> list[dict[str, str]]:
@@ -209,8 +318,10 @@ def check_openapi(text: str) -> list[str]:
     if len(text) > MAX_FILE_CHARS:
         return ["too large"]
     try:
-        doc = yaml.safe_load(text)
-    except (yaml.YAMLError, ValueError, RecursionError):
+        doc = load_yaml(text)
+    except DuplicateKey as exc:
+        return [f"duplicate mapping key: {exc.key}"]
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
         return ["not valid YAML"]
     if not isinstance(doc, dict):
         return ["not a mapping"]
@@ -243,7 +354,9 @@ def check_json_schema(text: str) -> list[str]:
     if len(text) > MAX_FILE_CHARS:
         return ["too large"]
     try:
-        schema = json.loads(text)
+        schema = json.loads(text, object_pairs_hook=_unique_object)
+    except DuplicateKey as exc:
+        return [f"duplicate mapping key: {exc.key}"]
     except (ValueError, RecursionError):
         return ["not valid JSON"]
     if not isinstance(schema, dict):
@@ -309,7 +422,7 @@ def _path_key(path: str) -> str:
 
 def openapi_endpoints(openapi_text: str) -> list[str]:
     """["GET /path", ...] from an OpenAPI file that has passed check_openapi."""
-    paths = yaml.safe_load(openapi_text)["paths"]
+    paths = load_yaml(openapi_text)["paths"]
     return [f"{m.upper()} {path}" for path, item in paths.items() for m in _METHODS if m in item]
 
 

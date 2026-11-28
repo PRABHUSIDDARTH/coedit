@@ -135,12 +135,44 @@ def test_findings_have_stable_ids_and_the_label() -> None:
     assert "nothing 50%" in first["P1"]["summary"]
 
 
-def test_segment_findings_need_a_real_gap_and_enough_people() -> None:
-    texts = [f["summary"] for f in A.aggregate(ROWS, 15)[1]["findings"] if f["id"][0] == "G"]
-    assert any("role = student (n=6)" in t for t in texts)
-    assert not any("tech comfort" in t for t in texts)  # everyone: no gap
-    small = [row(i, "founder", use=3) for i in range(20)] + [row(20, "student", use=1)]
-    assert not [f for f in A.aggregate(small, 21)[1]["findings"] if f["id"][0] == "G"]
+def not_citable(stats: dict, prefix: str = "") -> dict:
+    return {k: v for k, v in stats["not_citable"].items() if k.startswith(prefix)}
+
+
+def test_every_attribute_the_sampler_sets_is_marked_assigned() -> None:
+    assert set(A.ASSIGNED_ATTRIBUTES) == set(P.DEFAULT_WEIGHTS)
+    stats = A.aggregate(ROWS, requested=15)[0]
+    assert stats["assigned_attributes"] == ["role", "tech_comfort"]  # those in these rows
+
+
+def test_segment_findings_over_assigned_attributes_are_kept_but_never_citable() -> None:
+    stats, findings = A.aggregate(ROWS, requested=15)
+    assert not [i for i in A.finding_ids(findings) if i.startswith("G")]
+    gaps = not_citable(stats, "G")
+    assert gaps and all(v["reason"] == "assigned_attribute" for v in gaps.values())
+    assert any("role = student (n=6)" in v["summary"] for v in gaps.values())
+    assert stats["segments"]["role"]["student"]["n"] == 6  # still in the stored stats
+    assert "role = student" not in json.dumps(findings)  # the council is not told
+
+
+def test_pain_and_budget_gaps_are_assigned_too() -> None:
+    rows = [row(i, use=5) for i in range(10)] + [row(i, use=1) for i in range(10, 20)]
+    for r in rows:
+        high = r["answers"]["would_use"] == 5
+        r["attributes"] = {"budget_band": "high" if high else "no budget",
+                           "pain_severity": "severe" if high else "none"}  # fmt: skip
+    stats, findings = A.aggregate(rows, 20)
+    texts = " ".join(v["summary"] for v in not_citable(stats, "G").values())
+    assert "budget band = high" in texts and "pain severity = severe" in texts
+    assert [i for i in A.finding_ids(findings) if i[0] == "G"] == []
+
+
+def test_findings_can_be_rebuilt_from_stored_stats_without_the_answers() -> None:
+    stats, findings = A.aggregate(ROWS, requested=15)
+    old = json.loads(json.dumps(stats))  # as read back from storage
+    del old["not_citable"], old["assigned_attributes"]  # stats stored by the earlier version
+    rebuilt, listed = A.findings_from_stats(old, A.MIN_CITE_SHARE)
+    assert rebuilt == findings and listed == stats["not_citable"]
 
 
 def test_row_order_does_not_change_the_result() -> None:
@@ -239,17 +271,12 @@ def test_only_findings_raised_by_enough_respondents_can_be_cited() -> None:
     stats, findings = A.aggregate(rows, requested=21)  # 2 of 21 is 9.5%
     assert [g["count"] for g in stats["dealbreakers"]] == [18, 2, 1]  # stats keep everything
     assert [f["id"] for f in findings["findings"] if f["id"][0] == "D"] == ["D1"]
+    assert {k: v["reason"] for k, v in not_citable(stats, "D").items()} == {
+        "D2": "below_threshold",
+        "D3": "below_threshold",
+    }
     assert findings["min_share_to_cite"] == A.MIN_CITE_SHARE == 0.10
     looser = A.aggregate(rows, 21, min_cite_share=0.09)[1]
     assert [f["id"] for f in looser["findings"] if f["id"][0] == "D"] == ["D1", "D2"]
     exact = A.aggregate(rows[:20], 20)[1]  # 2 of 20 is exactly 10%
     assert [f["id"] for f in exact["findings"] if f["id"][0] == "D"] == ["D1", "D2"]
-
-
-def test_a_segment_too_small_a_share_of_everyone_is_not_citable() -> None:
-    rows = [row(i, "founder", use=3) for i in range(100)]
-    rows += [row(i, "student", use=1) for i in range(100, 106)]  # 6 of 106 is under 10%
-    assert not [f for f in A.aggregate(rows, 106)[1]["findings"] if f["id"][0] == "G"]
-    assert [
-        f for f in A.aggregate(rows, 106, min_cite_share=0.05)[1]["findings"] if f["id"][0] == "G"
-    ]

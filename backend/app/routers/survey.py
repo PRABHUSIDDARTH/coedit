@@ -52,12 +52,13 @@ class SurveyOut(BaseModel):
     original_plan: str
     revised_plan: str | None
     diff: list[dict[str, str]]
-    changes: list[dict] | None
-    #: claims whose quotes or citations code could not verify (they are not in `changes`)
-    rejected_changes: list[dict] | None
-    unverified_changes: int
-    #: which plan the later stages used; "original" when no change could be verified
-    plan_source: str | None
+    changes: list[dict] | None  # the patches that were applied
+    rejected_changes: list[dict] | None  # patches that were not, each with a reason
+    rejected_by_reason: dict[str, int]
+    #: None until the revision stage ran; False = no patch applied, the plan is unchanged
+    survey_changed_plan: bool | None
+    #: the revision, contracts and architecture stages can be run again
+    can_rerun: bool
     contracts_ok: bool | None  # None = the contracts stage has not run
     contract_problems: dict[str, list[str]] | None
     architecture_ok: bool | None  # None = that stage has not been reached
@@ -92,6 +93,13 @@ async def _load(
     return run, survey
 
 
+def _completed(survey: SurveyRun) -> bool:
+    """Every persona was handled and at least one answered: statistics are all the later
+    stages need."""
+    respondents = (survey.stats or {}).get("respondents") or {}
+    return bool(respondents.get("valid")) and respondents.get("unanswered") == 0
+
+
 async def _view(run: CouncilRun, survey: SurveyRun) -> SurveyOut:
     return SurveyOut(
         run_id=run.id,
@@ -109,10 +117,9 @@ async def _view(run: CouncilRun, survey: SurveyRun) -> SurveyOut:
         diff=outputs.plan_diff(run.brief, survey.revised_plan) if survey.revised_plan else [],
         changes=survey.changes,
         rejected_changes=survey.rejected_changes,
-        unverified_changes=len(survey.rejected_changes or []),
-        plan_source=None
-        if survey.revised_plan is None
-        else ("revised" if survey.changes else "original"),
+        rejected_by_reason=outputs.rejected_by_reason(survey.rejected_changes or []),
+        survey_changed_plan=None if survey.revised_plan is None else bool(survey.changes),
+        can_rerun=_completed(survey) and run.status not in pipeline.ACTIVE,
         contracts_ok=None if survey.contract_problems is None else not survey.contract_problems,
         contract_problems=survey.contract_problems,
         architecture_ok=None
@@ -152,6 +159,50 @@ async def cancel_survey(
     await db.refresh(run)
     await db.refresh(survey)
     return await _view(run, survey)
+
+
+@router.post("/{run_id}/survey/rerun", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)
+async def rerun_survey_stages(
+    workspace_id: uuid.UUID,
+    run_id: uuid.UUID,
+    body: ResumeIn,
+    user: CurrentUser,
+    db: DbSession,
+    factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
+    seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],
+) -> RunOut:
+    """Run revision, contracts and architecture again on a finished survey. No persona is
+    asked and the model server for the survey is not needed. The run's caps and spend carry
+    over; AGENTS.md and PRD.md are not regenerated."""
+    run, survey = await _load(db, user, workspace_id, run_id)
+    if not _completed(survey):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This survey has not finished, so there is nothing to re-run the later stages from.",
+        )
+    adapters = await council_adapters(
+        db, user, body.seats, run.synth_provider, factory, seat_factory
+    )
+    claimed = None
+    if not pipeline.is_running(run_id):
+        # one atomic step, so two requests cannot both start the run
+        claimed = await db.scalar(
+            update(CouncilRun)
+            .where(CouncilRun.id == run_id, CouncilRun.status.not_in(pipeline.ACTIVE))
+            .values(
+                status=RunStatus.queued,
+                error=None,
+                finished_at=None,
+                single_model=pipeline.single_model(adapters),
+            )
+            .returning(CouncilRun.id)
+        )
+        await db.commit()
+    if claimed is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This run is still working.")
+    await db.refresh(run)
+    pipeline.launch(run_id, adapters, later_stages_only=True)
+    return run_summary(run, True)
 
 
 @router.post("/{run_id}/survey/resume", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)

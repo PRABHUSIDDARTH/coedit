@@ -50,6 +50,26 @@ async def _update(run_id: uuid.UUID, **values: object) -> None:
         await db.commit()
 
 
+async def clear_later_results(run_id: uuid.UUID) -> None:
+    """Before a re-run of the later stages: drop their results and files. Survey results stay."""
+    await _update(
+        run_id,
+        revised_plan=None,
+        changes=None,
+        rejected_changes=None,
+        contract_problems=None,
+        architecture_problems=None,
+    )
+    async with SessionLocal() as db:
+        await db.execute(
+            delete(SurveyArtifact).where(
+                SurveyArtifact.run_id == run_id,
+                SurveyArtifact.name.in_(_LATER_FILES) | SurveyArtifact.name.like("schemas/%"),
+            )
+        )
+        await db.commit()
+
+
 async def clear_results(run_id: uuid.UUID) -> None:
     """Before a resume: drop what the later stages made. Stored answers are kept."""
     await _update(
@@ -207,11 +227,15 @@ async def _council_call[T](
     return parsed, reason, False
 
 
+#: files the later stages make; a re-run removes them first, so none survives a failure
+_LATER_FILES = ("revised_plan.md", "changes.json", "openapi.yaml", "ARCHITECTURE.md")
+
+
 def _revision_shortfall(revision: outputs.Revision) -> str:
-    if revision.changes:
+    if revision.applied:
         return ""
-    why = sorted({r["unverified_reason"].replace("_", " ") for r in revision.rejected})
-    return "no change could be verified (" + (", ".join(why) or "no changes listed") + ")"
+    why = ", ".join(r.replace("_", " ") for r in outputs.rejected_by_reason(revision.rejected))
+    return f"no patch could be applied ({why or 'the list was empty'})"
 
 
 def _contract_shortfall(contracts: outputs.Contracts) -> str:
@@ -288,14 +312,25 @@ async def run_survey_stages(
             f"No persona gave a valid answer ({stats['respondents']['invalid']} were dropped).",
         )
         return None
+    return await _revise_and_contract(run, adapters, budget, findings, stats["not_citable"])
 
+
+async def _revise_and_contract(
+    run: CouncilRun,
+    adapters: dict[str, LLMAdapter],
+    budget: "pipeline.Budget",
+    findings: dict,
+    not_citable: dict[str, dict],
+) -> str | None:
+    """Plan patches, then contracts. The plan for what follows, or None if the run has ended."""
     findings_json = json.dumps(findings, ensure_ascii=False)
-    known = aggregate.finding_ids(findings)
+    citable = aggregate.finding_ids(findings)
+    blocked = {key: value["reason"] for key, value in not_citable.items()}
     revisions, reason, stopped = await _council_call(
         run, adapters, budget, Stage.revision, RunStatus.revising,
         prompts.REVISION_SYSTEM, prompts.revision_user(run.brief, findings_json),
-        lambda text: outputs.parse_revision(text, known, run.brief), _revision_shortfall,
-        fatal=True,
+        lambda text: outputs.parse_patches(text, run.brief, citable, blocked),
+        _revision_shortfall, fatal=True,
     )  # fmt: skip
     if stopped:
         return None
@@ -304,31 +339,30 @@ async def run_survey_stages(
             run.id, RunStatus.failed, f"The plan revision was not usable: {reason}."
         )
         return None
-    revision = max(revisions, key=lambda r: len(r.changes))
+    revision = max(revisions, key=lambda r: len(r.applied))
     await _update(
         run.id,
-        revised_plan=revision.plan,
-        changes=revision.changes,
+        revised_plan=revision.plan,  # the original itself when no patch applied
+        changes=revision.applied,
         rejected_changes=revision.rejected,
     )
-    # with nothing verified, nothing says why the new text differs: keep the original
-    plan = revision.plan if revision.changes else run.brief
     await save_artifact(run.id, "revised_plan.md", revision.plan + "\n")
     await save_artifact(
         run.id,
         "changes.json",
         json.dumps(
             {
-                "changes": revision.changes,
-                "unverified_claims": len(revision.rejected),
-                "council_continued_from": "revised plan" if revision.changes else "original plan",
+                "survey_changed_plan": bool(revision.applied),
+                "patches_applied": revision.applied,
+                "patches_rejected": len(revision.rejected),
+                "rejected_by_reason": outputs.rejected_by_reason(revision.rejected),
             }
         ),
     )
 
     attempts, reason, stopped = await _council_call(
         run, adapters, budget, Stage.contracts, RunStatus.contracting,
-        prompts.CONTRACTS_SYSTEM, prompts.contracts_user(plan),
+        prompts.CONTRACTS_SYSTEM, prompts.contracts_user(revision.plan),
         outputs.parse_contracts, _contract_shortfall,
     )  # fmt: skip
     if stopped:
@@ -342,4 +376,35 @@ async def run_survey_stages(
     for name, content in best.files.items():
         await save_artifact(run.id, name, content)
     await _update(run.id, contract_problems=best.problems)
-    return plan
+    return revision.plan
+
+
+async def rerun_later_stages(
+    run: CouncilRun, adapters: dict[str, LLMAdapter], budget: "pipeline.Budget"
+) -> None:
+    """Revision, contracts and architecture again on a finished survey. No persona is asked:
+    the findings are rebuilt from the stored statistics under the current rules. The files the
+    council's other stages made (AGENTS.md, PRD.md) are left as they were."""
+    async with SessionLocal() as db:
+        survey = await db.get_one(SurveyRun, run.id)
+    findings, not_citable = aggregate.findings_from_stats(
+        survey.stats, get_settings().survey_min_cite_share
+    )
+    assigned = sorted(set(survey.stats["segments"]) & set(aggregate.ASSIGNED_ATTRIBUTES))
+    await clear_later_results(run.id)
+    await _update(
+        run.id,
+        findings=findings,
+        stats=survey.stats | {"not_citable": not_citable, "assigned_attributes": assigned},
+    )
+    await save_artifact(run.id, "original_plan.md", run.brief)
+    await save_artifact(run.id, "findings.json", json.dumps(findings))
+    plan = await _revise_and_contract(run, adapters, budget, findings, not_citable)
+    if plan is None:
+        return
+    architecture, stopped = await write_architecture(run, adapters, budget, plan)
+    if stopped:
+        return
+    if architecture:
+        await pipeline._save_files(run, {"ARCHITECTURE.md": architecture}, survey=True)
+    await pipeline._set_status(run.id, RunStatus.done)

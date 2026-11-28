@@ -6,12 +6,13 @@ import { toast } from "sonner";
 import {
   isActive, useSurvey, useSurveyAction, useSurveyArtifacts, type Run, type SeatRequest, type Survey, type SurveyArtifact, type SurveyGroup, type SurveyTextGroup,
 } from "@/api/council";
+import { EchoTables } from "@/components/council/echo-tables";
 import { ErrorState, ListSkeleton } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadText } from "@/lib/download";
-import { artifactMime, citedFindings, distributionRows, ECHO_LABEL, PAY_LABEL, payRows, percent, phaseText, progressPercent, segmentRows, SURVEY_LABEL, unverifiedText } from "@/lib/survey";
+import { artifactMime, ASSIGNED_NOTE, citedFindings, distributionRows, NO_CHANGE_TEXT, orderedSegmentRows, payRows, percent, phaseText, progressPercent, rejectedText, SURVEY_LABEL } from "@/lib/survey";
 import { cn } from "@/lib/utils";
 
 const card = "rounded-xl border border-border bg-panel p-4";
@@ -99,44 +100,6 @@ function AnswerQuality({ stats }: { stats: NonNullable<Survey["stats"]> }) {
   );
 }
 
-const ECHO_TITLES: Record<string, string> = { budget_band: "By the budget each persona was given", pain_severity: "By the pain level each persona was given" };
-
-/** Shares per budget and pain band: attributes the model was told, so it can simply repeat them. */
-function EchoTables({ echo }: { echo: NonNullable<Survey["stats"]>["echo"] }) {
-  return (
-    <section aria-label="Sampler echo check" className={card}>
-      <h4 className="mb-2 text-sm font-semibold text-ink">Sampler echo check</h4>
-      <p role="note" className="mb-3 rounded-md border border-warning bg-warning/15 px-3 py-2 text-xs font-semibold text-ink">{ECHO_LABEL}</p>
-      {Object.entries(ECHO_TITLES).map(([key, title]) => {
-        const rows = Object.entries(echo[key] ?? {});
-        const deals = Object.keys(rows[0]?.[1].dealbreakers ?? {});
-        const cell = "px-2 py-1 text-right tabular-nums";
-        return (
-          <div key={key} className="mb-3 overflow-x-auto last:mb-0">
-            <table className="w-full text-left text-xs">
-              <caption className="mb-1 text-left font-medium text-ink-2">{title}</caption>
-              <thead className="text-ink-3">
-                <tr><th rowSpan={2} className="py-1 pr-2 align-bottom font-medium">Band</th><th rowSpan={2} className="px-2 align-bottom font-medium">n</th><th colSpan={5} className="px-2 text-center font-medium">Would use (1 to 5)</th><th colSpan={5} className="px-2 text-center font-medium">Would pay</th><th colSpan={deals.length} className="px-2 text-center font-medium">Dealbreaker</th></tr>
-                <tr>{[1, 2, 3, 4, 5].map((s) => <th key={s} className="px-2 font-medium">{s}</th>)}{payRows({}, 0).map((p) => <th key={p.band} className="px-2 font-medium">{PAY_LABEL[p.band]}</th>)}{deals.map((d) => <th key={d} className="px-2 font-medium">{d}</th>)}</tr>
-              </thead>
-              <tbody>
-                {rows.map(([name, row]) => (
-                  <tr key={name} className="border-t border-border text-ink">
-                    <th scope="row" className="py-1 pr-2 font-normal">{name}</th><td className={cell}>{row.n}</td>
-                    {[1, 2, 3, 4, 5].map((s) => <td key={s} className={cell}>{percent(row.would_use[String(s)])}</td>)}
-                    {payRows({}, 0).map((p) => <td key={p.band} className={cell}>{percent(row.would_pay[p.band])}</td>)}
-                    {deals.map((d) => <td key={d} className={cell}>{percent(row.dealbreakers[d])}</td>)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
 function Results({ survey }: { survey: Survey }) {
   const stats = survey.stats;
   const attributes = Object.keys(stats?.segments ?? {});
@@ -144,7 +107,7 @@ function Results({ survey }: { survey: Survey }) {
   const [value, setValue] = useState<string | null>(null);
   if (!stats) return <p className="text-sm text-ink-3">Results appear when the survey has finished.</p>;
   const chosen = attributes.includes(attribute) ? attribute : attributes[0];
-  const rows = segmentRows(stats.segments, chosen ?? "");
+  const rows = orderedSegmentRows(stats.segments, chosen ?? "");
   const shown = rows.find(([v]) => v === value) ?? rows[0];
   const r = stats.respondents;
   return (
@@ -162,6 +125,7 @@ function Results({ survey }: { survey: Survey }) {
               </select>
             </label>
           </div>
+          <p className="mb-2 text-xs text-ink-2">{ASSIGNED_NOTE}</p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-xs text-ink-3"><tr><th className="py-1 pr-3 font-medium">{words(chosen ?? "")}</th><th className="pr-3 font-medium">n</th><th className="pr-3 font-medium">Severity (mean)</th><th className="font-medium">Would use (mean)</th></tr></thead>
@@ -206,25 +170,22 @@ function PlanChanges({ survey }: { survey: Survey }) {
         </div>
       </section>
       <section aria-label="Changes and their findings" className={card}>
-        <h4 className="mb-2 text-sm font-semibold text-ink">Verified changes, with the findings they cite</h4>
-        {survey.unverified_changes > 0 && <p role="status" className="mb-3 rounded-md border border-warning bg-warning/15 px-3 py-2 text-sm font-medium text-ink">{unverifiedText(survey.unverified_changes)}</p>}
-        {survey.plan_source === "original" && <p className="mb-3 text-sm text-ink-2">No change could be verified, so the contracts and the other files were written from the original plan.</p>}
+        <h4 className="mb-2 text-sm font-semibold text-ink">Applied patches, with the findings they cite</h4>
+        {survey.survey_changed_plan === false && <p role="status" className="mb-3 rounded-md border border-warning bg-warning/15 px-3 py-2 text-sm font-semibold text-ink">{NO_CHANGE_TEXT}</p>}
+        {(survey.rejected_changes?.length ?? 0) > 0 && <p role="status" className="mb-3 text-sm text-ink">{rejectedText(survey.rejected_by_reason)}</p>}
         <ol className="space-y-3">
-          {(survey.changes ?? []).map((c, i) => (
+          {(survey.changes ?? []).map((patch, i) => (
             <li key={i} className="text-sm">
-              <p className="text-ink">{c.change}</p>
-              {c.why && <p className="text-ink-2">{c.why}</p>}
+              <p className="text-ink"><span className="mr-1 rounded border border-border px-1 font-mono text-xs">{words(patch.op)}</span>{patch.rationale}</p>
               <dl className="mt-1 space-y-0.5 rounded-md bg-raised p-2 font-mono text-xs">
-                <div><dt className="inline text-ink-3">Before: </dt><dd className="inline break-words text-ink-2">{c.plan_before_quote ?? "(nothing: added)"}</dd></div>
-                <div><dt className="inline text-ink-3">After: </dt><dd className="inline break-words text-ink">{c.plan_after_quote}</dd></div>
+                <div><dt className="inline text-ink-3">{patch.op === "insert_after" ? "After: " : "Find: "}</dt><dd className="inline break-words text-ink-2">{patch.find}</dd></div>
+                {patch.text !== null && <div><dt className="inline text-ink-3">{patch.op === "insert_after" ? "Add: " : "Replace with: "}</dt><dd className="inline whitespace-pre-wrap break-words text-ink">{patch.text}</dd></div>}
               </dl>
-              <ul className="mt-1 space-y-0.5">{citedFindings(c.finding_ids, findings).map((f) => <li key={f.id} className="text-xs text-ink-3"><span className="mr-1 rounded border border-border px-1 font-mono">{f.id}</span>{f.summary}</li>)}</ul>
-              {c.unknown_findings && <p className="mt-1 text-xs text-warning">Also cited ids that are not citable: {c.unknown_findings.join(", ")}</p>}
+              <ul className="mt-1 space-y-0.5">{citedFindings(patch.finding_ids, findings).map((f) => <li key={f.id} className="text-xs text-ink-3"><span className="mr-1 rounded border border-border px-1 font-mono">{f.id}</span>{f.summary}</li>)}</ul>
             </li>
           ))}
         </ol>
-        {(survey.changes ?? []).length === 0 && <p className="text-sm text-ink-3">No verified changes.</p>}
-        <p className="mt-3 text-xs text-ink-3">Checked by code: both quotes are really in the plans, the new wording is new and the replaced wording is gone. Not checked: that the description matches the quotes, or that the finding supports the change. The comparison above may also show edits no change lists.</p>
+        <p className="mt-3 text-xs text-ink-3">The revised plan is your plan with only these patches applied by code. Checked: each text to find is in your plan exactly once, and each cited finding may be cited. Not checked: that the finding supports the change, or that the new text is sensible.</p>
       </section>
     </div>
   );
@@ -269,6 +230,7 @@ export function SurveyView({ run, workspaceId, seats, canManage }: { run: Run; w
   const files = artifacts.data?.artifacts ?? [];
   const percent = progressPercent(data.progress);
   const resumable = run.status === "failed" || run.status === "cancelled";
+  const rerunnable = canManage && data.can_rerun && !isActive(run.status);
   const go = (a: Parameters<typeof action.mutate>[0]) => action.mutate(a, { onError: (e) => toast.error(e.message) });
   const architecture = files.filter((a) => a.name === "ARCHITECTURE.md");
   return (
@@ -282,6 +244,12 @@ export function SurveyView({ run, workspaceId, seats, canManage }: { run: Run; w
         </div>
         <Progress value={percent} className="mt-3 h-2" aria-label="Survey progress" />
         <p className="mt-1.5 text-xs text-ink-3" aria-live="polite">{data.progress.valid + data.progress.invalid} of {data.progress.total} answered ({percent}%): {data.progress.valid} valid, {data.progress.invalid} dropped. N={data.n}, seed {data.seed}.</p>
+        {rerunnable && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "rerun", seats })}>Re-run revision, contracts and architecture</Button>
+            <p className="min-w-0 flex-1 basis-48 text-xs text-ink-3">No respondent is asked again. AGENTS.md and PRD.md are not rewritten, so they may no longer match. Keep your own seats filled in on the left.</p>
+          </div>
+        )}
         {canManage && resumable && <p className="mt-1 text-xs text-ink-3">Resume keeps the stored answers. If you used your own seats, keep them filled in on the left: their keys are not stored.</p>}
       </div>
       <Tabs defaultValue="results">
