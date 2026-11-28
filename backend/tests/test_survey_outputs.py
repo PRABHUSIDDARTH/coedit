@@ -39,16 +39,14 @@ def reasons(revision: O.Revision) -> list[str]:
     return [r["reason"] for r in revision.rejected]
 
 
+MEMBERS = "Members book shared tools on a shared calendar."
+
+
 def test_replace_insert_after_and_delete_make_the_revised_plan() -> None:
     got = apply(
         [
             patch("replace", FEE, "It will be free."),
-            patch(
-                "insert_after",
-                "Members book shared tools on a shared calendar.",
-                "Reminders go out the day before.",
-                ("M1",),
-            ),
+            patch("insert_after", MEMBERS, "Reminders go out the day before.", ("M1",)),
             patch("delete", RENTS, None, ("S1",)),
         ]
     )
@@ -62,7 +60,7 @@ def test_replace_insert_after_and_delete_make_the_revised_plan() -> None:
 
 
 def test_the_revised_plan_is_only_what_applied_patches_produce() -> None:
-    got = apply([patch(find="text that is not there"), patch(ids=("Z9",))])
+    got = apply([patch(find="A sentence that is not there."), patch(ids=("Z9",))])
     assert got.plan == ORIGINAL and got.applied == [] and len(got.rejected) == 2
     assert apply([]).plan == ORIGINAL
 
@@ -75,7 +73,7 @@ def test_patches_are_found_in_the_original_not_in_each_others_output() -> None:
 
 
 def test_order_does_not_change_the_result() -> None:
-    two = [patch(find=FEE), patch("insert_after", RENTS, "Rents are shown to the member.", ("M1",))]
+    two = [patch(find=FEE), patch("insert_after", RENTS, "Rents are shown to members.", ("M1",))]
     assert apply(two).plan == apply(two[::-1]).plan
 
 
@@ -83,50 +81,192 @@ def test_whitespace_runs_do_not_matter_when_matching() -> None:
     got = apply([patch(find="It will   cost each\nmember a small monthly fee.")])
     assert got.plan.endswith("\nIt will be free.")
     wrapped = apply(
-        [patch(find="a shared calendar.", text="a calendar.")],
-        "Members book on a shared\n   calendar.",
+        [patch(find="Members book on a shared calendar.", text="Members book.")],
+        "Members book on a shared\ncalendar.",
     )
-    assert wrapped.plan == "Members book on a calendar."
+    assert wrapped.plan == "Members book."
 
 
 def test_find_must_match_exactly_once() -> None:
-    assert reasons(apply([patch(find="shared")])) == ["find_not_unique"]
-    assert reasons(apply([patch(find="aa aa")], "aa aa aa.")) == ["find_not_unique"]  # overlapping
-    assert reasons(apply([patch(find="It will cost every member")])) == ["find_not_in_plan"]
-
-
-def test_find_cannot_start_or_end_inside_a_word() -> None:
-    assert reasons(apply([patch(find="ach member a small")])) == ["find_not_in_plan"]
-    assert reasons(apply([patch(find="will cost each memb")])) == ["find_not_in_plan"]
+    twice = "We meet weekly. We meet weekly."
+    assert reasons(apply([patch(find="We meet weekly.")], twice)) == ["find_not_unique"]
+    assert reasons(apply([patch(find="It will cost every member.")])) == ["find_not_in_plan"]
 
 
 def test_matching_is_literal_and_case_sensitive() -> None:
-    assert reasons(apply([patch(find="it will cost each member")])) == ["find_not_in_plan"]
+    lower = "it will cost each member a small monthly fee."
+    assert reasons(apply([patch(find=lower)])) == ["find_not_in_plan"]
     assert reasons(apply([patch(find="It will cost .* fee.")])) == ["find_not_in_plan"]
 
 
-def test_a_patch_overlapping_an_earlier_one_is_rejected() -> None:
-    same = apply([patch(), patch()])  # the two identical claims of the N=200 run
-    assert len(same.applied) == 1 and reasons(same) == ["overlaps_earlier_patch"]
-    inside = apply([patch(), patch("insert_after", "each member", "x y z", ("M1",))])
-    assert reasons(inside) == ["overlaps_earlier_patch"]
+# --- whole sentences ------------------------------------------------------------------------
+
+LIST = """# Plot Pal
+- Members book tools.
+- Members share seeds. They also swap produce.
+1. The committee records rents.
+It is free for e.g. students and guests. It runs on phones."""
 
 
-def test_two_insertions_after_the_same_text_keep_their_order() -> None:
+def test_sentences_are_found_in_paragraphs_and_lists() -> None:
+    assert O.sentences(LIST) == [
+        "Plot Pal",  # a heading is a unit, but has no full stop, so no patch can target it
+        "Members book tools.",
+        "Members share seeds.",
+        "They also swap produce.",
+        "The committee records rents.",
+        "It is free for e.g. students and guests.",
+        "It runs on phones.",
+    ]
+    assert O.sentences("It costs 3.50 a month. Pay i.e. Monthly.") == [
+        "It costs 3.50 a month.",
+        "Pay i.e. Monthly.",
+    ]
+    assert O.sentences("Members book on a shared\ncalendar. Done.") == [
+        "Members book on a shared\ncalendar.",
+        "Done.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "find",
+    [
+        "Members book shared tools",  # the start of a sentence only
+        "shared tools on a shared calendar.",  # its end only
+        "calendar.\nThe committee",  # across two halves
+        "ach member a small",  # inside words
+        "Members book shared tools on a shared calendar",  # without its full stop
+    ],
+)
+def test_replace_and_delete_need_whole_sentences(find: str) -> None:
+    for op in ("replace", "delete"):
+        got = apply([patch(op, find, None if op == "delete" else "Something else.")])
+        assert reasons(got)[0] in ("find_not_whole_sentences", "find_not_in_plan"), find
+        assert got.plan == ORIGINAL
+
+
+def test_several_whole_sentences_can_be_replaced_together() -> None:
+    got = apply([patch(find=f"{RENTS}\n{FEE}", text="Rents are free. There is no fee.")])
+    assert got.plan.endswith("calendar.\nRents are free. There is no fee.")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        " and a secure sign-in process.",  # starts mid-sentence
+        "and members get a key.",
+        "Members get a key",  # no full stop
+        "Members get a key:",
+        ", with a key.",
+    ],
+)
+def test_new_text_must_be_whole_sentences(text: str) -> None:
+    for item in (patch(text=text), patch("insert_after", RENTS, text, ("M1",))):
+        assert reasons(apply([item])) == ["text_not_whole_sentences"], text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Members get a key!",
+        "Is it free?",
+        'Members say "yes."',
+        "- Members get a key.",
+        "2 keys each (spares too.)",
+    ],
+)
+def test_these_count_as_whole_sentences(text: str) -> None:
+    assert reasons(apply([patch(text=text)])) == []
+
+
+BROKEN_PLAN = """Plot Pal: a web app for community allotment gardens.
+Version one has member sign-in by email, the tool calendar, the surplus board and a rent list."""
+BROKEN_RESULT = (
+    "Version one has member sign-in by email, and a secure sign-in process. the tool calendar, "
+    "the surplus board and a rent list."
+)
+
+
+def test_the_secure_sign_in_patch_of_the_last_run_is_refused() -> None:
+    as_sent = patch("insert_after", "Version one has member sign-in by email,",
+                    " and a secure sign-in process.", ("M1",))  # fmt: skip
+    got = apply([as_sent], BROKEN_PLAN)
+    assert reasons(got) == ["insert_not_at_sentence_end"] and got.plan == BROKEN_PLAN
+    # even after a real sentence end, text that starts mid-sentence is refused
+    after_title = patch("insert_after", "Plot Pal: a web app for community allotment gardens.",
+                        " and a secure sign-in process.", ("M1",))  # fmt: skip
+    assert reasons(apply([after_title], BROKEN_PLAN)) == ["text_not_whole_sentences"]
+    # and the sanity check would catch the broken result by itself
+    assert O.new_violations(BROKEN_PLAN, BROKEN_RESULT) == ["lowercase_sentence_start"]
+
+
+def test_insert_after_needs_the_anchor_to_end_a_sentence_but_not_to_start_one() -> None:
+    got = apply([patch("insert_after", "on a shared calendar.", "Reminders go out.", ("M1",))])
+    assert reasons(got) == [] and f"{MEMBERS}\nReminders go out.\n" in got.plan
+    mid = apply([patch("insert_after", "Members share seeds.", "Seeds are free.", ("M1",))], LIST)
+    assert "- Members share seeds. Seeds are free. They also swap produce." in mid.plan
+    cut = apply([patch("insert_after", "It will cost each member", "Now.", ("M1",))])
+    assert reasons(cut) == ["insert_not_at_sentence_end"]
+
+
+def test_two_insertions_after_the_same_sentence_keep_their_order() -> None:
     got = apply([patch("insert_after", RENTS, "First."), patch("insert_after", RENTS, "Second.")])
     assert f"{RENTS}\nFirst.\nSecond.\n" in got.plan
 
 
-def test_insert_after_inside_a_line_stays_on_the_line() -> None:
-    got = apply([patch("insert_after", "Members book shared tools", "and the shed")])
-    assert "Members book shared tools and the shed on a shared calendar." in got.plan
-    comma = apply([patch("insert_after", "shared tools", ", and the shed,")])
-    assert "shared tools, and the shed, on" in comma.plan
+def test_deleting_sentences_leaves_tidy_lines() -> None:
+    first = apply([patch("delete", "Members share seeds.", None)], LIST)
+    assert "\n- They also swap produce.\n" in first.plan  # the bullet keeps the rest of its line
+    item = apply([patch("delete", "The committee records rents.", None)], LIST)
+    assert "1." not in item.plan  # a list item with nothing left goes entirely
+    last = apply([patch("delete", "They also swap produce.", None)], LIST)
+    assert "\n- Members share seeds.\n" in last.plan
+    middle = apply([patch("delete", "Two.", None)], "One. Two. Three.")
+    assert middle.plan == "One. Three."
+    start = apply([patch("delete", "One.", None)], "One. Two.\nThree.")
+    assert start.plan == "Two.\nThree."
+    whole = apply([patch("delete", RENTS, None)])
+    assert "\n\n" not in whole.plan and RENTS not in whole.plan
 
 
-def test_delete_inside_a_line_leaves_tidy_text() -> None:
-    got = apply([patch("delete", "on a shared calendar", None)])
-    assert "Members book shared tools.\n" in got.plan
+# --- the sanity check -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("It is free. members agree.", "lowercase_sentence_start"),
+        ("It is free..", "doubled_punctuation"),
+        ("It is free,, mostly.", "doubled_punctuation"),
+        ("It is free, .", "doubled_punctuation"),
+        ("It is  free.", "doubled_space"),
+        ("It is free.\n\nMembers agree.", "empty_line"),
+    ],
+)
+def test_a_patch_that_breaks_the_text_is_rejected_and_counted(text: str, kind: str) -> None:
+    good = patch("insert_after", RENTS, "Rents are listed.", ("M1",))
+    got = apply([patch(text=text), good])
+    assert reasons(got) == ["breaks_sentences"] and kind in got.rejected[0]["detail"]
+    assert len(got.applied) == 1 and text not in got.plan  # the other patch still applies
+
+
+def test_only_new_faults_count_so_a_quirk_in_the_users_plan_blocks_nothing() -> None:
+    quirky = "We use e.g. a calendar.  it has quirks..\n\nThe fee is small."
+    got = apply([patch(find="The fee is small.", text="The fee is zero.")], quirky)
+    assert reasons(got) == [] and got.plan.endswith("The fee is zero.")
+
+
+def test_abbreviations_and_ellipses_are_not_faults() -> None:
+    for text in (
+        "We take e.g., cash and i.e. coins.",
+        "It grows vs. last year.",
+        "Wait... Then go.",
+    ):
+        assert reasons(apply([patch(text=text)])) == [], text
+
+
+def test_deleting_the_whole_plan_is_refused() -> None:
+    assert reasons(apply([patch("delete", "Only one.", None)], "Only one.")) == ["breaks_sentences"]
 
 
 @pytest.mark.parametrize(
@@ -518,3 +658,35 @@ def test_duplicate_keys_in_a_json_schema_are_a_failure_too() -> None:
     assert O.check_json_schema('{"type": "object", "type": "array"}') == [
         "duplicate mapping key: type"
     ]
+
+
+# --- marking files that were not regenerated ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("AGENTS.md", "# AGENTS.md\nbody\n"),
+        ("openapi.yaml", OPENAPI),
+        ("schemas/shift.schema.json", SCHEMA),
+    ],
+)
+def test_an_earlier_file_is_marked_in_its_own_format_and_only_once(name, content) -> None:
+    labelled = O.labelled(name, content)
+    marked = O.mark_earlier(name, labelled, "the original plan")
+    assert O.is_earlier(marked) and not O.is_earlier(labelled)
+    assert LABEL in marked and "from the original plan" in marked
+    assert O.mark_earlier(name, marked, "an earlier revised plan") == marked
+    if name.endswith(".yaml"):
+        assert yaml.safe_load(marked) == yaml.safe_load(content)
+        assert marked.splitlines()[1].startswith(f"# {O.EARLIER_MARK}")
+    elif name.endswith(".json"):
+        assert O.check_json_schema(marked) == []
+    else:
+        assert marked.splitlines()[:2] == [f"> {LABEL}", marked.splitlines()[1]]
+        assert marked.splitlines()[1].startswith(f"> {O.EARLIER_MARK}")
+        assert "# AGENTS.md\nbody" in marked
+
+
+def test_the_words_inside_a_file_do_not_make_it_look_marked() -> None:
+    assert not O.is_earlier(O.labelled("PRD.md", "x\n" * 400 + O.EARLIER_MARK + ": text"))

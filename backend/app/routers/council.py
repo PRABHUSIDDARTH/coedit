@@ -20,7 +20,7 @@ from app.council.adapters.openai_compat import OpenAICompatAdapter
 from app.council.models_list import list_models
 from app.council.presets import get_presets, preset_hosts
 from app.council.seats import SeatConfig
-from app.council.survey import outputs, personas
+from app.council.survey import job, outputs, personas
 from app.council.survey.runner import MAX_CONCURRENCY
 from app.deps import CurrentUser, DbSession, require_role
 from app.models import (
@@ -99,6 +99,33 @@ class RunIn(BaseModel):
     token_cap: int = Field(gt=0)
     cost_cap_usd: Decimal = Field(gt=0)
     survey: SurveyIn | None = None
+    #: survey runs only: a seat that does revision, contracts and architecture and NOTHING else
+    #: (no drafts, critiques, final files or personas). The run's cost cap is then at most $1.
+    stage_seat: Annotated[str, StringConstraints(max_length=40)] | None = None
+
+
+#: hard spending cap of a run (or re-run) that uses a stage seat
+STAGE_SEAT_COST_CAP_USD = Decimal(1)
+
+
+def split_stage_seat(
+    adapters: dict[str, LLMAdapter], stage_seat: str | None, synth_provider: str
+) -> tuple[dict[str, LLMAdapter], tuple[str, LLMAdapter] | None]:
+    """(the seats that draft, critique and write, the stage seat or None); 409 if unusable."""
+    if stage_seat is None:
+        return adapters, None
+
+    def refuse(message: str) -> HTTPException:
+        return HTTPException(status.HTTP_409_CONFLICT, message)
+
+    if stage_seat not in adapters:
+        raise refuse("The stage seat is not one of the seats of this run.")
+    if stage_seat == synth_provider:
+        raise refuse("The stage seat cannot also write the final files: pick another seat.")
+    council = {seat: a for seat, a in adapters.items() if seat != stage_seat}
+    if len(council) < 2:
+        raise refuse("Besides the stage seat, the council needs at least two other seats.")
+    return council, (stage_seat, adapters[stage_seat])
 
 
 class StepOut(BaseModel):
@@ -315,10 +342,16 @@ async def start_run(
 ) -> RunOut:
     await require_role(db, user, workspace_id, Role.owner)
     await folder_in_workspace(db, body.output_folder_id, workspace_id)
+    if body.stage_seat is not None and body.survey is None:
+        raise _bad("A stage seat is only for a run with a founder survey.")
     survey = _survey_row(body.survey) if body.survey else None
     adapters = await council_adapters(
         db, user, body.seats, body.synth_provider, factory, seat_factory
     )
+    adapters, stage = split_stage_seat(adapters, body.stage_seat, body.synth_provider)
+    cost_cap = min(body.cost_cap_usd, pipeline.HARD_COST_CAP_USD)
+    if stage is not None:
+        cost_cap = min(cost_cap, STAGE_SEAT_COST_CAP_USD)
     run = CouncilRun(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -329,7 +362,7 @@ async def start_run(
         status=RunStatus.queued,
         single_model=pipeline.single_model(adapters),
         token_cap=min(body.token_cap, pipeline.HARD_TOKEN_CAP),
-        cost_cap_usd=min(body.cost_cap_usd, pipeline.HARD_COST_CAP_USD),
+        cost_cap_usd=cost_cap,
         tokens_used=0,
         cost_usd=Decimal(0),
     )
@@ -341,7 +374,7 @@ async def start_run(
     await db.commit()
     await db.refresh(run)
     # the decrypted keys live only inside these adapters
-    pipeline.launch(run.id, adapters, survey_transport)
+    pipeline.launch(run.id, adapters, survey_transport, stage_seat=stage)
     return run_summary(run, survey is not None)
 
 
@@ -431,6 +464,14 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
             counts = outputs.rejected_by_reason(survey.rejected_changes)
             reasons = ", ".join(f"{k.replace('_', ' ')} x{v}" for k, v in counts.items())
             out.report.append(f"{len(survey.rejected_changes)} patches rejected: {reasons}")
+    if survey is not None and run.status not in pipeline.ACTIVE:
+        files = await job.artifacts(run.id)
+        if earlier := sorted(n for n, c in files.items() if outputs.is_earlier(c)):
+            out.report.append(
+                f"not regenerated, kept from an earlier plan and marked: {', '.join(earlier)}"
+            )
+        if run.status == RunStatus.done and "PRD.md" not in files:
+            out.report.append("the synthesis stage did not produce PRD.md")
     if survey is not None:  # files that failed their checks are not saved: say so here
         for problems in (survey.contract_problems, survey.architecture_problems):
             out.report += [

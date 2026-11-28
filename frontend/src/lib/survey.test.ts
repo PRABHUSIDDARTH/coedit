@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   artifactMime, citedFindings, clampN, distributionRows, ECHO_LABEL, payRows, percent, phaseText, progressPercent, segmentRows, SINGLE_MODEL_TEXT,
-  surveyRequest, SURVEY_LABEL, NO_CHANGE_TEXT, orderedSegmentRows, rejectedText,
+  surveyRequest, SURVEY_LABEL, NO_CHANGE_TEXT, orderedSegmentRows, rejectedText, rejectReason, stageSeatChoice, isEarlierFile,
 } from "./survey";
 import { isActive } from "@/api/council";
 
@@ -86,6 +86,23 @@ describe("survey helpers", () => {
     expect(orderedSegmentRows(segments, "budget_band").map(([v]) => v)).toEqual(["no budget", "low", "medium", "high"]);
     expect(orderedSegmentRows(segments, "pain_severity").map(([v]) => v)).toEqual(["none", "severe"]);
     expect(orderedSegmentRows(segments, "role").map(([v]) => v)).toEqual(["b", "a"]);
+  });
+
+  it("words every rejection code the server can send", () => {
+    for (const code of ["not_a_patch", "unknown_op", "no_find", "no_text", "find_not_in_plan", "find_not_unique", "find_not_whole_sentences", "insert_not_at_sentence_end", "text_not_whole_sentences", "breaks_sentences", "no_change", "text_already_in_plan", "overlaps_earlier_patch", "no_finding_ids", "unknown_finding", "assigned_attribute_finding", "finding_below_threshold"]) {
+      expect(rejectReason(code), code).not.toBe(code.replace(/_/g, " ") === "not a patch" ? "" : code.replace(/_/g, " "));
+    }
+  });
+
+  it("sends a stage seat only while that seat is still in the form", () => {
+    expect(stageSeatChoice("seat-2", ["seat-1", "seat-2"])).toBe("seat-2");
+    expect(stageSeatChoice("seat-3", ["seat-1"])).toBe("");
+    expect(stageSeatChoice("", ["seat-1"])).toBe("");
+  });
+
+  it("recognises a file that was not regenerated, by its header only", () => {
+    expect(isEarlierFile("> Simulated respondents\n> EARLIER FILE: made from the original plan\n\n# x")).toBe(true);
+    expect(isEarlierFile("# x\n" + "y\n".repeat(400) + "EARLIER FILE: text")).toBe(false);
   });
 
   it("calls a one-model council what it is", () => {

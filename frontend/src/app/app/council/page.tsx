@@ -8,14 +8,14 @@ import type { Tree } from "@/api/workspaces";
 import { CustomSeats, seatProblem, toRequest, type SeatDraft } from "@/components/council/custom-seats";
 import { ProviderKeys } from "@/components/council/keys";
 import { RunView } from "@/components/council/run-view";
-import { SurveyStep, type SurveyDraft } from "@/components/council/survey-step";
+import { StageSeatPicker, SurveyStep, type SurveyDraft } from "@/components/council/survey-step";
 import { SurveyView } from "@/components/council/survey-view";
 import { EmptyState, ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { useCurrentWorkspace } from "@/hooks/use-workspace";
-import { surveyRequest, clampN } from "@/lib/survey";
+import { surveyRequest, clampN, stageSeatChoice } from "@/lib/survey";
 import { timeAgo } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -46,6 +46,7 @@ export default function CouncilPage() {
   const [costCap, setCostCap] = useState("1.00");
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [survey, setSurvey] = useState<SurveyDraft>({ on: false, n: 200, seed: "" });
+  const [pickedStageSeat, setStageSeat] = useState("");
 
   useEffect(() => { if (seed) setSeed(""); }, [seed, setSeed]);
 
@@ -53,14 +54,17 @@ export default function CouncilPage() {
   // With custom seats, built-in providers take part only with a key of their own (no demo seats).
   const usableNative = PROVIDERS.filter((p) => modes.get(p) && modes.get(p) !== "missing" && (seats.length === 0 || modes.get(p) === "live"));
   const usable: string[] = [...usableNative, ...seats.map((s) => s.id)];
-  const synthChoice = usable.includes(synth) ? synth : usable[0];
+  const surveyAvailable = config.data?.survey_available ?? false;
+  const stageSeat = surveyAvailable ? stageSeatChoice(pickedStageSeat, seats.map((s) => s.id)) : "";
+  // the stage seat only does the survey stages: it cannot also write the final files
+  const writers = survey.on ? usable.filter((id) => id !== stageSeat) : usable;
+  const synthChoice = writers.includes(synth) ? synth : writers[0];
   const seatIssue = seats.map((s) => seatProblem(s, config.data?.presets ?? [])).find((p) => p !== null) ?? null;
   const runId = pickedId ?? runs.data?.[0]?.id ?? null;
   const run = useRun(runId);
   const folders = useMemo(() => (tree.data ? folderOptions(tree.data) : []), [tree.data]);
   const isOwner = current?.role === "owner";
   const busy = start.isPending || (run.data ? isActive(run.data.status) : false);
-  const surveyAvailable = config.data?.survey_available ?? false;
   const maxN = config.data?.survey_max_n ?? 1000;
   const anyDemo = usableNative.some((p) => modes.get(p) === "demo");
 
@@ -71,7 +75,7 @@ export default function CouncilPage() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!synthChoice) return;
-    start.mutate({ brief: brief.trim(), output_folder_id: folderId || null, synth_provider: synthChoice, seats: seats.map(toRequest), token_cap: tokenCap, cost_cap_usd: costCap, ...(surveyAvailable && survey.on ? { survey: surveyRequest(clampN(survey.n, maxN), survey.seed) } : {}) },
+    start.mutate({ brief: brief.trim(), output_folder_id: folderId || null, synth_provider: synthChoice, seats: seats.map(toRequest), token_cap: tokenCap, cost_cap_usd: costCap, ...(surveyAvailable && survey.on ? { survey: surveyRequest(clampN(survey.n, maxN), survey.seed), ...(stageSeat ? { stage_seat: stageSeat } : {}) } : {}) },
       { onSuccess: (created) => { setPickedId(created.id); toast.success("The Council is working"); }, onError: (err) => toast.error(err.message) });
   };
 
@@ -94,7 +98,7 @@ export default function CouncilPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1.5 text-sm font-medium text-ink">Writes the final
               <select value={synthChoice ?? ""} onChange={(e) => setSynth(e.target.value)} disabled={busy || usable.length === 0} className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm font-normal">
-                {usable.map((p) => <option key={p} value={p}>{PROVIDER_LABEL[p as keyof typeof PROVIDER_LABEL] ?? p}{modes.get(p as (typeof PROVIDERS)[number]) === "demo" ? " (demo)" : ""}</option>)}
+                {writers.map((p) => <option key={p} value={p}>{PROVIDER_LABEL[p as keyof typeof PROVIDER_LABEL] ?? p}{modes.get(p as (typeof PROVIDERS)[number]) === "demo" ? " (demo)" : ""}</option>)}
               </select>
             </label>
             <label className="space-y-1.5 text-sm font-medium text-ink">Save into
@@ -111,6 +115,7 @@ export default function CouncilPage() {
           </div>
           {surveyAvailable && <SurveyStep value={survey} maxN={maxN} disabled={busy || !isOwner} onChange={setSurvey} />}
           <CustomSeats seats={seats} setSeats={setSeats} presets={config.data?.presets ?? []} allowLocal={config.data?.allow_local_providers ?? false} workspaceId={current.id} disabled={busy || !isOwner} />
+          {surveyAvailable && <StageSeatPicker value={stageSeat} seatIds={seats.map((s) => s.id)} disabled={busy || !isOwner} onChange={setStageSeat} />}
           {seatIssue && <p role="status" className="text-sm text-warning">{seatIssue}</p>}
           <p className="text-xs text-ink-3">A run stops before any step that could pass either cap. Server maximum: {(config.data?.max_token_cap ?? 200000).toLocaleString()} tokens and ${Number(config.data?.max_cost_cap_usd ?? 5).toFixed(0)}.</p>
           {anyDemo && <p className="text-xs text-warning">Seats marked demo return canned text instead of calling a model.</p>}
@@ -130,7 +135,7 @@ export default function CouncilPage() {
         {!runId && !runs.isPending && <EmptyState icon={Sparkles} className="py-24" title="No runs yet" body="Write a brief on the left and run the Council. You'll see each model's steps, tokens and spend as it goes." />}
         {run.isError && <ErrorState title="This run didn't load" error={run.error} onRetry={() => run.refetch()} />}
         {run.data && <RunView run={run.data} tree={tree.data} />}
-        {run.data?.has_survey && <SurveyView key={run.data.id} run={run.data} workspaceId={current.id} seats={seats.map(toRequest)} canManage={isOwner} />}
+        {run.data?.has_survey && <SurveyView key={run.data.id} run={run.data} workspaceId={current.id} seats={seats.map(toRequest)} stageSeat={stageSeat} canManage={isOwner} />}
         {runs.data && runs.data.length > 1 && (
           <div>
             <h3 className="mb-2 text-xs font-medium text-ink-3">Earlier runs</h3>

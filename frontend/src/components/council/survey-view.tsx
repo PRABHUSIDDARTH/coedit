@@ -6,13 +6,14 @@ import { toast } from "sonner";
 import {
   isActive, useSurvey, useSurveyAction, useSurveyArtifacts, type Run, type SeatRequest, type Survey, type SurveyArtifact, type SurveyGroup, type SurveyTextGroup,
 } from "@/api/council";
+import { AnswerQuality } from "@/components/council/answer-quality";
 import { EchoTables } from "@/components/council/echo-tables";
 import { ErrorState, ListSkeleton } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadText } from "@/lib/download";
-import { artifactMime, ASSIGNED_NOTE, citedFindings, distributionRows, NO_CHANGE_TEXT, orderedSegmentRows, payRows, percent, phaseText, progressPercent, rejectedText, SURVEY_LABEL } from "@/lib/survey";
+import { artifactMime, ASSIGNED_NOTE, citedFindings, distributionRows, isEarlierFile, NO_CHANGE_TEXT, orderedSegmentRows, payRows, phaseText, progressPercent, rejectedText, SURVEY_LABEL } from "@/lib/survey";
 import { cn } from "@/lib/utils";
 
 const card = "rounded-xl border border-border bg-panel p-4";
@@ -70,32 +71,6 @@ function TextGroups({ title, groups }: { title: string; groups: SurveyTextGroup[
           </li>
         ))}
       </ol>
-    </section>
-  );
-}
-
-/** How many replies needed the retry, and whether the recovered answers look different. */
-function AnswerQuality({ stats }: { stats: NonNullable<Survey["stats"]> }) {
-  const r = stats.respondents;
-  const rows: [string, SurveyGroup][] = [["Usable first time", stats.by_attempt.first_try], ["Recovered by the retry", stats.by_attempt.recovered]];
-  return (
-    <section aria-label="Answer quality" className={card}>
-      <h4 className="mb-1 text-sm font-semibold text-ink">Answer quality</h4>
-      <p className="text-xs text-ink-2">First reply unusable: {r.first_attempt_invalid} ({percent(r.first_attempt_invalid_rate)}). Recovered by the retry: {r.recovered}. Dropped: {r.invalid} ({percent(r.drop_rate)}). Retries with a repetition penalty: {r.loop_retries}.</p>
-      <div className="mt-2 overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="text-ink-3"><tr><th className="py-1 pr-3 font-medium">Answers</th><th className="pr-3 font-medium">n</th><th className="pr-3 font-medium">Severity</th><th className="pr-3 font-medium">Would use</th>{payRows({}, 0).map((p) => <th key={p.band} className="pr-3 font-medium">{p.label}</th>)}</tr></thead>
-          <tbody>
-            {rows.map(([name, g]) => (
-              <tr key={name} className="border-t border-border text-ink">
-                <td className="py-1 pr-3">{name}</td><td className="pr-3 tabular-nums">{g.n}</td><td className="pr-3 tabular-nums">{g.problem_severity.mean ?? "-"}</td><td className="pr-3 tabular-nums">{g.would_use.mean ?? "-"}</td>
-                {payRows(g.would_pay, g.n).map((p) => <td key={p.band} className="pr-3 tabular-nums">{g.n ? `${p.percent}%` : "-"}</td>)}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="mt-1 text-xs text-ink-3">A difference between the two rows would mean the retry changes who is counted. Dropped replies cannot be shown: they could not be read.</p>
     </section>
   );
 }
@@ -185,7 +160,7 @@ function PlanChanges({ survey }: { survey: Survey }) {
             </li>
           ))}
         </ol>
-        <p className="mt-3 text-xs text-ink-3">The revised plan is your plan with only these patches applied by code. Checked: each text to find is in your plan exactly once, and each cited finding may be cited. Not checked: that the finding supports the change, or that the new text is sensible.</p>
+        <p className="mt-3 text-xs text-ink-3">The revised plan is your plan with only these patches applied by code. Checked: each text to find is in your plan exactly once; patches work in whole sentences and may not leave a lowercase sentence start, doubled punctuation or spaces, or an empty line; each cited finding may be cited. Not checked: that the finding supports the change, or that the new text is sensible or agrees with the rest.</p>
       </section>
     </div>
   );
@@ -195,7 +170,7 @@ function FileBlock({ artifact }: { artifact: SurveyArtifact }) {
   return (
     <section aria-label={artifact.name} className={card}>
       <div className="mb-2 flex items-center gap-2">
-        <h4 className="mr-auto font-mono text-sm text-ink">{artifact.name}</h4>
+        <h4 className="mr-auto min-w-0 break-all font-mono text-sm text-ink">{artifact.name}{isEarlierFile(artifact.content) && <span className="ml-2 rounded-full bg-warning/20 px-2 py-0.5 font-sans text-xs font-medium text-warning">from an earlier plan</span>}</h4>
         <Button type="button" size="sm" variant="outline" onClick={() => downloadText(artifact.name.replace(/\//g, "-"), artifact.content, artifactMime(artifact.name))}><Download className="size-3.5" aria-hidden />Download</Button>
       </div>
       <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-raised p-2 text-xs text-ink-2">{artifact.content}</pre>
@@ -220,7 +195,7 @@ function Files({ survey, artifacts }: { survey: Survey; artifacts: SurveyArtifac
   );
 }
 
-export function SurveyView({ run, workspaceId, seats, canManage }: { run: Run; workspaceId: string; seats: SeatRequest[]; canManage: boolean }) {
+export function SurveyView({ run, workspaceId, seats, stageSeat, canManage }: { run: Run; workspaceId: string; seats: SeatRequest[]; stageSeat: string; canManage: boolean }) {
   const survey = useSurvey(workspaceId, run.id, run.status);
   const artifacts = useSurveyArtifacts(workspaceId, run.id, run.status);
   const action = useSurveyAction(workspaceId, run.id);
@@ -240,20 +215,23 @@ export function SurveyView({ run, workspaceId, seats, canManage }: { run: Run; w
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="mr-auto text-sm font-semibold text-ink">Founder survey: {phaseText(run.status)}</h3>
           {canManage && isActive(run.status) && <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "cancel" })}>Cancel run</Button>}
-          {canManage && resumable && <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "resume", seats })}>Resume run</Button>}
+          {canManage && resumable && <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "resume", seats, stageSeat })}>Resume run</Button>}
         </div>
         <Progress value={percent} className="mt-3 h-2" aria-label="Survey progress" />
         <p className="mt-1.5 text-xs text-ink-3" aria-live="polite">{data.progress.valid + data.progress.invalid} of {data.progress.total} answered ({percent}%): {data.progress.valid} valid, {data.progress.invalid} dropped. N={data.n}, seed {data.seed}.</p>
         {rerunnable && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "rerun", seats })}>Re-run revision, contracts and architecture</Button>
-            <p className="min-w-0 flex-1 basis-48 text-xs text-ink-3">No respondent is asked again. AGENTS.md and PRD.md are not rewritten, so they may no longer match. Keep your own seats filled in on the left.</p>
+            <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "rerun", seats, stageSeat })}>Re-run the stages after the survey</Button>
+            <p className="min-w-0 flex-1 basis-48 text-xs text-ink-3">Revision, contracts, drafts, critiques, the final files and architecture run again; no respondent is asked. A file that is not replaced is kept and marked. Keep your own seats filled in on the left: their keys are not stored.</p>
           </div>
         )}
         {canManage && resumable && <p className="mt-1 text-xs text-ink-3">Resume keeps the stored answers. If you used your own seats, keep them filled in on the left: their keys are not stored.</p>}
       </div>
+      {!isActive(run.status) && data.earlier_files.length > 0 && (
+        <p role="alert" className="break-words rounded-lg border border-warning bg-warning/15 px-3 py-2 text-sm text-ink">Not regenerated, so still from an earlier plan and marked in each file: {data.earlier_files.join(", ")}.</p>
+      )}
       <Tabs defaultValue="results">
-        <TabsList>
+        <TabsList className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto">
           <TabsTrigger value="results">Survey results</TabsTrigger>
           <TabsTrigger value="plan">Plan changes</TabsTrigger>
           <TabsTrigger value="contracts">Contracts</TabsTrigger>
@@ -265,7 +243,7 @@ export function SurveyView({ run, workspaceId, seats, canManage }: { run: Run; w
         <TabsContent value="architecture"><div className="space-y-3"><SimulatedLabel />
           {data.architecture_ok === false && (
             <div role="alert" className="rounded-lg border border-danger p-3 text-sm text-ink">
-              <p className="flex items-center gap-2 font-medium"><AlertTriangle className="size-4 text-danger" aria-hidden />ARCHITECTURE.md was not saved.</p>
+              <p className="flex items-center gap-2 font-medium"><AlertTriangle className="size-4 text-danger" aria-hidden />ARCHITECTURE.md was not regenerated.</p>
               <ul className="mt-1 text-xs text-ink-2">{Object.values(data.architecture_problems ?? {}).flat().map((problem) => <li key={problem}>{problem}</li>)}</ul>
             </div>
           )}

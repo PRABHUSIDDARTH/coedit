@@ -77,6 +77,10 @@ const REJECT_TEXT: Record<string, string> = {
   no_text: "no new text",
   find_not_in_plan: "the text to find is not in the plan",
   find_not_unique: "the text to find is in the plan more than once",
+  find_not_whole_sentences: "the text to find is not whole sentences",
+  insert_not_at_sentence_end: "the insertion point is not at the end of a sentence",
+  text_not_whole_sentences: "the new text is not whole sentences",
+  breaks_sentences: "the result would break a sentence, punctuation, spacing or line",
   no_change: "the new text is the same as the old",
   text_already_in_plan: "the added text is already in the plan",
   overlaps_earlier_patch: "overlaps an earlier patch",
@@ -85,6 +89,15 @@ const REJECT_TEXT: Record<string, string> = {
   assigned_attribute_finding: "cites a finding about an attribute the sampler assigned",
   finding_below_threshold: "cites a finding too few respondents raised",
 };
+export const STAGE_SEAT_NOTE =
+  "This seat does revision, contracts and architecture only: no drafts, critiques, final files or respondents. The whole run is then capped at $1.00, counted with the prices you typed for the seat, and the spend is shown on the run.";
+
+/** The stage seat to send: the picked one while it is still a seat in the form. */
+export const stageSeatChoice = (picked: string, seatIds: string[]): string => (seatIds.includes(picked) ? picked : "");
+
+/** The header mark the server puts on a file that a later pass did not replace. */
+export const isEarlierFile = (content: string): boolean => content.slice(0, 600).includes("EARLIER FILE: ");
+
 export const rejectReason = (code: string): string => REJECT_TEXT[code] ?? code.replace(/_/g, " ");
 
 export function rejectedText(byReason: Record<string, number>): string {

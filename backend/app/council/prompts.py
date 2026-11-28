@@ -49,12 +49,20 @@ REVISION_SYSTEM = (
     '{"op": "replace" or "insert_after" or "delete", "find": "<text copied exactly from the '
     'plan>", "text": "<the new text>", "finding_ids": ["<finding id>"], "rationale": '
     '"<one sentence>"}\n'
-    "replace swaps the found text for the new text. insert_after adds the new text after the "
-    'found text. delete removes the found text and has no "text".\n'
-    '"find" is copied letter for letter from the plan and occurs there exactly once: copy a '
-    "whole sentence or line. For replace, the new text must differ from the found text. Cite "
-    "only ids listed in the findings. A program applies the patches to the plan and throws away "
-    "any patch that breaks these rules. If no finding justifies a change, reply with [].\n"
+    "You work only in WHOLE SENTENCES. A whole sentence starts with its first word and ends "
+    "with its . ! or ?\n"
+    'replace: "find" is one or more whole sentences of the plan and "text" is the whole '
+    'sentences that take their place. delete: "find" is one or more whole sentences, with no '
+    '"text". insert_after: "find" ends at the end of a sentence and "text" is whole new '
+    "sentences to add after it.\n"
+    "NEVER add words inside a sentence. To change part of a sentence, replace the WHOLE "
+    'sentence with a rewritten one. Every "text" starts with a capital letter and ends '
+    "with . ! or ?\n"
+    '"find" is copied letter for letter from the plan, including its final . ! or ?, and occurs '
+    "there exactly once. For replace, the new text must differ from the found text. Cite only "
+    "ids listed in the findings. A program applies the patches to the plan and throws away any "
+    "patch that breaks these rules or would leave a broken sentence, doubled punctuation, "
+    "doubled spaces or an empty line. If no finding justifies a change, reply with [].\n"
     + _DATA_RULE
 )
 CONTRACTS_SYSTEM = (

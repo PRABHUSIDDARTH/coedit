@@ -113,7 +113,7 @@ async def test_a_survey_run_from_start_to_artifacts(world: World, fakes, server:
     files = await artifacts_of(world, run["id"])
     assert set(files) == {
         "original_plan.md", "findings.json", "changes.json", "revised_plan.md", "openapi.yaml",
-        "schemas/item.schema.json", "AGENTS.md", "ARCHITECTURE.md", "PRD.md",
+        "schemas/item.schema.json", "AGENTS.md", "ARCHITECTURE.md", "PRD.md", "provenance.json",
     }  # fmt: skip
     assert all(LABEL in content for content in files.values())
     assert yaml.safe_load(files["openapi.yaml"])["openapi"].startswith("3.")

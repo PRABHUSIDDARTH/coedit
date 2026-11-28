@@ -88,6 +88,108 @@ def split_blocks(text: str) -> dict[str, str]:
 
 OPS = ("replace", "insert_after", "delete")
 
+# ---------------------------------------------------------------- sentences
+
+_ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.")
+_MARKER_AT = re.compile(r"(?:[-*+]|\d{1,3}[.)]|#{1,6}|>)[ \t]+")
+# a sentence end inside a line: the mark, any closing quote or bracket, space, then a capital
+# or digit (perhaps after an opening quote or bracket)
+_INNER_END = re.compile(r"[.!?][\"')\]]*(?=[ \t]+[\"'(\[]*[A-Z0-9])")
+_ENDS_SENTENCE = re.compile(r"[.!?][\"')\]]*$")
+
+
+def _skip_markers(text: str, at: int) -> int:
+    while match := _MARKER_AT.match(text, at):
+        at = match.end()
+    return at
+
+
+def _sentence_spans(text: str) -> list[tuple[int, int, int]]:
+    """(line-level start, start after any list or heading marker, end) of every sentence.
+    A new line starts a new unit when the line above ends a sentence, or the new one begins
+    with a capital, a digit or a marker; otherwise it continues a wrapped sentence. A blank
+    line always ends one. "Dr. Smith" is split; "e.g. x" is not."""
+    units: list[tuple[int, int]] = []
+    open_at: int | None = None
+    previous_end = 0
+    for line in re.finditer(r"(?m)^.*$", text):  # one match per line, blank ones too
+        stripped = line[0].strip()
+        if not stripped:
+            if open_at is not None:
+                units.append((open_at, previous_end))
+                open_at = None
+            continue
+        first = line.start() + len(line[0]) - len(line[0].lstrip())
+        fresh = (
+            open_at is None
+            or _ENDS_SENTENCE.search(text[open_at:previous_end])
+            or _MARKER_AT.match(text, first)
+            or re.match(r"[\"'(\[]*[A-Z0-9]", stripped)
+        )
+        if fresh:
+            if open_at is not None:
+                units.append((open_at, previous_end))
+            open_at = first
+        previous_end = line.start() + len(line[0].rstrip())
+    if open_at is not None:
+        units.append((open_at, previous_end))
+
+    spans = []
+    for start, end in units:
+        begin = start
+        for match in _INNER_END.finditer(text, start, end):
+            so_far = text[_skip_markers(text, begin) : match.end()]
+            if so_far.endswith(_ABBREVIATIONS) or not so_far.rstrip(".)"):
+                continue
+            if _MARKER_AT.fullmatch(text[begin : match.end()] + " "):  # "1." of a list
+                continue
+            spans.append((begin, _skip_markers(text, begin), match.end()))
+            begin = (
+                match.end() + len(text[match.end() : end]) - len(text[match.end() : end].lstrip())
+            )
+        if begin < end:
+            spans.append((begin, _skip_markers(text, begin), end))
+    return spans
+
+
+def sentences(text: str) -> list[str]:
+    return [text[inner:end] for _, inner, end in _sentence_spans(text)]
+
+
+def _whole_sentences(new: str) -> bool:
+    """New text must be complete sentences: it starts like one and ends with . ! or ?"""
+    body = new.strip()
+    body = body[_skip_markers(body, 0) :]
+    return bool(re.match(r"[\"'(\[]*[A-Z0-9]", body)) and bool(_ENDS_SENTENCE.search(body))
+
+
+# ---------------------------------------------------------------- sanity check
+
+_SANITY = {
+    "lowercase_sentence_start": re.compile(r"[.!?][\"')\]]*\s+[a-z]"),
+    "doubled_punctuation": re.compile(
+        r"([,;:!?])[ \t]*\1|\.[ \t]*\.|[,;:][ \t]*[.!?]|[.!?][ \t]*[,;]"
+    ),
+    "doubled_space": re.compile(r"(?<=\S)[ \t]{2,}(?=\S)"),
+    "empty_line": re.compile(r"(?m)^[ \t]*$"),
+}
+
+
+def _faults(text: str) -> Counter[str]:
+    plain = text.replace("...", "\u2026")
+    for short in _ABBREVIATIONS:  # their dots are not sentence ends
+        plain = re.sub(re.escape(short), short.replace(".", ""), plain, flags=re.IGNORECASE)
+    return Counter({name: len(p.findall(plain)) for name, p in _SANITY.items()})
+
+
+def new_violations(original: str, revised: str) -> list[str]:
+    """Kinds of fault the revised text has MORE of than the original. Faults the user's own
+    plan already had do not count."""
+    if not revised.strip():
+        return ["empty_plan"]
+    before, after = _faults(original), _faults(revised)
+    return [name for name in _SANITY if after[name] > before[name]]
+
 
 @dataclass(frozen=True)
 class Revision:
@@ -157,6 +259,17 @@ def _span(
     found = _matches(original, find)
     if len(found) != 1:
         return None, "find_not_unique" if found else "find_not_in_plan"
+    start, end = found[0]
+    spans = _sentence_spans(original)
+    starts = {s for line_start, inner, _ in spans for s in (line_start, inner)}
+    ends = {e for _, _, e in spans if _ENDS_SENTENCE.search(original[:e])}
+    if op == "insert_after":
+        if end not in ends:
+            return None, "insert_not_at_sentence_end"
+    elif start not in starts or end not in ends:
+        return None, "find_not_whole_sentences"
+    if op != "delete" and not _whole_sentences(new):
+        return None, "text_not_whole_sentences"
     flat = " ".join(original.split())
     if op == "replace" and " ".join(new.split()) == " ".join(find.split()):
         return None, "no_change"
@@ -177,10 +290,16 @@ def _edit(original: str, op: str, start: int, end: int, new: str) -> tuple[int, 
     line_start = original.rfind("\n", 0, start) + 1
     line_end = original.find("\n", end)
     line_end = len(original) if line_end < 0 else line_end
-    if not (original[line_start:start] + original[end:line_end]).strip():  # the whole line goes
+    rest = (original[line_start:start] + original[end:line_end]).strip()
+    if not rest or _MARKER_AT.fullmatch(rest + " "):  # nothing but a list marker is left
         if line_end < len(original):
             return line_start, line_end + 1, ""
         return max(line_start - 1, 0), line_end, ""
+    before = original[line_start:start].strip()
+    if not before or _MARKER_AT.fullmatch(before + " "):  # first on the line: drop what follows
+        while end < line_end and original[end] == " ":
+            end += 1
+        return start, end, ""
     while start > line_start and original[start - 1] == " ":  # no doubled or stranded space
         start -= 1
     return start, end, ""
@@ -221,15 +340,26 @@ def parse_patches(
         if reason:
             rejected.append(entry | {"reason": reason})
             continue
-        taken.append((*span, item["op"]))
         at, to, new = _edit(original, item["op"], *span, str(item.get("text") or ""))
+        # rebuilt from the original with the accepted patches and this one, then checked
+        if broken := new_violations(
+            original, _rebuild(original, [*edits, (at, to, len(edits), new)])
+        ):
+            rejected.append(entry | {"reason": "breaks_sentences", "detail": broken})
+            continue
+        taken.append((*span, item["op"]))
         edits.append((at, to, len(edits), new))
         applied.append(entry)
+    return Revision(_rebuild(original, edits), applied, rejected)
+
+
+def _rebuild(original: str, edits: list[tuple[int, int, int, str]]) -> str:
+    """Right to left, so earlier positions stay valid; at one position later patches go
+    first, which leaves them in their listed order."""
     plan = original
-    # right to left, so earlier positions stay valid; at one position, later patches go first
     for at, to, _, new in sorted(edits, reverse=True):
         plan = plan[:at] + new + plan[to:]
-    return Revision(plan, applied, rejected)
+    return plan
 
 
 def plan_diff(before: str, after: str) -> list[dict[str, str]]:
@@ -464,6 +594,34 @@ def check_architecture(text: str, openapi_text: str) -> list[str]:
     if len(unknown) > 10:
         problems.append(f"and {len(unknown) - 10} more such endpoints")
     return problems
+
+
+# ---------------------------------------------------------------- earlier files
+
+#: marks a file that a later re-run did not replace
+EARLIER_MARK = "EARLIER FILE"
+
+
+def is_earlier(content: str) -> bool:
+    return f"{EARLIER_MARK}: " in content[:600]  # the mark is in the header
+
+
+def mark_earlier(name: str, content: str, basis: str) -> str:
+    """A labelled export with a second header line saying what it was made from. The file stays
+    valid, and an already marked file keeps its first mark."""
+    if is_earlier(content):
+        return content
+    note = (
+        f"{EARLIER_MARK}: made from {basis}, not from the latest revision. "
+        "It has not been regenerated."
+    )
+    if name.endswith(".json"):
+        data = json.loads(content)
+        comment = data.pop("$comment", "")
+        return json.dumps({"$comment": f"{comment} | {note}", **data}, indent=2) + "\n"
+    prefix = "# " if name.endswith((".yaml", ".yml")) else "> "
+    head, _, rest = content.partition("\n")
+    return f"{head}\n{prefix}{note}\n{rest}"
 
 
 # ---------------------------------------------------------------- exports

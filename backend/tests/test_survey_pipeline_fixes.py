@@ -259,6 +259,9 @@ async def test_the_penalty_is_sent_only_to_the_local_server(local: bool) -> None
 # --- patches ---------------------------------------------------------------------------------
 
 
+FIRST = "Build a tiny todo app."  # the first sentence of BRIEF
+
+
 def patches(*items: dict) -> str:
     return json.dumps(list(items))
 
@@ -272,8 +275,8 @@ async def test_when_no_patch_applies_the_run_says_the_survey_did_not_change_the_
     world: World, scripted, server
 ) -> None:
     scripted[Provider.anthropic].stage_text["revision"] = patches(
-        a_patch("text that is not in the plan", "Free sign-in", "S1"),
-        a_patch("todo app", "to-do app", "Z9"),
+        a_patch("A sentence that is not in the plan.", "Free sign-in.", "S1"),
+        a_patch("Build a tiny todo app.", "Build a to-do app.", "Z9"),
     )
     run = await run_to_end(world, survey=SURVEY)
     got = await survey_of(world, run["id"])
@@ -297,12 +300,13 @@ async def test_applied_and_rejected_patches_are_both_counted(
     world: World, scripted, server
 ) -> None:
     scripted[Provider.anthropic].stage_text["revision"] = patches(
-        a_patch("todo app", "shared todo app", "S2"), a_patch("todo app", "to-do app", "S2")
+        a_patch(FIRST, "Build a tiny shared todo app.", "S2"),
+        a_patch(FIRST, "Build a to-do app.", "S2"),
     )
     run = await run_to_end(world, survey=SURVEY)
     got = await survey_of(world, run["id"])
     assert len(got["changes"]) == 1 and got["survey_changed_plan"] is True
-    assert got["revised_plan"] == BRIEF.replace("todo app", "shared todo app")
+    assert got["revised_plan"] == BRIEF.replace(FIRST, "Build a tiny shared todo app.")
     assert "1 patches rejected: overlaps earlier patch x1" in run["report"]
     assert "survey did not change the plan" not in run["report"]
     assert len(calls(scripted[Provider.anthropic], "revision")) == 1
@@ -316,7 +320,7 @@ async def test_a_patch_citing_a_segment_finding_is_rejected(world: World, script
 
     server.reply = reply
     scripted[Provider.anthropic].stage_text["revision"] = patches(
-        a_patch("todo app", "student todo app", "G1")
+        a_patch(FIRST, "Build a student todo app.", "G1")
     )
     weights = {"role": {"founder": 1, "student": 1}}
     run = await run_to_end(world, survey={"n": 30, "seed": 5, "weights": weights})

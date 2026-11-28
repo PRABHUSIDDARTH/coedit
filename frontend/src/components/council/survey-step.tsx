@@ -1,6 +1,6 @@
 "use client";
 
-import { clampN, SURVEY_LABEL, SURVEY_N_CHOICES } from "@/lib/survey";
+import { clampN, STAGE_SEAT_NOTE, SURVEY_LABEL, SURVEY_N_CHOICES } from "@/lib/survey";
 
 export interface SurveyDraft {
   on: boolean;
@@ -36,5 +36,21 @@ export function SurveyStep({ value, maxN, disabled, onChange }: { value: SurveyD
         </>
       )}
     </fieldset>
+  );
+}
+
+/** Optional: one of your own seats for the three survey stages only. */
+export function StageSeatPicker({ value, seatIds, disabled, onChange }: { value: string; seatIds: string[]; disabled: boolean; onChange: (seatId: string) => void }) {
+  if (seatIds.length === 0) return null;
+  return (
+    <div className="space-y-1.5 rounded-xl border border-border bg-panel p-3">
+      <label className="block space-y-1.5 text-sm font-medium text-ink">Founder survey: separate seat (optional)
+        <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className={field}>
+          <option value="">None: the seat that writes the final does these stages</option>
+          {seatIds.map((id) => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </label>
+      <p className="text-xs text-ink-3">{STAGE_SEAT_NOTE}</p>
+    </div>
   );
 }

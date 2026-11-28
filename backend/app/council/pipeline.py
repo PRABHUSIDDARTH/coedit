@@ -269,7 +269,10 @@ async def _run_stage(
     calls = [c for c in all_calls if c.max_tokens >= MIN_OUTPUT_TOKENS]
     over_cap = [c for c in all_calls if c not in calls]
     if not budget.affordable(calls):
-        await _set_status(run_id, RunStatus.capped)
+        why = None
+        if retry_loops and calls:  # a survey run: say which stage did not fit
+            why = f"Stopped at the cap before the {calls[0].stage.value} stage."
+        await _set_status(run_id, RunStatus.capped, why)
         return None
     await _set_status(run_id, status)
     results = await asyncio.gather(*(_invoke(call) for call in calls))
@@ -329,14 +332,18 @@ async def _record(run_id: uuid.UUID, call: Call, **values: object) -> None:
 
 
 async def _save_files(run: CouncilRun, files: dict[str, str], *, survey: bool = False) -> None:
-    from app.routers.blobs import add_version  # local import: routers import this module
-
     if survey:  # exports of a survey run carry the "simulated respondents" line
         from app.council.survey import job, outputs
 
         for name, content in files.items():
             await job.save_artifact(run.id, name, content)
         files = {name: outputs.labelled(name, content) for name, content in files.items()}
+    await write_folder_files(run, files)
+
+
+async def write_folder_files(run: CouncilRun, files: dict[str, str]) -> None:
+    """The council's files, as they are, into the run's output folder."""
+    from app.routers.blobs import add_version  # local import: routers import this module
 
     async with SessionLocal() as db:
         folder_id = run.output_folder_id
@@ -365,12 +372,13 @@ async def _run(
     adapters: dict[str, LLMAdapter],
     survey_transport: httpx.AsyncBaseTransport | None = None,
     later_stages_only: bool = False,
+    stage_seat: tuple[str, LLMAdapter] | None = None,
 ) -> None:
     adapters = {str(seat): adapter for seat, adapter in adapters.items()}
     async with SessionLocal() as db:
         run = await db.get_one(CouncilRun, run_id)
     try:
-        for adapter in adapters.values():
+        for adapter in [*adapters.values(), *([stage_seat[1]] if stage_seat else [])]:
             seat_price(adapter)
     except UnknownModelPrice as exc:
         await _set_status(
@@ -402,22 +410,43 @@ async def _run(
         cost=run.cost_usd or Decimal(0),
         seat_tokens=seat_tokens,
     )
-    if later_stages_only:  # revision, contracts, architecture on a finished survey
-        from app.council.survey import job
-
-        await job.rerun_later_stages(run, adapters, budget)
+    if not survey:
+        await _council_stages(run, adapters, budget, run.brief)
         return
-    brief = run.brief
-    if survey:  # survey -> revision -> contracts; the stages below then use the revised plan
-        from app.council.survey import job  # local import: job imports this module
 
-        revised = await job.run_survey_stages(run, adapters, budget, survey_transport)
-        if revised is None:
-            return
-        brief = revised
+    from app.council.survey import job  # local import: job imports this module
 
+    # revision, contracts and architecture: the stage seat if one was chosen, else the writer
+    editor = stage_seat or (run.synth_provider, adapters[run.synth_provider])
+    if later_stages_only:  # a finished survey: no persona is asked
+        prepared = await job.prepare_rerun(run, editor, budget)
+    else:
+        prepared = await job.run_survey_stages(run, editor, budget, survey_transport)
+    if prepared is None:
+        return
+    plan, contract = prepared  # the stages below work from this plan
+    await _council_stages(
+        run, adapters, budget, plan, survey_seed=survey_seed, editor=editor, contract=contract
+    )
+
+
+async def _council_stages(
+    run: CouncilRun,
+    adapters: dict[str, LLMAdapter],
+    budget: Budget,
+    brief: str,
+    *,
+    survey_seed: int | None = None,
+    editor: tuple[str, LLMAdapter] | None = None,
+    contract: str | None = None,
+) -> None:
+    """Drafts, critiques, synthesis and the files. The same code for a plain run, a survey run
+    and a re-run. In a survey run (`editor` set) ARCHITECTURE.md comes last, from the
+    contract."""
+    run_id = run.id
+    survey = editor is not None
     # one model in several seats would answer alike, so each seat then samples differently
-    base_seed = survey_seed if survey else run.id.int % 2**31
+    base_seed = survey_seed if survey_seed is not None else run.id.int % 2**31
     order = {seat: i for i, seat in enumerate(adapters)}
 
     def varied(seat: str, stage: Stage) -> dict | None:
@@ -500,13 +529,16 @@ async def _run(
             run_id, RunStatus.failed, f"The synthesis output is missing {' and '.join(missing)}."
         )
         return
-    if survey:
+    if editor is not None:
+        from app.council.survey import job
+
         files.pop("ARCHITECTURE.md", None)
-        architecture, stopped = await job.write_architecture(run, adapters, budget, brief)
+        architecture, stopped = await job.write_architecture(run, editor, budget, brief, contract)
         if stopped:
             return
         if architecture:
             files["ARCHITECTURE.md"] = architecture
+        await job.record_plan(run_id, [n for n in prompts.ALLOWED_FILES if n in files], brief)
     await _save_files(run, files, survey=survey)
     await _set_status(run_id, RunStatus.done)
 
@@ -516,12 +548,20 @@ async def run_council(
     adapters: dict[str, LLMAdapter],
     survey_transport: httpx.AsyncBaseTransport | None = None,
     later_stages_only: bool = False,
+    stage_seat: tuple[str, LLMAdapter] | None = None,
 ) -> None:
+    from app.council.survey import job
+
     try:
-        await _run(run_id, adapters, survey_transport, later_stages_only)
+        await _run(run_id, adapters, survey_transport, later_stages_only, stage_seat)
     except Exception as exc:  # noqa: BLE001
         logger.error("council run %s crashed: %s", run_id, type(exc).__name__)
         await _set_status(run_id, RunStatus.failed, f"Internal error ({type(exc).__name__}).")
+    finally:  # also after a cancel: files that were not replaced must say so in the folder
+        try:
+            await job.publish_earlier(run_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("council run %s: marking files failed: %s", run_id, type(exc).__name__)
 
 
 def launch(
@@ -529,9 +569,10 @@ def launch(
     adapters: dict[str, LLMAdapter],
     survey_transport: httpx.AsyncBaseTransport | None = None,
     later_stages_only: bool = False,
+    stage_seat: tuple[str, LLMAdapter] | None = None,
 ) -> None:
     task = asyncio.create_task(
-        run_council(run_id, adapters, survey_transport, later_stages_only),
+        run_council(run_id, adapters, survey_transport, later_stages_only, stage_seat),
         name=f"council-{run_id}",
     )
     _tasks[run_id] = task

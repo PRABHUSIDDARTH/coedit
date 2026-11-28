@@ -6,6 +6,7 @@ count against the council's token and cost caps. Revision and contracts are coun
 synthesis seat: they are budgeted, recorded as steps and retried once.
 """
 
+import hashlib
 import json
 import logging
 import uuid
@@ -23,6 +24,9 @@ from app.db import SessionLocal
 from app.models import CouncilRun, RunStatus, Stage, SurveyAnswer, SurveyArtifact, SurveyRun
 
 logger = logging.getLogger(__name__)
+
+#: the seat that does revision, contracts and architecture: (seat id, adapter)
+Editor = tuple[str, LLMAdapter]
 
 #: one generation on the local server; calls queue behind each other, so it is scaled by
 #: the concurrency
@@ -50,30 +54,85 @@ async def _update(run_id: uuid.UUID, **values: object) -> None:
         await db.commit()
 
 
-async def clear_later_results(run_id: uuid.UUID) -> None:
-    """Before a re-run of the later stages: drop their results and files. Survey results stay."""
-    await _update(
-        run_id,
-        revised_plan=None,
-        changes=None,
-        rejected_changes=None,
-        contract_problems=None,
-        architecture_problems=None,
-    )
+#: never marked: the user's own plan, findings rebuilt on every pass, and the record itself
+_ALWAYS_CURRENT = ("original_plan.md", "findings.json", "provenance.json")
+#: the files that also go into the workspace folder
+FOLDER_FILES = ("AGENTS.md", "PRD.md", "ARCHITECTURE.md")
+
+
+async def artifacts(run_id: uuid.UUID) -> dict[str, str]:
+    async with SessionLocal() as db:
+        rows = await db.scalars(select(SurveyArtifact).where(SurveyArtifact.run_id == run_id))
+        return {a.name: a.content for a in rows}
+
+
+async def earlier_files(run_id: uuid.UUID) -> list[str]:
+    return sorted(n for n, c in (await artifacts(run_id)).items() if outputs.is_earlier(c))
+
+
+async def mark_files_earlier(run: CouncilRun) -> None:
+    """Before stages run again: keep every file they made, marked as coming from an earlier
+    plan. A stage that succeeds then replaces its files; whatever fails stays marked."""
+    async with SessionLocal() as db:
+        survey = await db.get_one(SurveyRun, run.id)
+        basis = (
+            "the original plan"
+            if survey.revised_plan in (None, run.brief)
+            else "an earlier revised plan"
+        )
+        rows = await db.scalars(select(SurveyArtifact).where(SurveyArtifact.run_id == run.id))
+        for row in rows:
+            if row.name not in _ALWAYS_CURRENT:
+                row.content = outputs.mark_earlier(row.name, row.content, basis)
+        await db.commit()
+
+
+async def record_plan(run_id: uuid.UUID, names: list[str], plan: str) -> None:
+    """provenance.json: for each file, the SHA-256 of the plan text its stage was given."""
+    stored = (await artifacts(run_id)).get("provenance.json")
+    files = json.loads(stored)["files"] if stored else {}
+    digest = hashlib.sha256(plan.strip().encode()).hexdigest()
+    files.update(dict.fromkeys(names, digest))
+    await save_artifact(run_id, "provenance.json", json.dumps({"files": files}))
+
+
+async def _drop_replaced_contracts(run_id: uuid.UUID, new: set[str]) -> None:
+    """After a fully valid contract set: old contract files it did not replace are removed."""
+    old = [
+        n
+        for n, content in (await artifacts(run_id)).items()
+        if (n == "openapi.yaml" or n.startswith("schemas/"))
+        and n not in new
+        and outputs.is_earlier(content)
+    ]
     async with SessionLocal() as db:
         await db.execute(
             delete(SurveyArtifact).where(
-                SurveyArtifact.run_id == run_id,
-                SurveyArtifact.name.in_(_LATER_FILES) | SurveyArtifact.name.like("schemas/%"),
+                SurveyArtifact.run_id == run_id, SurveyArtifact.name.in_(old)
             )
         )
         await db.commit()
 
 
-async def clear_results(run_id: uuid.UUID) -> None:
-    """Before a resume: drop what the later stages made. Stored answers are kept."""
+async def publish_earlier(run_id: uuid.UUID) -> None:
+    """When stages have ended: put the marked copy of each file that was not replaced into the
+    workspace folder, so the newest copy there says it is from an earlier plan."""
+    stale = {
+        n: c
+        for n, c in (await artifacts(run_id)).items()
+        if n in FOLDER_FILES and outputs.is_earlier(c)
+    }
+    if stale:
+        async with SessionLocal() as db:
+            run = await db.get_one(CouncilRun, run_id)
+        await pipeline.write_folder_files(run, stale)
+
+
+async def begin_survey_again(run: CouncilRun) -> None:
+    """Before a resume: keep the stored answers and mark the files; later results are recomputed."""
+    await mark_files_earlier(run)
     await _update(
-        run_id,
+        run.id,
         stats=None,
         findings=None,
         revised_plan=None,
@@ -82,12 +141,18 @@ async def clear_results(run_id: uuid.UUID) -> None:
         contract_problems=None,
         architecture_problems=None,
     )
-    async with SessionLocal() as db:
-        await db.execute(delete(SurveyArtifact).where(SurveyArtifact.run_id == run_id))
-        await db.commit()
 
 
-async def progress(run_id: uuid.UUID, total: int) -> dict[str, int]:
+async def progress(run_id: uuid.UUID, total: int, stats: dict | None) -> dict[str, int]:
+    """From the saved totals once the survey has been aggregated (they remain when answer rows
+    do not); while it is running, from the answers stored so far."""
+    if respondents := (stats or {}).get("respondents"):
+        return {
+            "total": respondents["requested"],
+            "valid": respondents["valid"],
+            "invalid": respondents["invalid"],
+            "remaining": respondents["unanswered"],
+        }
     async with SessionLocal() as db:
         rows = await db.execute(
             select(SurveyAnswer.status, func.count())
@@ -178,7 +243,7 @@ async def _ask_respondents(
 
 async def _council_call[T](
     run: CouncilRun,
-    adapters: dict[str, LLMAdapter],
+    editor: Editor,
     budget: "pipeline.Budget",
     stage: Stage,
     status: RunStatus,
@@ -192,7 +257,7 @@ async def _council_call[T](
     """Ask the synthesis seat, once more if the first reply has a `shortfall` ("" = good).
     Returns (parsed replies, last reason, stopped) - stopped means the run has already ended.
     A call that fails ends the run only when `fatal`; otherwise the caller reports it."""
-    seat = run.synth_provider
+    seat, adapter = editor
     parsed: list[T] = []
     reason, ask = "", user
     for _ in range(STAGE_ATTEMPTS):
@@ -200,7 +265,7 @@ async def _council_call[T](
             run.id,
             budget,
             status,
-            [budget.call(seat, adapters[seat], stage, system, ask)],
+            [budget.call(seat, adapter, stage, system, ask)],
             retry_loops=True,
         )
         if got is None:  # over a cap: _run_stage has set the status
@@ -246,18 +311,13 @@ def _contract_shortfall(contracts: outputs.Contracts) -> str:
 
 async def write_architecture(
     run: CouncilRun,
-    adapters: dict[str, LLMAdapter],
+    editor: Editor,
     budget: "pipeline.Budget",
     plan: str,
+    contract: str | None,
 ) -> tuple[str | None, bool]:
     """(ARCHITECTURE.md if it passed its checks, whether the run has already ended). It is
     written after the contracts, from the plan and the contract's endpoint list."""
-    async with SessionLocal() as db:
-        contract = await db.scalar(
-            select(SurveyArtifact.content).where(
-                SurveyArtifact.run_id == run.id, SurveyArtifact.name == "openapi.yaml"
-            )
-        )
 
     async def report(found: list[str]) -> None:
         await _update(run.id, architecture_problems={"ARCHITECTURE.md": found} if found else {})
@@ -271,7 +331,7 @@ async def write_architecture(
         return text, outputs.check_architecture(text, contract)
 
     attempts, reason, stopped = await _council_call(
-        run, adapters, budget, Stage.architecture, RunStatus.synthesizing,
+        run, editor, budget, Stage.architecture, RunStatus.synthesizing,
         prompts.ARCHITECTURE_SYSTEM,
         prompts.architecture_user(plan, outputs.openapi_endpoints(contract)),
         parse, lambda got: "; ".join(got[1]),
@@ -288,11 +348,12 @@ async def write_architecture(
 
 async def run_survey_stages(
     run: CouncilRun,
-    adapters: dict[str, LLMAdapter],
+    editor: Editor,
     budget: "pipeline.Budget",
     transport: httpx.AsyncBaseTransport | None = None,
-) -> str | None:
-    """The revised plan for the council's own stages, or None if the run has already ended."""
+) -> tuple[str, str | None] | None:
+    """(the plan for the council's own stages, this pass's OpenAPI file or None), or None if
+    the run has already ended."""
     async with SessionLocal() as db:
         survey = await db.get_one(SurveyRun, run.id)
     await save_artifact(run.id, "original_plan.md", run.brief)
@@ -312,22 +373,22 @@ async def run_survey_stages(
             f"No persona gave a valid answer ({stats['respondents']['invalid']} were dropped).",
         )
         return None
-    return await _revise_and_contract(run, adapters, budget, findings, stats["not_citable"])
+    return await _revise_and_contract(run, editor, budget, findings, stats["not_citable"])
 
 
 async def _revise_and_contract(
     run: CouncilRun,
-    adapters: dict[str, LLMAdapter],
+    editor: Editor,
     budget: "pipeline.Budget",
     findings: dict,
     not_citable: dict[str, dict],
-) -> str | None:
-    """Plan patches, then contracts. The plan for what follows, or None if the run has ended."""
+) -> tuple[str, str | None] | None:
+    """Plan patches, then contracts. (plan, OpenAPI file or None), or None if the run ended."""
     findings_json = json.dumps(findings, ensure_ascii=False)
     citable = aggregate.finding_ids(findings)
     blocked = {key: value["reason"] for key, value in not_citable.items()}
     revisions, reason, stopped = await _council_call(
-        run, adapters, budget, Stage.revision, RunStatus.revising,
+        run, editor, budget, Stage.revision, RunStatus.revising,
         prompts.REVISION_SYSTEM, prompts.revision_user(run.brief, findings_json),
         lambda text: outputs.parse_patches(text, run.brief, citable, blocked),
         _revision_shortfall, fatal=True,
@@ -360,8 +421,10 @@ async def _revise_and_contract(
         ),
     )
 
+    await record_plan(run.id, ["revised_plan.md", "changes.json"], revision.plan)
+
     attempts, reason, stopped = await _council_call(
-        run, adapters, budget, Stage.contracts, RunStatus.contracting,
+        run, editor, budget, Stage.contracts, RunStatus.contracting,
         prompts.CONTRACTS_SYSTEM, prompts.contracts_user(revision.plan),
         outputs.parse_contracts, _contract_shortfall,
     )  # fmt: skip
@@ -375,36 +438,38 @@ async def _revise_and_contract(
     )
     for name, content in best.files.items():
         await save_artifact(run.id, name, content)
+    await record_plan(run.id, list(best.files), revision.plan)
+    if best.ok:
+        await _drop_replaced_contracts(run.id, set(best.files))
     await _update(run.id, contract_problems=best.problems)
-    return revision.plan
+    # only a contract made in this pass may be used for the architecture
+    return revision.plan, best.files.get("openapi.yaml")
 
 
-async def rerun_later_stages(
-    run: CouncilRun, adapters: dict[str, LLMAdapter], budget: "pipeline.Budget"
-) -> None:
-    """Revision, contracts and architecture again on a finished survey. No persona is asked:
-    the findings are rebuilt from the stored statistics under the current rules. The files the
-    council's other stages made (AGENTS.md, PRD.md) are left as they were."""
+async def prepare_rerun(
+    run: CouncilRun, editor: Editor, budget: "pipeline.Budget"
+) -> tuple[str, str | None] | None:
+    """The start of a re-run on a finished survey: no persona is asked. The findings are
+    rebuilt from the stored statistics under the current rules, the earlier files are marked,
+    and revision and contracts run. The pipeline then does the council's own stages exactly as
+    in a first run. Returns what run_survey_stages returns."""
     async with SessionLocal() as db:
         survey = await db.get_one(SurveyRun, run.id)
     findings, not_citable = aggregate.findings_from_stats(
         survey.stats, get_settings().survey_min_cite_share
     )
     assigned = sorted(set(survey.stats["segments"]) & set(aggregate.ASSIGNED_ATTRIBUTES))
-    await clear_later_results(run.id)
+    await mark_files_earlier(run)
     await _update(
         run.id,
         findings=findings,
         stats=survey.stats | {"not_citable": not_citable, "assigned_attributes": assigned},
+        revised_plan=None,
+        changes=None,
+        rejected_changes=None,
+        contract_problems=None,
+        architecture_problems=None,
     )
     await save_artifact(run.id, "original_plan.md", run.brief)
     await save_artifact(run.id, "findings.json", json.dumps(findings))
-    plan = await _revise_and_contract(run, adapters, budget, findings, not_citable)
-    if plan is None:
-        return
-    architecture, stopped = await write_architecture(run, adapters, budget, plan)
-    if stopped:
-        return
-    if architecture:
-        await pipeline._save_files(run, {"ARCHITECTURE.md": architecture}, survey=True)
-    await pipeline._set_status(run.id, RunStatus.done)
+    return await _revise_and_contract(run, editor, budget, findings, not_citable)

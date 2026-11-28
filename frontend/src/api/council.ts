@@ -102,6 +102,8 @@ export interface RunRequest {
   cost_cap_usd: string;
   /** Run a founder survey first. Left out = the council runs on the brief as written. */
   survey?: { n: number; seed?: number };
+  /** Survey runs only: a seat for revision, contracts and architecture only; caps the run at $1. */
+  stage_seat?: string;
 }
 
 export function useCouncilConfig() {
@@ -248,6 +250,8 @@ export interface Survey {
   /** Null until the revision stage ran; false when no patch applied. */
   survey_changed_plan: boolean | null;
   can_rerun: boolean;
+  /** Files a later pass did not replace; each is marked in its header. */
+  earlier_files: string[];
   contracts_ok: boolean | null;
   contract_problems: Record<string, string[]> | null;
   architecture_ok: boolean | null;
@@ -282,8 +286,8 @@ export function useSurveyArtifacts(workspaceId: string, runId: string, status: R
 export function useSurveyAction(workspaceId: string, runId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (action: { kind: "cancel" } | { kind: "resume" | "rerun"; seats: SeatRequest[] }): Promise<unknown> =>
-      api(`${surveyPath(workspaceId, runId)}/${action.kind}`, { method: "POST", body: action.kind === "cancel" ? undefined : { seats: action.seats } }),
+    mutationFn: (action: { kind: "cancel" } | { kind: "resume" | "rerun"; seats: SeatRequest[]; stageSeat: string }): Promise<unknown> =>
+      api(`${surveyPath(workspaceId, runId)}/${action.kind}`, { method: "POST", body: action.kind === "cancel" ? undefined : { seats: action.seats, stage_seat: action.stageSeat || null } }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["run", runId] });
       void qc.invalidateQueries({ queryKey: ["runs", workspaceId] });
