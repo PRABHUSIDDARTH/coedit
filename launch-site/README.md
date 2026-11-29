@@ -1,6 +1,6 @@
 # Coedit launch site
 
-A single-page, dark-only launch site for **Coedit** (early preview): realtime collaborative docs, sheets and canvas, an AI council, and docLM. It is a standalone Vite + React + TypeScript static build. It shares no code with the Coedit app repository.
+A single-page, dark-only launch site for **Coedit** (early preview): realtime collaborative docs and sheets, a single-user canvas, an AI council, and docLM. It is a standalone Vite + React + TypeScript static build. It shares no code with the Coedit app repository.
 
 ## Run, build, deploy
 
@@ -10,10 +10,10 @@ A single-page, dark-only launch site for **Coedit** (early preview): realtime co
 | Dev | `pnpm dev` | http://localhost:3000 |
 | Build | `pnpm build` | Runs `tsc --noEmit` and then `vite build`, writing to `dist/` |
 | Preview build | `pnpm preview` | http://localhost:4173 |
-| Re-export glass fallbacks | `python3 scripts/render_mark.py` | Needs `pnpm dev` running and Playwright with Chromium. Writes `public/img/mark{,@2x}.{png,webp}` and `evidence/svg-vs-3d.png` |
+| Re-export glass fallbacks | `python3 scripts/render_mark.py` | Needs `pnpm dev` running and Playwright with Chromium. Writes `public/img/mark{,@2x}.{png,webp}` and `evidence/svg-vs-3d.png` (`evidence/` is not committed) |
 | Re-run acceptance evidence | `python3 scripts/evidence.py` | Needs `pnpm preview` running. Writes screenshots, overflow and network audit to `evidence/` |
 
-**Deploy.** `dist/` is a fully static folder with no server, environment variables or secrets. Upload it to any static host (Netlify, Vercel static, Cloudflare Pages, S3 + CloudFront, GitHub Pages). It is a single route, so no rewrites are needed. It has **not** been deployed anywhere public yet. That waits for approval.
+**Deploy.** `dist/` is a fully static folder with no server, environment variables or secrets. The Vercel project serves the repository's `website/` folder with no build step, so publishing means building here, copying the output into `website/` (keeping its `README.md` and `vercel.json`) and merging to `main`. See `website/README.md`.
 
 ## Pinned versions
 
@@ -54,29 +54,15 @@ The hero upgrades to the R3F scene only after `load` plus idle, on a desktop wit
 
 **Product screens.** No real app screenshots were supplied, so every product screen is a clean schematic UI render labelled "Schematic render" (`src/ui/Screens.tsx`). To use real screenshots, replace the matching component with an `<img>`.
 
-## Acceptance
+## Checks
 
-| # | Criterion | Result | Evidence |
-|---|---|---|---|
-| 1 | Build passes; 390 and 1440 screenshots of every section | **Pass** | `pnpm build` (tsc strict + vite). `evidence/1440-*.png`, `evidence/390-*.png` (top, zoom, pan, workspace, focus, mark, playground, limits, final) |
-| 2 | Reduced-motion and mobile fallbacks | **Pass** | `evidence/rm-1440-*.png` (reduced motion: no Lenis, pin, scrub, SplitText, iris or WebGL; static layout). `evidence/390-*.png` (no pin; pan is a scroll-snap row; zoom is a fade with static callouts; mark is a static image with tap-to-load) |
-| 3 | Overflow = 0 at 360/390/768/1440 | **Pass** | `evidence/report.json` → `overflow`: scrollWidth − clientWidth = 0 at every width, with and without reduced motion, sampled throughout the scroll. `html, body { overflow-x: clip }` is set as a guard, and `bodyScrollWidth` is also reported |
-| 4 | Claims mapped to FACTS | **Pass** | Table below. Unmapped phrases were removed or rewritten during review ("cell-level presence", "one live document model", "built by one developer", "the mark is the product") |
-| 5 | Lighthouse and bundle sizes | **Pass (mobile)** | `evidence/lighthouse/mobile.report.html`: **Performance 94, Accessibility 100**, Best Practices 96, SEO 92, LCP 2.7 s, CLS 0, TBT 0 ms. Desktop (`desktop.report.html`): Accessibility 100, Performance 64. Desktop TBT comes from the hero's R3F upgrade running on SwiftShader software WebGL in the headless sandbox, not representative of a real GPU (mobile never loads WebGL in the hero). Bundles in the table below |
-| 6 | No secrets; no runtime network calls except links | **Pass** | `evidence/report.json` → `requests_offorigin: []`. Fonts, images and the environment are all local. No env vars or keys exist in the project |
-| 7 | SVG vs orthographic 3D; glass on dark; fps; fallback use | **Pass / not measured (fps)** | `evidence/svg-vs-3d.png` shows the SVG, the ortho front view and the overlay: the same crescents, 40-unit thickness, round caps and 24-unit offset. Glass look: `evidence/1440-mark.png`, `evidence/1440-top.png`. Fallback: `evidence/rm-1440-mark.png`, `evidence/390-mark.png`. **fps:** this sandbox only has software WebGL (SwiftShader), so a ≥50 fps measurement on a mid-range laptop could not be made here and is **not claimed**. The scene is built for it (single mesh, DPR ≤ 2, no HDR, paused offscreen). Check with Chrome DevTools → Rendering → FPS meter on target hardware |
+Checked in headless Chrome against a local preview on 2026-11-29. Not tested on mid-range hardware.
 
-### Bundle sizes (gzipped, `pnpm build`)
-
-| | Size |
-|---|---|
-| **Initial JS (after lazy loading)** | **74.1 KB** (`index-*.js`) + CSS 7.2 KB. Target was < 150 KB |
-| All JS if loaded eagerly (before lazy loading) | ≈ 488 KB |
-| Lazy: MarkScene (three + R3F + drei) | 277.5 KB |
-| Lazy: Workspace (Motion) / Motion `animate` for nav | 32.1 KB / 27.1 KB |
-| Lazy: gsap / ScrollTrigger / SplitText | 27.6 / 17.6 / 3.4 KB |
-| Lazy: Anime.js / Lenis | 12.0 / 6.1 KB |
-| Lazy: section chunks (Zoom, Pan, Focus, Playground, Limits, Final, Screens) | 0.5–2 KB each |
+- No horizontal overflow at 360, 390, 768 and 1440 px.
+- 768 px and below, and reduced motion: no pinning, no WebGL context, no three.js request; the mark is a static image.
+- No requests to other hosts.
+- Mark geometry: the orthographic front view matches the filled outline of `coedit-symbol.svg` (40-unit crescents, 20-unit round caps, 24-unit offset). The SVG's 3-unit grey stroke is not reproduced.
+- Initial JavaScript 74 kB gzip; the three.js scene (278 kB gzip) is a separate chunk.
 
 ## Claims mapped to facts
 
@@ -86,20 +72,20 @@ Every sentence and number in the copy maps to a FACT, as an explicit visual labe
 |---|---|
 | "early preview" (nav, footer); "Early preview · not publicly available" (hero); "Coedit is an early preview and is not publicly available." (limits); "Coedit is an early preview, not publicly available." (final) | Status: early preview, not publicly available |
 | "Write together. Decide with a council." (hero) | Multi-user editing; AI council |
-| "Realtime collaborative docs, sheets and canvas, with an AI council whose seats draft and compare answers." (hero) | Realtime collaborative docs/sheets/canvas; council seats draft and compare |
+| "Realtime collaborative docs and sheets, a single-user canvas, and an AI council whose seats draft, critique and synthesise." (hero) | Docs and sheets sync live; the canvas is single-user; council seats draft, critique and synthesise |
 | "One document. Every mind in it." (zoom) | Multi-user editing with live sync |
-| "Scroll into the editor: presence, suggestions you accept or reject, comments and the council, in one place." (zoom) | Multi-user editing; Fix mistakes accept/reject; comments; AI council |
+| "Scroll into a schematic of the editor: presence, suggestions you accept or reject, and comments." (zoom) | Multi-user editing; Fix mistakes accept/reject; comments in docs |
 | Callouts "Live cursors and presence", "Fix mistakes panel", "Inline comments", "AI council" (zoom) | Labels specified by the brief; multi-user live sync; Fix mistakes; comments; council |
-| "Six surfaces, one session." (pan) | The six surfaces shown: Docs, Sheets, Canvas, Council, Founder survey, Fix mistakes |
+| "Six surfaces, one workspace." (pan) | The six surfaces shown: Docs, Sheets, Canvas, Council, Founder survey, Fix mistakes |
 | "docs · multi-user editing, live sync, comments" | Multi-user editing with live sync; comments |
-| "sheets · realtime, multi-user, live sync"; "canvas · shared board, multi-user, live sync" | Realtime collaborative sheets/canvas; live sync |
-| "council · seats draft and compare; may share one model"; "Seats may share one underlying model unless configured otherwise" | Council seats draft and compare; all seats may share one underlying model unless configured |
+| "sheets · realtime, multi-user, live sync"; "canvas · single-user drawing board" | Sheets sync live; the canvas is single-user |
+| "council · draft, critique, synthesise; seats may share one model"; "Seats may share one underlying model unless configured otherwise" | Council seats draft, critique and synthesise; all seats may share one underlying model unless configured |
 | "Simulated respondents - hypotheses to test, not market evidence" (pan, focus, limits) | Required founder-survey label |
-| "Hypotheses", "Plan revision · patches", "verified", "Contracts · OpenAPI + schemas", "Architecture"; "simulated respondents → hypotheses → patch-based plan revision (verified patches) → contracts (OpenAPI + schemas) → architecture" | Founder survey pipeline |
+| "Hypotheses", "Plan revision · patches", "applied by code", "Contracts · OpenAPI + schemas", "Architecture"; "simulated respondents → hypotheses → patch-based plan revision (patches applied by code) → contracts (OpenAPI + schemas) → architecture" | Founder survey pipeline |
 | "suggest_edits · max 4,000 chars"; "strict JSON edits"; "accept → normal edit path → live sync"; "docLM · suggest_edits · accept or reject" | docLM: one task suggest_edits, strict JSON, 4,000 character cap; accept/reject; accepted edits use the normal edit path and sync |
-| "Three editors. All of them live." / "Switch surfaces without switching tools. Everyone sees the same state, as it changes." (workspace) | Docs/sheets/canvas in one workspace; realtime live sync |
-| "Several seats draft. You compare." / "The AI council runs several model seats on the same question and lays their drafts side by side. All seats may share one underlying model unless you configure different ones." | AI council FACT, including the shared-model caveat |
-| "docLM · frozen 150-document set, human-written text" | Frozen 150-document set built from human-written text |
+| "Three editors. Two are live." / "Switch surfaces without switching tools. In docs and sheets, everyone sees the same state as it changes. The canvas is single-user." (workspace) | Docs and sheets sync live; the canvas is single-user |
+| "Several seats draft. One synthesis." / "With your own API key, the model seats you pick write drafts, critique each other with scored reviews, and synthesise one handoff pack..." | AI council, including the shared-model caveat |
+| "docLM · frozen 150-document set · human text with errors added by code" | docLM model card: the frozen set is human text with errors injected by code; it does not measure errors people actually make |
 | **0.107 → 0.758** (count-up) "score, base → docLM v2" | Score 0.107 (base) to 0.758 (docLM v2) |
 | **0.530** "unseen error types · gain not statistically significant", shown beside the headline at the same visual weight | Unseen error types 0.530 (not significant) |
 | 0.830 "seen error types" | Seen error types 0.830 |
@@ -113,17 +99,16 @@ Every sentence and number in the copy maps to a FACT, as an explicit visual labe
 | "static render · 3D disabled for reduced motion or no WebGL" | Describes fallback behaviour |
 | "Same reveal. Four engines." / "One card reveal with an expo ease, written four ways. Replay each and read the exact code that runs." | Describes the Playground; snippets are imported with `?raw` from `src/playground/*`, the same files that run |
 | "What it is today. What it is not yet." / "Here is the honest line." | Section framing |
-| "Realtime docs, sheets and canvas" / "Multi-user editing with live sync, and comments." | Realtime collaborative docs/sheets/canvas; live sync; comments |
-| "An AI council" / "Several model seats draft and compare answers. All seats may share one underlying model unless you configure different ones." | AI council with caveat |
-| "One task: suggest_edits" / "A 3.8B-parameter open model (Phi-4-mini base, MIT) with a small LoRA adapter, returning strict JSON edits. Fix mistakes shows suggestions you accept or reject; accepted edits go through the normal edit path, so they sync in realtime. Up to 4,000 characters per request." | docLM FACT ("open" refers to the MIT-licensed base) |
+| "Realtime docs and sheets" / "Multi-user editing with live sync, and comments in docs. The canvas is single-user." | Docs and sheets sync live; comments in docs; the canvas is single-user |
+| "An AI council" / "Model seats draft, critique each other and synthesise one handoff pack. All seats may share one underlying model unless you configure different ones." | AI council with caveat |
+| "One task: suggest_edits" / "An open base model (Phi-4-mini, MIT licence) with a small LoRA adapter, returning strict JSON edits..." Up to 4,000 characters per request. | docLM model card; the Fix mistakes limit of 4,000 characters. These features are not yet on `main` |
 | "Not a general writing model" / "On the separate held-out multi-task set docLM did not improve: 0.591 vs base 0.597. That is why it is used only for suggest_edits." | Held-out multi-task 0.591 vs 0.597 (required in Honest Limits) |
 | "Unseen error types" / "0.530 on unseen error types, and that gain is not statistically significant. Spurious edits on clean text are 11.1% (base 97.8%), not zero." | Unseen 0.530 not significant; spurious 11.1% vs 97.8% |
 | "Founder survey is simulated" | Founder survey uses simulated respondents |
-| "Planned · not built": "Proofread task", "Google Drive connect", "PDF filling" | Planned items, labelled as planned |
 | "Two minds. One document." (final) | Multi-user editing of one document |
 | "The code and the rest of the work are one click away." (final) | The GitHub and Portfolio links |
 | "Built by PrabhuSiddarth" (footer) | Required footer |
-| Meta title "Coedit: write together, decide with a council"; description "Coedit is an early preview of realtime collaborative docs, sheets and canvas, with an AI council and docLM, a small model fine-tuned for one task: suggesting edits." | Status; product FACTS; docLM one task |
+| Meta title "Coedit: write together, decide with a council"; description "Coedit is an early preview: realtime collaborative docs and sheets, a single-user canvas, an AI council, and docLM, a small model fine-tuned for one task: suggesting edits." | Status; product facts; docLM one task |
 
 Phrases that are deliberately absent: "available now", "launch day", any date, signup, waitlist, Buy and Download.
 
@@ -147,5 +132,4 @@ src/lib/*               env detection, gsap/lenis loader, LazySection
 src/playground/*        the four reveal implementations (also shown as code)
 public/                 fonts, glass fallbacks, coedit-symbol.svg
 scripts/                fallback renderer and evidence runner
-evidence/               screenshots, report.json, svg-vs-3d.png, lighthouse/
 ```

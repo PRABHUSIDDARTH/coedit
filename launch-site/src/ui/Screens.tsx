@@ -169,7 +169,6 @@ export function CanvasScreen() {
         <Bar w="70%" />
       </span>
       <Cursor x="62%" y="30%" label="you" tone="a" />
-      <Cursor x="30%" y="78%" label="collaborator" tone="b" />
     </Frame>
   );
 }
@@ -178,7 +177,7 @@ export function CouncilScreen() {
   return (
     <Frame title="decision · Council" kind="AI council" className="scr-council">
       <div className="cn-prompt">
-        <span className="mono">Question</span>
+        <span className="mono">Brief</span>
         <Bar w="58%" />
       </div>
       <div className="cn-seats">
@@ -194,7 +193,7 @@ export function CouncilScreen() {
         ))}
       </div>
       <div className="cn-compare">
-        <span className="mono">Compare drafts</span>
+        <span className="mono">Critique · synthesise</span>
         <span className="cn-note mono">Seats may share one underlying model unless configured otherwise</span>
       </div>
     </Frame>
@@ -217,7 +216,7 @@ export function SurveyScreen() {
             <span className="mono sv-h">{c.h}</span>
             {Array.from({ length: c.n }).map((_, i) => (
               <span key={i} className="sv-card">
-                {c.check ? <span className="sv-check mono">verified</span> : null}
+                {c.check ? <span className="sv-check mono">applied by code</span> : null}
                 <Bar w={`${60 + ((i * 17) % 30)}%`} />
                 <Bar w={`${35 + ((i * 23) % 30)}%`} />
               </span>

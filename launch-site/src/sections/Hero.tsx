@@ -134,7 +134,7 @@ export function Hero() {
           </h1>
           <div className="hero-x">
             <p className="hero-fade hero-sub">
-              Realtime collaborative docs, sheets and canvas, with an AI council whose seats draft and compare answers.
+              Realtime collaborative docs and sheets, a single-user canvas, and an AI council whose seats draft, critique and synthesise.
             </p>
           </div>
           <div className="hero-x">

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { animate, type JSAnimation } from "animejs";
+import { animate, createDraggable, type JSAnimation } from "animejs";
 import { reducedMotion } from "../lib/env";
 import { SectionHead } from "../ui/Primitives";
 import { SIMULATED_LABEL, SurveyScreen } from "../ui/Screens";
@@ -39,7 +39,6 @@ export default function Focus() {
   const state = useRef({ v: 0.15 });
   const anim = useRef<JSAnimation | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const drag = useRef<{ a: number; v: number } | null>(null);
 
   const setTo = useCallback((v: number, immediate = false) => {
     const nv = Math.min(1, Math.max(0, v));
@@ -65,6 +64,49 @@ export default function Focus() {
     [],
   );
 
+  // Drag around the ring with Anime.js Draggable. It drags a plain object, so the SVG itself never
+  // moves; x and y are the distance dragged, which added to the starting point gives the angle.
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const angleAt = (px: number, py: number) => {
+      const r = svg.getBoundingClientRect();
+      return Math.atan2(py - (r.top + r.height / 2), px - (r.left + r.width / 2));
+    };
+    const start = { x: 0, y: 0, dx: 0, dy: 0, angle: 0, v: 0 };
+    // Draggable reports distances only, so note where the pointer went down (capture: runs first).
+    const down = (e: PointerEvent) => {
+      Object.assign(start, { x: e.clientX, y: e.clientY, angle: angleAt(e.clientX, e.clientY), v: state.current.v });
+    };
+    svg.addEventListener("pointerdown", down, true);
+    const draggable = createDraggable(
+      { x: 0, y: 0 },
+      {
+        trigger: svg,
+        container: [-100000, 100000, 100000, -100000],
+        onGrab: (self) => {
+          anim.current?.pause();
+          // Draggable keeps its position between drags and has read it before this runs, so remember it.
+          start.dx = self.x;
+          start.dy = self.y;
+        },
+        onDrag: (self) => {
+          const angle = angleAt(start.x + self.x - start.dx, start.y + self.y - start.dy);
+          let da = angle - start.angle;
+          if (da > Math.PI) da -= Math.PI * 2;
+          if (da < -Math.PI) da += Math.PI * 2;
+          start.angle = angle;
+          start.v = Math.min(1, Math.max(0, start.v + da / (Math.PI * 1.2)));
+          setTo(start.v, true);
+        },
+      },
+    );
+    return () => {
+      svg.removeEventListener("pointerdown", down, true);
+      draggable.revert();
+    };
+  }, [setTo]);
+
   // Open the iris once when the section enters (Anime.js), unless reduced motion.
   useEffect(() => {
     const el = svgRef.current;
@@ -81,11 +123,6 @@ export default function Focus() {
     io.observe(el);
     return () => io.disconnect();
   }, [setTo]);
-
-  const angleAt = (e: React.PointerEvent) => {
-    const r = svgRef.current!.getBoundingClientRect();
-    return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2));
-  };
 
   const blur = (1 - shown) * 14;
   const paths = blades(shown);
@@ -118,21 +155,6 @@ export default function Focus() {
               else return;
               e.preventDefault();
             }}
-            onPointerDown={(e) => {
-              (e.currentTarget as Element).setPointerCapture(e.pointerId);
-              drag.current = { a: angleAt(e), v: target };
-            }}
-            onPointerMove={(e) => {
-              if (!drag.current) return;
-              let da = angleAt(e) - drag.current.a;
-              if (da > Math.PI) da -= Math.PI * 2;
-              if (da < -Math.PI) da += Math.PI * 2;
-              const nv = drag.current.v + da / (Math.PI * 1.2);
-              drag.current = { a: angleAt(e), v: Math.min(1, Math.max(0, nv)) };
-              setTo(drag.current.v, true);
-            }}
-            onPointerUp={() => (drag.current = null)}
-            onPointerCancel={() => (drag.current = null)}
           >
             <defs>
               <clipPath id="ap-clip">
@@ -173,7 +195,7 @@ export default function Focus() {
         </figure>
       </div>
       <p className="focus-flow mono">
-        simulated respondents → hypotheses → patch-based plan revision (verified patches) → contracts (OpenAPI + schemas) → architecture
+        simulated respondents → hypotheses → patch-based plan revision (patches applied by code) → contracts (OpenAPI + schemas) → architecture
       </p>
     </section>
   );

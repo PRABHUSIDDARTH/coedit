@@ -22,6 +22,9 @@ export default function MarkScene({ mode, active = true, onReady, dragTarget }: 
   return (
     <Canvas
       className="mark-canvas"
+      // Measure layout size, not the on-screen box: the hero exit scales this canvas, and measuring
+      // the scaled box made it shrink inside its panel and show a doubled frame.
+      resize={{ offsetSize: true }}
       frameloop={active ? "always" : "never"}
       dpr={[1, 2]}
       gl={{ antialias: true, alpha: transparent, powerPreference: "high-performance", preserveDrawingBuffer: transparent }}
@@ -286,7 +289,7 @@ function drawBackdrop(c: HTMLCanvasElement, w: number, h: number, compact: boole
   ctx.textAlign = "left";
   (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = "0px";
   ctx.fillStyle = "rgba(237,237,234,0.55)";
-  ctx.fillText("launch-notes  ·  2 editing", u * 2.4, u * 2.8);
+  ctx.fillText("launch-notes", u * 2.4, u * 2.8);
   ctx.fillStyle = "#ff5a1f";
   ctx.beginPath();
   ctx.arc(w - u * 3, u * 2.8, u * 0.45, 0, Math.PI * 2);

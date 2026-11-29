@@ -70,7 +70,7 @@ export default function Zoom() {
       <div className="zoom-inner">
         <div className="zoom-head">
           <SectionHead index="03" tag="GSAP ScrollTrigger" title={<span id="zoom-title">One document. Every mind in it.</span>}>
-            Scroll into the editor: presence, suggestions you accept or reject, comments and the council, in one place.
+            Scroll into a schematic of the editor: presence, suggestions you accept or reject, and comments.
           </SectionHead>
         </div>
         <div className="zoom-stage">

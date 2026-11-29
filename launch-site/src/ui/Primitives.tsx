@@ -111,8 +111,6 @@ export function WordmarkPanel({ compact = false }: { compact?: boolean }) {
     <div className={`wm-panel${compact ? " wm-compact" : ""}`} aria-hidden="true">
       <div className="wm-ui wm-ui-top mono">
         <span>launch-notes</span>
-        <span className="wm-dot" />
-        <span>2 editing</span>
       </div>
       <div className="wm-word">Coedit</div>
       <div className="wm-ui wm-ui-bottom">

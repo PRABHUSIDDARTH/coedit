@@ -19,8 +19,8 @@ export default function Workspace() {
 
   return (
     <section className="ws sec" aria-labelledby="ws-title">
-      <SectionHead index="05" tag="Motion" title={<span id="ws-title">Three editors. All of them live.</span>}>
-        Switch surfaces without switching tools. Everyone sees the same state, as it changes.
+      <SectionHead index="05" tag="Motion" title={<span id="ws-title">Three editors. Two are live.</span>}>
+        Switch surfaces without switching tools. In docs and sheets, everyone sees the same state as it changes. The canvas is single-user.
       </SectionHead>
 
       <div className="ws-bento">
@@ -70,7 +70,7 @@ export default function Workspace() {
         <Spotlight />
 
         <div className="card ws-metrics">
-          <span className="mono card-k">docLM · frozen 150-document set, human-written text</span>
+          <span className="mono card-k">docLM · frozen 150-document set · human text with errors added by code</span>
           <div className="metric-hero">
             <div className="mh-main">
               <span className="mono mh-k">score, base → docLM v2</span>
@@ -136,10 +136,10 @@ function Spotlight() {
     >
       <motion.div className="spot-light" style={{ background: bg }} aria-hidden="true" />
       <span className="mono card-k">council</span>
-      <h3 className="spot-h">Several seats draft. You compare.</h3>
+      <h3 className="spot-h">Several seats draft. One synthesis.</h3>
       <p className="spot-p">
-        The AI council runs several model seats on the same question and lays their drafts side by side. All seats may share one underlying model unless you
-        configure different ones.
+        With your own API key, the model seats you pick write drafts, critique each other with scored reviews, and synthesise one handoff pack. All seats may
+        share one underlying model unless you configure different ones.
       </p>
     </div>
   );
@@ -161,8 +161,9 @@ function MagneticCTA() {
       onPointerMove={(e) => {
         if (rm || e.pointerType !== "mouse") return;
         const r = ref.current!.getBoundingClientRect();
-        x.set((e.clientX - (r.left + r.width / 2)) * 0.4);
-        y.set((e.clientY - (r.top + r.height / 2)) * 0.4);
+        const pull = (d: number, max: number) => Math.max(-max, Math.min(max, d * 0.4));
+        x.set(pull(e.clientX - (r.left + r.width / 2), 12));
+        y.set(pull(e.clientY - (r.top + r.height / 2), 8));
       }}
       onPointerLeave={() => {
         x.set(0);

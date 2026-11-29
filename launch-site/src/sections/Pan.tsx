@@ -7,8 +7,8 @@ import { CanvasScreen, CouncilScreen, DocsScreen, FixScreen, SheetScreen, SIMULA
 const ITEMS: { name: string; caption: string; C: ComponentType }[] = [
   { name: "Docs", caption: "docs · multi-user editing, live sync, comments", C: DocsScreen },
   { name: "Sheets", caption: "sheets · realtime, multi-user, live sync", C: SheetScreen },
-  { name: "Canvas", caption: "canvas · shared board, multi-user, live sync", C: CanvasScreen },
-  { name: "Council", caption: "council · seats draft and compare; may share one model", C: CouncilScreen },
+  { name: "Canvas", caption: "canvas · single-user drawing board", C: CanvasScreen },
+  { name: "Council", caption: "council · draft, critique, synthesise; seats may share one model", C: CouncilScreen },
   { name: "Founder survey", caption: SIMULATED_LABEL, C: SurveyScreen },
   { name: "Fix mistakes", caption: "docLM · suggest_edits · accept or reject", C: FixScreen },
 ];
@@ -55,7 +55,7 @@ export default function Pan() {
     <section ref={root} className="pan sec" aria-labelledby="pan-title">
       <div className="pan-layout">
         <div className="pan-master">
-          <SectionHead index="04" tag="GSAP ScrollTrigger · pin" title={<span id="pan-title">Six surfaces, one session.</span>} />
+          <SectionHead index="04" tag="GSAP ScrollTrigger · pin" title={<span id="pan-title">Six surfaces, one workspace.</span>} />
           <ol className="pan-list" aria-label="Screens">
             {ITEMS.map((it, i) => (
               <li key={it.name} className={i === activeIdx ? "on" : ""}>

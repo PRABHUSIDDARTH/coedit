@@ -9,19 +9,19 @@ export default function Limits() {
       <div className="lim-bento">
         <div className="card lim-today lim-a">
           <span className="mono card-k">today</span>
-          <h3>Realtime docs, sheets and canvas</h3>
-          <p>Multi-user editing with live sync, and comments.</p>
+          <h3>Realtime docs and sheets</h3>
+          <p>Multi-user editing with live sync, and comments in docs. The canvas is single-user.</p>
         </div>
         <div className="card lim-today lim-b">
           <span className="mono card-k">today</span>
           <h3>An AI council</h3>
-          <p>Several model seats draft and compare answers. All seats may share one underlying model unless you configure different ones.</p>
+          <p>Model seats draft, critique each other and synthesise one handoff pack. All seats may share one underlying model unless you configure different ones.</p>
         </div>
         <div className="card lim-today lim-c">
           <span className="mono card-k">today · docLM</span>
           <h3>One task: suggest_edits</h3>
           <p>
-            A 3.8B-parameter open model (Phi-4-mini base, MIT) with a small LoRA adapter, returning strict JSON edits. Fix mistakes shows suggestions you
+            An open base model (Phi-4-mini, MIT licence) with a small LoRA adapter, returning strict JSON edits. Fix mistakes shows suggestions you
             accept or reject; accepted edits go through the normal edit path, so they sync in realtime. Up to 4,000 characters per request.
           </p>
         </div>
@@ -45,20 +45,6 @@ export default function Limits() {
           <span className="mono card-k">not yet</span>
           <h3>Founder survey is simulated</h3>
           <p>Simulated respondents - hypotheses to test, not market evidence.</p>
-        </div>
-        <div className="card lim-plan lim-g">
-          <span className="mono card-k">planned · not built</span>
-          <ul className="plan-list">
-            <li>
-              <span className="mono plan-tag">planned</span> Proofread task
-            </li>
-            <li>
-              <span className="mono plan-tag">planned</span> Google Drive connect
-            </li>
-            <li>
-              <span className="mono plan-tag">planned</span> PDF filling
-            </li>
-          </ul>
         </div>
       </div>
     </section>

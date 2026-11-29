@@ -4,11 +4,11 @@ import { MarkPicture, Tag, WordmarkPanel } from "../ui/Primitives";
 
 const MarkScene = lazy(() => import("../three/MarkScene"));
 
-type Gate = "auto" | "tap" | "never";
+type Gate = "auto" | "never";
 
 function gate(): Gate {
-  if (reducedMotion() || !hasWebGL()) return "never";
-  if (isMobile()) return "tap";
+  // Size is checked before WebGL, so small screens never create a context, not even as a probe.
+  if (reducedMotion() || isMobile() || !hasWebGL()) return "never";
   return "auto";
 }
 
@@ -41,6 +41,8 @@ export default function MarkSection() {
   }, [mode]);
 
   const interactive = load && ready;
+  const live = mode === "auto";
+  const callouts = live ? CALLOUTS : CALLOUTS.filter((c) => c.t !== "Drag to rotate");
 
   return (
     <section ref={root} className="mark sec-full" aria-labelledby="mark-title">
@@ -70,26 +72,23 @@ export default function MarkSection() {
             </div>
           </Suspense>
         ) : null}
-        <svg className="mark-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          {CALLOUTS.map((c) => (
-            <g key={c.t}>
-              <line x1={c.x} y1={c.y} x2={c.ax} y2={c.ay} vectorEffect="non-scaling-stroke" />
-              <circle cx={c.ax} cy={c.ay} r={0.5} />
-            </g>
-          ))}
-        </svg>
-        {CALLOUTS.map((c) => (
+        {live ? (
+          <svg className="mark-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {callouts.map((c) => (
+              <g key={c.t}>
+                <line x1={c.x} y1={c.y} x2={c.ax} y2={c.ay} vectorEffect="non-scaling-stroke" />
+                <circle cx={c.ax} cy={c.ay} r={0.5} />
+              </g>
+            ))}
+          </svg>
+        ) : null}
+        {callouts.map((c) => (
           <span key={c.t} className={`mark-call mono${c.end ? " end" : ""}`} style={{ left: `${c.x}%`, top: `${c.y}%` }}>
             {c.t}
           </span>
         ))}
-        {mode === "tap" && !load ? (
-          <button type="button" className="pill pill-ghost pill-md mark-tap" onClick={() => setLoad(true)}>
-            Tap to load the 3D mark
-          </button>
-        ) : null}
         {load && !ready ? <span className="mark-loading mono" role="status">loading 3D scene…</span> : null}
-        {mode === "never" ? <span className="mark-note mono">static render · 3D disabled for reduced motion or no WebGL</span> : null}
+        {mode === "never" ? <span className="mark-note mono">static image · 3D is off on small screens, with reduced motion or without WebGL</span> : null}
       </div>
     </section>
   );

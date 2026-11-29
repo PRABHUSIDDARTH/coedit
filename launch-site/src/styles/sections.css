@@ -1293,13 +1293,6 @@
 .mark-call.end {
   transform: translate(-100%, -50%);
 }
-.mark-tap {
-  position: absolute;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  background: rgba(11, 11, 12, 0.85);
-}
 .mark-loading,
 .mark-note {
   position: absolute;
@@ -1340,6 +1333,9 @@
     white-space: normal;
     text-align: center;
     width: calc(100% - 32px);
+    padding: 8px 10px;
+    border-radius: 12px;
+    background: rgba(11, 11, 12, 0.92);
   }
 }
 
@@ -1454,10 +1450,7 @@
   grid-column: span 5;
 }
 .lim-f {
-  grid-column: span 6;
-}
-.lim-g {
-  grid-column: span 6;
+  grid-column: 1 / -1;
 }
 .lim-not {
   background: var(--bg);
@@ -1466,28 +1459,6 @@
 }
 .lim-not .card-k {
   color: var(--accent);
-}
-.plan-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 10px;
-  font-size: 20px;
-  letter-spacing: -0.02em;
-}
-.plan-list li {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
-.plan-tag {
-  font-size: 11px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px dashed var(--muted);
-  color: var(--muted);
-  text-transform: uppercase;
 }
 @media (max-width: 900px) {
   .lim-bento .card {
