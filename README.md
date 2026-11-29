@@ -154,7 +154,7 @@ Everything that has and hasn't been tested, plus known limitations, is in [PROJE
 
 **Running it**
 
-- `docker compose` publishes the web app on **all network interfaces**, and anyone who can reach it can register. Local council seats need `COUNCIL_ALLOW_LOCAL_PROVIDERS=1`, which turns off the guard that stops a signed-in user making the server call internal services. Use both only on a network you trust, and turn the setting off afterwards.
+- `docker compose` publishes the web app on **all network interfaces** unless you add the loopback-only override ([how](docs/RUNNING_THE_SURVEY.md), step 6), and anyone who can reach it can register. Local council seats need `COUNCIL_ALLOW_LOCAL_PROVIDERS=1`, which turns off the guard that stops a signed-in user making the server call internal services. Use both only on a network you trust, and turn the setting off afterwards.
 - Sheets are 26 columns by 100 rows with no range selection, fill or undo; see [docs/FEATURE_GAPS.md](docs/FEATURE_GAPS.md).
 
 ## Author

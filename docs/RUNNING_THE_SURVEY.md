@@ -128,7 +128,7 @@ COUNCIL_FAKE=0
 
 `COUNCIL_ALLOW_LOCAL_PROVIDERS=1` is needed for council seats on your own machine. It **switches off the server-side request guard (SSRF) for every seat**, so keep it off on any shared or hosted install.
 
-**While it is on, publish the web app on this PC only:** add `-f docker-compose.yml -f ~/coedit-backups/web-loopback.override.yml` to **every** `docker compose up` (a plain `up` that includes `web` publishes it on all interfaces again); otherwise the API logs a warning at startup (it cannot see Docker's ports, so it trusts `WEB_LOOPBACK_ONLY`: set that only in this file, never in `.env`). The file lives outside the repository and contains:
+**While it is on, publish the web app on this PC only.** Create `docker-compose.override.yml` in the repository root. It is gitignored, so a fresh clone or another worktree does not have it, and Compose applies it by itself to plain commands, including `make up`. Without it the API logs a warning at startup (it cannot see Docker's ports, so it trusts `WEB_LOOPBACK_ONLY`: set that only in this file, never in `.env`). Contents:
 
 ```yaml
 services:
@@ -138,6 +138,13 @@ services:
     environment:
       WEB_LOOPBACK_ONLY: "1"
 ```
+
+Check what will be published with `docker compose config` (every `host_ip` should be `127.0.0.1`).
+
+**Compose skips this file when a command names files with `-f`**, even `-f docker-compose.yml` alone. With the project's usual files that publishes the web app on all interfaces again. So do not add `-f` to commands for this app, unless you mean to:
+
+- `-f docker-compose.yml -f docker-compose.lan.yml` (two-device demo) publishes the web app **and** the sync server to your network. The warning then appears if local providers are on. Turn them off first. A plain `docker compose up -d` goes back to loopback.
+- Every directory with this `docker-compose.yml` drives the same Compose project, `coedit`. Running `docker compose up` or `make up` in a clone or worktree **without** the override re-publishes your real app on all interfaces.
 
 ```bash
 docker compose up -d --force-recreate api

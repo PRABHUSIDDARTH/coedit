@@ -4,12 +4,12 @@ For the demo on 2026-11-30. **Early preview**: say so at the start and show the 
 
 ## Before recording
 
-**1. Start the app** (already running at the time of writing). Always with the override file (step 3):
+**1. Start the app** (already running at the time of writing). Plain commands, so that the local override applies (step 3):
 
 ```bash
 cd /home/psTech/psTech/coedit
 git branch --show-current        # docllm-feature (or the branch you demo from)
-docker compose -f docker-compose.yml -f ~/coedit-backups/web-loopback.override.yml up -d --wait   # add --build after code changes
+docker compose up -d --wait      # add --build after code changes
 docker compose ps                # db, api, sync, web: healthy; every port starts with 127.0.0.1
 ```
 
@@ -30,7 +30,7 @@ In its own terminal, with those two values (it needs about 8 GB of GPU memory):
 
 A server started in the background today writes to `~/coedit-backups/doclm-server.log`; stop it with `kill $(cat ~/coedit-backups/doclm-server.pid)`.
 
-**3. Keep other people on your network out** (needed while local seats are allowed). The override file in step 1 publishes the web app on `127.0.0.1` only. Applied and checked from this PC on 2026-11-29: `127.0.0.1:5173` and `localhost:5173` answered, and both of this PC's LAN addresses refused the connection (not tried from a second device). **A plain `docker compose up` that includes `web` publishes the port on every interface again.** With the override you cannot demo from a second device. Its contents are in [RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md), step 6.
+**3. Keep other people on your network out** (needed while local seats are allowed). The gitignored `docker-compose.override.yml` in this folder publishes the web app on `127.0.0.1` only, and plain `docker compose` commands (and `make up`) apply it. Installed and checked from this PC on 2026-11-29: every published port is on `127.0.0.1`, and both of this PC's LAN addresses refused ports 5173, 8000, 1234 and 5433 (not tried from a second device). **A command with `-f` skips the override.** With it you cannot demo from a second device. Its contents and the `-f` cases are in [RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md), step 6.
 
 **4. Two windows, two users.** `http://localhost:5173` and `http://127.0.0.1:5173` keep separate sign-ins. Register or sign in as a different user in each, add the second as **editor** of the first's workspace, and open the same new doc in both. Sign in before recording.
 
@@ -44,7 +44,7 @@ A server started in the background today writes to `~/coedit-backups/doclm-serve
 
 Allow **2 to 10 minutes**. The 50 respondents should take about a minute; the later stages have taken from one minute to eight. If the run says **Partial: failed at …**, the button under the survey reads **Resume from …** and repeats only what is missing; there is no promise it succeeds. This form has **not** been clicked through in a browser by the assistant (the smoke test started its run through the API), so rehearse it.
 
-**After the demo:** set `COUNCIL_ALLOW_LOCAL_PROVIDERS=0` in `.env`, run `docker compose -f docker-compose.yml -f ~/coedit-backups/web-loopback.override.yml up -d --force-recreate --no-deps api`, and stop the model server.
+**After the demo:** set `COUNCIL_ALLOW_LOCAL_PROVIDERS=0` in `.env`, run `docker compose up -d --force-recreate --no-deps api`, and stop the model server.
 
 ## The flow
 
