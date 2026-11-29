@@ -52,34 +52,9 @@ export function Arrow() {
   );
 }
 
-/** Small Geist Mono tag naming the motion library a section demonstrates. */
-export function Tag({ children }: { children: ReactNode }) {
-  return (
-    <span className="lib-tag mono">
-      <span className="sr-only">Motion library: </span>
-      <span className="lib-dot" aria-hidden="true" />
-      {children}
-    </span>
-  );
-}
-
-export function SectionHead({
-  index,
-  tag,
-  title,
-  children,
-}: {
-  index: string;
-  tag: string;
-  title: ReactNode;
-  children?: ReactNode;
-}) {
+export function SectionHead({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
     <header className="sec-head">
-      <div className="sec-meta">
-        <span className="mono sec-index">{index}</span>
-        <Tag>{tag}</Tag>
-      </div>
       <h2 className="sec-title">{title}</h2>
       {children ? <p className="sec-lede">{children}</p> : null}
     </header>

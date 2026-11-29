@@ -31,7 +31,7 @@ const LANES: Lane[] = [
 export default function Playground() {
   return (
     <section className="pg sec" aria-labelledby="pg-title">
-      <SectionHead index="08" tag="GSAP · Motion · Anime.js · CSS" title={<span id="pg-title">Same reveal. Four engines.</span>}>
+      <SectionHead title={<span id="pg-title">Same reveal. Four engines.</span>}>
         One card reveal with an expo ease, written four ways. Replay each and read the exact code that runs.
       </SectionHead>
       <div className="pg-grid">
@@ -48,10 +48,7 @@ function LaneCard({ lane }: { lane: Lane }) {
   return (
     <article className="pg-lane card" aria-label={`${lane.lib} version`}>
       <div className="pg-top">
-        <span className="lib-tag mono pg-lib">
-          <span className="lib-dot" aria-hidden="true" />
-          {lane.lib}
-        </span>
+        <h3 className="pg-lib">{lane.lib}</h3>
         <button
           type="button"
           className="pill pill-ghost pill-sm"

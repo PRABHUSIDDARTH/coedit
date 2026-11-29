@@ -1,14 +1,10 @@
-import { GithubPill, PortfolioPill, Tag } from "../ui/Primitives";
+import { GithubPill, PortfolioPill } from "../ui/Primitives";
 import { LogoMark } from "./Nav";
 
 export default function Final() {
   return (
     <>
       <section className="final sec" aria-labelledby="final-title">
-        <div className="sec-meta">
-          <span className="mono sec-index">10</span>
-          <Tag>CSS</Tag>
-        </div>
         <h2 id="final-title" className="final-h">
           Two minds.
           <br />
