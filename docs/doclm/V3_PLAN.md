@@ -130,4 +130,17 @@ Merged export, merged-vs-adapter agreement on dev3, GGUF Q4_K_M, CPU gate (withi
 
 ## Changes after registration
 
-(none)
+### 1. Text sources (2026-11-29, before any dataset was built; no model had seen v3 text)
+
+**Why:** count-only checks showed the registered sources could not build the registered sets. Unused installed packages gave 291 paragraphs, of which only 34 could take a truly-unseen error and 69 a newly-seen one **before** any package cap (35 eval3 documents needed per group). Leftovers of v2's training packages could take a newly-seen error in only 195 paragraphs (500 needed). (v2's train, dev2 and eval2 splits were reproduced exactly from the pool, file for file.)
+
+**New source for all new paragraphs:** a seeded sample (seed 17) of 2,400 Ubuntu 24.04 source packages that are **not installed** and match no v2 pool package by binary or source name, fetched with `apt-get download` from the configured Ubuntu archive (nothing installed, no root), unpacked each into its own folder under `~/doclm-data/v3-debs/`. Man pages and doc text files, v2's filters, 5-gram dedupe against the v2 pool (`scripts/doclm/pool_v3.py`). The installed docstring/README probe pool is not used.
+
+**Split by package (seed 11):** 35% of fresh packages to eval3, 10% to dev3, 55% to train3. Paragraph caps per package: eval3 5, dev3 5, train3 12.
+
+**What this changes in the registered text:**
+- The departure ruling above is **withdrawn**: eval3, train3 additions and dev3 new rows now all come from packages unused by train, dev and eval2, split by package, as requested.
+- v2's leftover paragraphs are only a fallback if the train-side packages cannot supply 500 newly-seen documents (train3) or 50 (dev3, from dev2's dropped leftovers). Any use is counted in the build report.
+- The "Consequence" paragraph no longer applies: eval3 is the same kind of text (mostly man pages) as v2's data. It does **not** test a new text domain.
+
+Kinds, roles, set sizes, composition, decision rule and training are unchanged.
