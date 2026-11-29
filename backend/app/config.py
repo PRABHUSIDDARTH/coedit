@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     # preset (Ollama on this machine, a LAN vLLM). MUST stay off in any hosted deployment:
     # with it on, a user can make the API server call internal services.
     council_allow_local_providers: bool = False
+    # A declaration, not a switch: the web port is published on 127.0.0.1 only. The API cannot see
+    # how Docker publishes it, so set this only in whatever file restricts the port. While it is
+    # false, local providers cause a warning at startup. It changes nothing else.
+    web_loopback_only: bool = False
     # Base URL of scripts/doclm/serve_doclm.py, e.g. http://127.0.0.1:8009. Empty = docLM is off.
     # Operator setting only (never user input), so it does not pass the seat SSRF guard.
     doclm_url: str = ""

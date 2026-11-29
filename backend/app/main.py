@@ -27,12 +27,14 @@ from app.routers import (
     workspaces,
 )
 from app.services import storage
+from app.startup_checks import log_warnings
 
 logging_redact.install()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    log_warnings(get_settings())
     await pipeline.fail_interrupted_runs()
     if get_settings().storage_backend == "nexuscloud":
         # Refuses to start on an unsafe NEXUSCLOUD_BASE_URL (SSRF policy in services/nexuscloud.py).
