@@ -1,9 +1,15 @@
 """Tests for eval3_run's aggregation and adoption rule. All data is made up."""
 
+import argparse
+import contextlib
+import hashlib
+import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -85,6 +91,66 @@ class Rule(unittest.TestCase):
                 checks, adopt = E.verdict(*rule_inputs(**bad))
                 self.assertFalse(adopt)
                 self.assertEqual(sum(not ok for _, ok, _ in checks), 1)
+
+
+class EndToEnd(unittest.TestCase):
+    """The three commands with a fake model that always answers with an empty list."""
+
+    def test_set_heldout_and_verdict(self):
+        records = [
+            {"id": e.id, "task": e.task, "split": "train", "source": "test", "input": e.input,
+             "reference": e.reference}
+            for e in EXAMPLES
+        ]  # fmt: skip
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "made.jsonl"
+            data.write_text("".join(json.dumps(r) + "\n" for r in records))
+            meta = root / "made.meta.jsonl"
+            meta.write_text("".join(json.dumps(m) + "\n" for m in META))
+            hashes = root / "HASH.txt"
+            hashes.write_text(
+                "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
+                        for p in (data, meta))
+            )  # fmt: skip
+            saved = root / "v2.jsonl"
+            saved.write_text(
+                "".join(json.dumps({"id": e.id, **GOOD[e.id]}) + "\n" for e in EXAMPLES)
+            )
+            fake = lambda *_a, **_k: ('{"changes": []}', 5, False)
+            select = lambda _name: contextlib.nullcontext()
+            paths = {k: Path("unused") for k in
+                     ("model", "v1c_adapter", "v2_adapter", "v3_adapter")}  # fmt: skip
+            with (
+                mock.patch.object(E, "_committed", return_value=True),
+                mock.patch.object(E, "_gpu"),
+                mock.patch.object(E, "_git", return_value="abc"),
+                mock.patch.object(E, "load_four", return_value=(select, None, None)),
+                mock.patch.object(E, "hash_matches", return_value=True),
+                mock.patch.object(E.dev_check, "load_models", return_value=(None, None)),
+                mock.patch.object(E.dev_check, "generate", fake),
+                contextlib.redirect_stdout(io.StringIO()) as shown,
+            ):
+                for name in ("eval3", "eval2"):
+                    args = argparse.Namespace(
+                        name=name, data=data, hash_file=hashes, out_dir=root / name, **paths
+                    )
+                    self.assertEqual(E.run_set(args), 0)
+                    self.assertEqual(E.run_set(args), 2)  # a finished report is kept
+                args = argparse.Namespace(
+                    data=data, v2_outputs=saved, out_dir=root / "held", **paths
+                )
+                with mock.patch.object(E, "HELDOUT_V2", {"overall": 1.0, "suggest_edits": 1.0}):
+                    self.assertEqual(E.run_heldout(args), 0)
+                    args = argparse.Namespace(
+                        eval3=root / "eval3", eval2=root / "eval2", heldout=root / "held",
+                        out=root / "VERDICT.txt",
+                    )  # fmt: skip
+                    self.assertEqual(E.run_verdict(args), 0)
+            self.assertIn("DO NOT ADOPT", (root / "VERDICT.txt").read_text())
+            reports = shown.getvalue()
+            self.assertNotIn("eror", reports)
+            self.assertNotIn("t-1", reports)
 
 
 if __name__ == "__main__":
