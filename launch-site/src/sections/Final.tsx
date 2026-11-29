@@ -5,12 +5,8 @@ export default function Final() {
   return (
     <>
       <section className="final sec" aria-labelledby="final-title">
-        <h2 id="final-title" className="final-h">
-          Two minds.
-          <br />
-          One document.
-        </h2>
-        <p className="final-sub">Coedit is an early preview, not publicly available. The code and the rest of the work are one click away.</p>
+        <h2 id="final-title" className="final-h">Code and portfolio</h2>
+        <p className="final-sub">Coedit is an early preview, not publicly available. The source is on GitHub, and more work is on the portfolio site.</p>
         <div className="final-cta">
           <PortfolioPill size="lg" />
           <GithubPill size="lg" />

@@ -66,47 +66,45 @@ Checked in headless Chrome against a local preview on 2026-11-29. Not tested on 
 
 ## Claims mapped to facts
 
-Every sentence and number in the copy maps to a FACT, as an explicit visual label, or as navigation and UI text. Purely structural UI text ("Replay", "Accept / Reject" placeholders, schematic labels such as "Seat 1", "you", "collaborator", the Playground's real code) carries no product claim.
+Every sentence and number in the copy maps to a FACT, as an explicit visual label, or as navigation and UI text. Purely structural UI text ("Accept / Reject" placeholders, schematic labels such as "Seat 1", "you", "collaborator") carries no product claim.
 
 | Copy (location) | Mapped FACT |
 |---|---|
 | "early preview" (nav, footer); "Early preview · not publicly available" (hero); "Coedit is an early preview and is not publicly available." (limits); "Coedit is an early preview, not publicly available." (final) | Status: early preview, not publicly available |
 | "Write together. Decide with a council." (hero) | Multi-user editing; AI council |
 | "Realtime collaborative docs and sheets, a single-user canvas, and an AI council whose seats draft, critique and synthesise." (hero) | Docs and sheets sync live; the canvas is single-user; council seats draft, critique and synthesise |
-| "One document. Every mind in it." (zoom) | Multi-user editing with live sync |
+| "The document editor" (zoom) | Multi-user editing with live sync |
 | "Scroll into a schematic of the editor: presence, suggestions you accept or reject, and comments." (zoom) | Multi-user editing; Fix mistakes accept/reject; comments in docs |
 | Callouts "Live cursors and presence", "Fix mistakes panel", "Inline comments", "AI council" (zoom) | Labels specified by the brief; multi-user live sync; Fix mistakes; comments; council |
-| "Six surfaces, one workspace." (pan) | The six surfaces shown: Docs, Sheets, Canvas, Council, Founder survey, Fix mistakes |
+| "What is in Coedit" (pan) | The six surfaces shown: Docs, Sheets, Canvas, Council, Founder survey, Fix mistakes |
 | "docs · multi-user editing, live sync, comments" | Multi-user editing with live sync; comments |
 | "sheets · realtime, multi-user, live sync"; "canvas · single-user drawing board" | Sheets sync live; the canvas is single-user |
 | "council · draft, critique, synthesise; seats may share one model"; "Seats may share one underlying model unless configured otherwise" | Council seats draft, critique and synthesise; all seats may share one underlying model unless configured |
 | "Simulated respondents - hypotheses to test, not market evidence" (pan, focus, limits) | Required founder-survey label |
 | "Hypotheses", "Plan revision · patches", "applied by code", "Contracts · OpenAPI + schemas", "Architecture"; "simulated respondents → hypotheses → patch-based plan revision (patches applied by code) → contracts (OpenAPI + schemas) → architecture" | Founder survey pipeline |
 | "suggest_edits · max 4,000 chars"; "strict JSON edits"; "accept → normal edit path → live sync"; "docLM · suggest_edits · accept or reject" | docLM: one task suggest_edits, strict JSON, 4,000 character cap; accept/reject; accepted edits use the normal edit path and sync |
-| "Three editors. Two are live." / "Switch surfaces without switching tools. In docs and sheets, everyone sees the same state as it changes. The canvas is single-user." (workspace) | Docs and sheets sync live; the canvas is single-user |
-| "Several seats draft. One synthesis." / "With your own API key, the model seats you pick write drafts, critique each other with scored reviews, and synthesise one handoff pack..." | AI council, including the shared-model caveat |
+| "Docs, sheets and canvas" / "In docs and sheets, everyone sees the same state as it changes. The canvas is single-user." (workspace) | Docs and sheets sync live; the canvas is single-user |
+| "AI council" / "With your own API key, the model seats you pick write drafts, critique each other with scored reviews, and synthesise one handoff pack..." | AI council, including the shared-model caveat |
 | "docLM · frozen 150-document set · human text with errors added by code" | docLM model card: the frozen set is human text with errors injected by code; it does not measure errors people actually make |
 | **0.107 → 0.758** (count-up) "score, base → docLM v2" | Score 0.107 (base) to 0.758 (docLM v2) |
 | **0.530** "unseen error types · gain not statistically significant", shown beside the headline at the same visual weight | Unseen error types 0.530 (not significant) |
 | 0.830 "seen error types" | Seen error types 0.830 |
 | **11.1%** (count-up) "spurious edits, clean text (base 97.8%)" | Spurious edits 11.1% (base 97.8%) |
 | **100%** (count-up) "valid JSON" | Valid JSON 100% |
-| "built by PrabhuSiddarth" / "See the rest of the work." / "View Portfolio" / "View on GitHub" | Navigation to the required links |
+| "built by PrabhuSiddarth" / "More work is on the portfolio site." / "View Portfolio" / "View on GitHub" | Navigation to the required links |
 | "Clarity comes from evidence you test, not from guesses." | Required caption |
 | "Turn the aperture. The founder-survey results sharpen as it opens." / "aperture 15%", "Open", "Close", "drag around the ring · or focus it and use arrow keys" | Interaction instructions (no product claim) |
-| "The mark, in glass." / "Two arcs facing each other, made of glass, bending the document behind them." | Describes the on-page 3D visual (no product claim) |
-| "Two arcs, two minds, one document" / "Built from the SVG, not a mock-up" / "Drag to rotate" | Required callouts. "Built from the SVG" is verified by `evidence/svg-vs-3d.png` |
-| "static render · 3D disabled for reduced motion or no WebGL" | Describes fallback behaviour |
-| "Same reveal. Four engines." / "One card reveal with an expo ease, written four ways. Replay each and read the exact code that runs." | Describes the Playground; snippets are imported with `?raw` from `src/playground/*`, the same files that run |
-| "What it is today. What it is not yet." / "Here is the honest line." | Section framing |
+| "static image · 3D is off on small screens, with reduced motion or without WebGL" | Describes fallback behaviour |
+| "The Coedit logo in 3D" / "Drag to rotate it, or use the arrow keys." (the second line only when the 3D is live) | Describes the on-page 3D visual (no product claim) |
+| "What works today and what does not yet" / "Here is the honest line." | Section framing |
 | "Realtime docs and sheets" / "Multi-user editing with live sync, and comments in docs. The canvas is single-user." | Docs and sheets sync live; comments in docs; the canvas is single-user |
 | "An AI council" / "Model seats draft, critique each other and synthesise one handoff pack. All seats may share one underlying model unless you configure different ones." | AI council with caveat |
 | "One task: suggest_edits" / "An open base model (Phi-4-mini, MIT licence) with a small LoRA adapter, returning strict JSON edits..." Up to 4,000 characters per request. | docLM model card; the Fix mistakes limit of 4,000 characters. These features are not yet on `main` |
 | "Not a general writing model" / "On the separate held-out multi-task set docLM did not improve: 0.591 vs base 0.597. That is why it is used only for suggest_edits." | Held-out multi-task 0.591 vs 0.597 (required in Honest Limits) |
 | "Unseen error types" / "0.530 on unseen error types, and that gain is not statistically significant. Spurious edits on clean text are 11.1% (base 97.8%), not zero." | Unseen 0.530 not significant; spurious 11.1% vs 97.8% |
 | "Founder survey is simulated" | Founder survey uses simulated respondents |
-| "Two minds. One document." (final) | Multi-user editing of one document |
-| "The code and the rest of the work are one click away." (final) | The GitHub and Portfolio links |
+| "Code and portfolio" (final) | Multi-user editing of one document |
+| "The source is on GitHub, and more work is on the portfolio site." (final) | The GitHub and Portfolio links |
 | "Built by PrabhuSiddarth" (footer) | Required footer |
 | Meta title "Coedit: write together, decide with a council"; description "Coedit is an early preview: realtime collaborative docs and sheets, a single-user canvas, an AI council, and docLM, a small model fine-tuned for one task: suggesting edits." | Status; product facts; docLM one task |
 
@@ -128,7 +126,6 @@ src/sections/*          one file per section
 src/three/*             SVG geometry, R3F scene, export/compare page
 src/ui/*                buttons, section headings, schematic screens
 src/lib/*               env detection, gsap/lenis loader, LazySection
-src/playground/*        the four reveal implementations (also shown as code)
 public/                 fonts, glass fallbacks, coedit-symbol.svg
 scripts/                fallback renderer and evidence runner
 ```

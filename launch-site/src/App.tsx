@@ -10,7 +10,6 @@ const Pan = lazy(() => import("./sections/Pan"));
 const Workspace = lazy(() => import("./sections/Workspace"));
 const Focus = lazy(() => import("./sections/Focus"));
 const MarkSection = lazy(() => import("./sections/MarkSection"));
-const Playground = lazy(() => import("./sections/Playground"));
 const Limits = lazy(() => import("./sections/Limits"));
 const Final = lazy(() => import("./sections/Final"));
 
@@ -32,7 +31,6 @@ export default function App() {
         <LazySection id="workspace" label="Workspace" component={Workspace} minHeight="140vh" />
         <LazySection id="focus" label="Focus" component={Focus} minHeight="110vh" />
         <LazySection id="mark" label="The Mark" component={MarkSection} minHeight="100vh" />
-        <LazySection id="playground" label="Playground" component={Playground} minHeight="120vh" />
         <LazySection id="limits" label="Honest limits" component={Limits} minHeight="110vh" />
         <LazySection id="final" label="Final" component={Final} minHeight="80vh" />
       </main>
