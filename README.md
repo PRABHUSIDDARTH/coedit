@@ -55,7 +55,9 @@ Open **http://localhost:5173**. `make seed` creates demo accounts and a workspac
 
 ## Website
 
-`website/` is the static product page, deployed separately from the app. It uses two extra dependencies that are not part of the app stack: three.js (bundled into `website/assets/hero.js` for the 3D logo) and esbuild (to build that bundle). See `website/README.md`.
+`website/` is the static product page, deployed separately from the app. It holds the built output of `launch-site/`; do not edit it by hand. See `website/README.md`.
+
+`launch-site/` is the source of the current product page (Vite + React + TypeScript static build), sharing no code with the app; its build output is committed to `website/`, which is what gets deployed. Its extra dependencies are not part of the app stack: vite, React, GSAP (ScrollTrigger and SplitText from the public `gsap` package, GSAP Standard no-charge licence), Lenis, Motion, Anime.js, three.js with React Three Fiber and drei, and the Geist fonts. Versions are pinned in `launch-site/package.json`; see `launch-site/README.md`.
 
 ## Honest status
 

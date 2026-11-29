@@ -1,29 +1,29 @@
-# Coedit website
+# Product page
 
-A static page. There is no build step on Vercel.
+This folder is the **built output** of [`../launch-site/`](../launch-site/). Do not edit the files by hand. Vercel serves this folder with **no build step**.
 
-## Preview locally
+## Update the page
 
-```bash
-python3 -m http.server -d website 8080
+```
+cd launch-site
+pnpm install --frozen-lockfile
+pnpm build
 ```
 
-Open it through a server, not as a file, or the 3D logo will not load.
+Then replace everything in `website/` except this file and `vercel.json` with the contents of `launch-site/dist/`, and merge to `main`.
+
+## Preview this folder
+
+```
+python3 -m http.server 4173 --bind 127.0.0.1 -d website
+```
 
 ## Deploy on Vercel
 
-Import this repository, set **Root Directory** to `website`, and set the framework preset to **Other**.
-Leave the build command empty.
+Import this repository, set **Root Directory** to `website`, set the framework preset to **Other** and leave the build command empty.
 
-## The glass logo
+Font and three.js licences are in `licenses/`.
 
-`src/hero.js` draws the symbol from `frontend/public/brand/coedit-symbol.svg` as glass with three.js.
-`assets/hero.js` is the bundled copy the page loads. After editing the source, rebuild it:
+## Restore the previous page
 
-```bash
-cd website
-npm i --no-save three@0.187.0 esbuild
-npx esbuild src/hero.js --bundle --format=esm --minify --outfile=assets/hero.js
-```
-
-If WebGL is unavailable the page shows the flat mark.
+The earlier hand-written page is in Git history, at commit `bcfa8ac`.

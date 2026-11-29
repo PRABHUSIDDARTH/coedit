@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" class="tags-on">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0b0b0c" />
+    <title>Coedit: write together, decide with a council</title>
+    <meta name="description" content="Coedit is an early preview: realtime collaborative docs and sheets, a single-user canvas, an AI council, and docLM, a small model fine-tuned for one task: suggesting edits." />
+    <meta property="og:title" content="Coedit" />
+    <meta property="og:description" content="Realtime collaborative docs and sheets, a single-user canvas and an AI council. Early preview, not publicly available." />
+    <meta property="og:image" content="https://coedit-website.vercel.app/img/mark@2x.png" />
+    <link rel="icon" type="image/svg+xml" href="/coedit-symbol.svg" />
+    <link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/img/mark.webp" as="image" type="image/webp" imagesrcset="/img/mark.webp 1x, /img/mark@2x.webp 2x" />
+    <style>
+      html { background: #0b0b0c; color: #ededea; }
+    </style>
+    <script>
+      (function () {
+        var d = document.documentElement;
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) d.classList.add("rm");
+        try { if (localStorage.getItem("coedit-tags") === "off") d.classList.remove("tags-on"); } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

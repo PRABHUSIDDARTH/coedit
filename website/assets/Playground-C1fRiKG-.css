@@ -1,0 +1,1 @@
+.pg-css-card.play{animation:1.1s cubic-bezier(.16,1,.3,1) both reveal}@keyframes reveal{0%{opacity:0;clip-path:inset(100% 0% 0% round 20px);transform:translateY(30%)}to{opacity:1;clip-path:inset(0% round 20px);transform:translateY(0%)}}
