@@ -142,7 +142,7 @@ Everything that has and hasn't been tested, plus known limitations, is in [PROJE
 
 **Fix mistakes (early preview)**
 
-- A suggestion can be wrong and still apply cleanly: in a [20-sentence regression run](docs/FIX_FIXTURE_RESULTS.md) one accepted suggestion would have deleted a word. Read each one before accepting; "Accept all" does not judge them.
+- A suggestion can be wrong and still apply cleanly: in a [20-sentence regression run](docs/FIX_FIXTURE_RESULTS.md) accepting one suggestion (`fix-10`) would have deleted a word. Read each one before accepting; "Accept all" does not judge them.
 - It sometimes proposes edits to correct text, and only the first 4,000 characters are checked.
 - Typing in the document while a check is running drops its results; check again.
 

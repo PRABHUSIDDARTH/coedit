@@ -128,6 +128,17 @@ COUNCIL_FAKE=0
 
 `COUNCIL_ALLOW_LOCAL_PROVIDERS=1` is needed for council seats on your own machine. It **switches off the server-side request guard (SSRF) for every seat**, so keep it off on any shared or hosted install.
 
+**While it is on, publish the web app on this PC only:** add `-f docker-compose.yml -f ~/coedit-backups/web-loopback.override.yml` to **every** `docker compose up` (a plain `up` that includes `web` publishes it on all interfaces again); otherwise the API logs a warning at startup (it cannot see Docker's ports, so it trusts `WEB_LOOPBACK_ONLY`: set that only in this file, never in `.env`). The file lives outside the repository and contains:
+
+```yaml
+services:
+  web:
+    ports: !override ["127.0.0.1:5173:3000"]
+  api:
+    environment:
+      WEB_LOOPBACK_ONLY: "1"
+```
+
 ```bash
 docker compose up -d --force-recreate api
 docker compose exec -T api python -c "import urllib.request as u; print(u.urlopen('http://host.docker.internal:8009/health', timeout=10).read().decode())"

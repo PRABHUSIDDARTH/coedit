@@ -138,7 +138,7 @@ The merged weights are one model with the adapter always on. They are **not** sc
 
 ## Known limitations
 
-- **A suggestion can be wrong and still apply cleanly.** In a 20-sentence regression run on 2026-11-29 ([results](../FIX_FIXTURE_RESULTS.md)), 19 results matched; in the other, accepting the suggestion would have **deleted a word** ("apiary needs a extra hive" became "apiary needs a hive"). Those sentences are short, AI-written and close to the training errors, so 19 of 20 is not a measure of quality.
+- **A suggestion can be wrong and still apply cleanly.** In a 20-sentence regression run on 2026-11-29 ([results](../FIX_FIXTURE_RESULTS.md)), 19 results matched; in the other (`fix-10`), accepting the suggestion would have **deleted a word** ("apiary needs a extra hive" became "apiary needs a hive"). Those sentences are short, AI-written and close to the training errors, so 19 of 20 is not a measure of quality.
 - **It can propose edits to correct text** (11.1% of clean eval2 documents).
 - **Weaker on error kinds it was not trained on** (0.530 on that subset; gain over the previous adapter not significant), and eval2 has no tense errors.
 - **Only machine-injected errors were measured**, on documentation-style English. Nothing measures errors people actually make.
