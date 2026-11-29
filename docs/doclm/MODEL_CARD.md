@@ -1,5 +1,18 @@
 # Model card: docLM v2
 
+> **Early preview.** docLM does one thing, `suggest_edits`: it proposes edits that a person accepts or rejects. Its measurements come from machine-injected errors, and it did not score higher than the untuned base overall on the held-out set.
+
+## Headline numbers
+
+| Measure (details and caveats below) | Result |
+|---|---|
+| eval2 mean score, 150 documents, 95% bootstrap interval: untuned base | 0.107 [0.072, 0.149] |
+| … previous adapter (v1c) | 0.550 [0.476, 0.627] |
+| … **v2** | **0.758 [0.697, 0.817]** |
+| v2 on the 36 documents with error kinds not seen in training | 0.530 [0.384, 0.676]. Its gain over v1c there, 0.105 [-0.005, 0.216], is **not significant** |
+| v2 proposes edits on documents that need none (eval2) | 11.1% |
+| Held-out set overall, 50 tasks: v2 against the untuned base | 0.591 against 0.597: **not improved** |
+
 ## What it is
 
 - **Base model:** Microsoft Phi-4-mini-instruct.
@@ -12,6 +25,8 @@
 `suggest_edits` only: given a short plain-prose English document, reply with one JSON object listing edits (`location`, `original`, `replacement`, `reason`), or an empty list.
 
 `scripts/doclm/serve_doclm.py` turns the adapter on only for this task. Every other request runs on the untuned base with the adapter disabled.
+
+**Why only this task:** the adapter was trained on nothing else, and the held-out set gave no reason to use it elsewhere. With the adapter on for all six task types it did not beat the base overall (0.591 against 0.597); on `critique` its mean was lower (0.743 against 0.890), and on the others it was level or the difference was small against wide intervals. On `suggest_edits` its held-out mean was higher (0.594 against 0.406), but that is 8 examples with intervals that overlap widely, so the case for the adapter rests mainly on eval2.
 
 ## Training data
 
@@ -119,4 +134,15 @@ The merged weights are one model with the adapter always on. They are **not** sc
 - **Intended use:** local, experimental suggestions for mechanical errors in short English technical prose, **reviewed by a person** before being applied.
 - **Not for:** the other five tasks, automatic application of edits, or any use where a wrong or missed edit matters.
 - **Untested:** long or multi-paragraph documents, code, lists, tables, non-English text and non-technical writing.
-- **In Coedit:** no feature calls docLM yet. `backend/app/council/doclm.py` provides the call, off unless `DOCLM_URL` is set. If it fails or returns invalid JSON, the caller's existing provider receives the document, which may mean sending it to a third-party API.
+- **In Coedit (early preview):** the "Fix mistakes" button in documents, off unless `DOCLM_URL` is set. Nothing is applied until a person accepts it. If docLM fails, `DOCLM_FALLBACK=none` (the default) shows an error and sends the document nowhere else; setting a provider there sends the document to that third-party API with the user's own key. The founder survey also needs `DOCLM_URL`, but its simulated respondents run on the **untuned base** with the adapter off.
+
+## Known limitations
+
+- **A suggestion can be wrong and still apply cleanly.** In a 20-sentence regression run on 2026-11-29 ([results](../FIX_FIXTURE_RESULTS.md)), 19 results matched; in the other, accepting the suggestion would have **deleted a word** ("apiary needs a extra hive" became "apiary needs a hive"). Those sentences are short, AI-written and close to the training errors, so 19 of 20 is not a measure of quality.
+- **It can propose edits to correct text** (11.1% of clean eval2 documents).
+- **Weaker on error kinds it was not trained on** (0.530 on that subset; gain over the previous adapter not significant), and eval2 has no tense errors.
+- **Only machine-injected errors were measured**, on documentation-style English. Nothing measures errors people actually make.
+- **The held-out set is Claude-drafted, not human-reviewed, and small.**
+- **Long documents:** Coedit sends only the first 4,000 characters, and the model replies with at most 512 tokens. Long or multi-paragraph quality is untested.
+- **Placing an edit:** Coedit applies a suggestion only when it can tell which words are meant (whole words, plus the model's sentence number when there are several). Otherwise it is shown as ambiguous.
+- **The merged export was not served in Coedit.** The provided servers need an adapter folder or sharded weights, and the export is a single file.

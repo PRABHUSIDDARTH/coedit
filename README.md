@@ -104,10 +104,18 @@ docker network inspect coedit_default -f '{{(index .IPAM.Config 0).Subnet}}'   #
 
 ## docLM (experimental local edit suggestions)
 
-docLM v2 is a LoRA adapter on Phi-4-mini-instruct, trained for one task, `suggest_edits`, on 1,200 documentation paragraphs and 800 model-generated passages, all with errors injected by code. Full numbers, data sources and limits are in the [model card](docs/doclm/MODEL_CARD.md).
+**Early preview.** docLM v2 is a LoRA adapter on Phi-4-mini-instruct that does one thing, **`suggest_edits`**: it proposes edits that a person accepts or rejects. It was trained on 1,200 documentation paragraphs and 800 model-generated passages, all with errors injected by code. Full numbers, data sources and limits are in the [model card](docs/doclm/MODEL_CARD.md).
 
-- **eval2** (150 documents, same kind of text and mostly the same error injector as training): mean score 0.7583 for v2, 0.5501 for the previous adapter and 0.1067 for the untuned base. On documents needing no edits, v2 still proposed edits on 11.1%. On the 36 documents with error kinds not seen in training, its lead over the previous adapter is not significant.
-- **Held-out set** (Claude-drafted, not human-reviewed, 8 or 9 tasks per type, information only): overall 0.5908 for v2 and 0.5972 for the base.
+| eval2 (150 documents; mean score, 95% bootstrap interval) | |
+|---|---|
+| Untuned base | 0.107 [0.072, 0.149] |
+| Previous adapter (v1c) | 0.550 [0.476, 0.627] |
+| **docLM v2** | **0.758 [0.697, 0.817]** |
+
+- **eval2 is close to the training data** (same kind of text and mostly the same error injector), so it says little about other writing.
+- **Unseen error kinds** (36 documents): 0.530, and the gain over the previous adapter there is **not significant**.
+- **On documents that need no edits, v2 still proposed some on 11.1%.**
+- **The held-out set was not improved:** 0.591 for v2 against 0.597 for the untuned base (50 tasks, Claude-drafted, not human-reviewed, 8 or 9 per type). That is one reason the server turns the adapter on **only for `suggest_edits`** and runs everything else, including the survey's simulated respondents, on the untuned base.
 
 ```bash
 # scoped server on 127.0.0.1:8009: adapter for suggest_edits, untuned base for everything else
@@ -118,7 +126,7 @@ curl http://127.0.0.1:8009/health
 
 The weights and training data are not in this repository. By default the server listens on loopback only; see "Reaching the model server from Docker" above.
 
-**Fix mistakes.** With `DOCLM_URL` set, a document has a "Fix mistakes" button for people who may edit it. The editor sends the document's text to `POST /api/files/{id}/fix`; only the first 4,000 characters go to the model (cut at a sentence or word), and the screen says when text was left out. A suggestion can be accepted only if its original text occurs exactly once and on one line; otherwise it is shown as ambiguous. The server applies nothing. Accepting edits the document through the editor like typing, so others see it live, and a suggestion whose text has moved or changed since the check is skipped. Requests are limited to 10 a minute per user (counted in memory, per API process). If docLM fails, `DOCLM_FALLBACK=none` (the default) shows an error and sends the document nowhere else; `anthropic`, `openai` or `google` sends it to that provider with the requesting user's own saved key.
+**Fix mistakes.** With `DOCLM_URL` set, a document has a "Fix mistakes" button for people who may edit it. The editor sends the document's text to `POST /api/files/{id}/fix`; only the first 4,000 characters go to the model (cut at a sentence or word), and the screen says when text was left out. The original text is matched as whole words ("are" is not found inside "spare"), exact case first; when it occurs more than once, the model's sentence number chooses, and if that does not settle it the suggestion is shown as ambiguous and cannot be accepted. The server applies nothing. If the document changes while it is being checked, the reply is dropped. On Accept, the words are found again in the current text by what stands around them, so others' typing elsewhere does not block it; if they are gone, or it is unclear which are meant, nothing changes and the screen says why. Accepting edits the document through the editor like typing, so others see it live. The server logs one line per request with ids, counts and timing, never text. Requests are limited to 10 a minute per user (counted in memory, per API process). If docLM fails, `DOCLM_FALLBACK=none` (the default) shows an error and sends the document nowhere else; `anthropic`, `openai` or `google` sends it to that provider with the requesting user's own saved key.
 
 ## Honest status
 
@@ -126,9 +134,28 @@ The weights and training data are not in this repository. By default the server 
 - **AI council:** one real end-to-end run on Gemini and Groq. NVIDIA NIM, OpenAI, Anthropic and Ollama adapters exist but have **not** been run live. It has not been compared against a single model.
 - **Canvas** is single-user: no realtime co-editing, images or version history.
 - **Not deployed:** it runs locally with Docker Compose.
-- **docLM:** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it. Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
+- **docLM (early preview):** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it. Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
 
 Everything that has and hasn't been tested, plus known limitations, is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## Known limitations
+
+**Fix mistakes (early preview)**
+
+- A suggestion can be wrong and still apply cleanly: in a [20-sentence regression run](docs/FIX_FIXTURE_RESULTS.md) one accepted suggestion would have deleted a word. Read each one before accepting; "Accept all" does not judge them.
+- It sometimes proposes edits to correct text, and only the first 4,000 characters are checked.
+- Typing in the document while a check is running drops its results; check again.
+
+**Founder survey (experimental)**
+
+- **The respondents are simulated** by a small local model. The results are **hypotheses to test, not market evidence.** Every persona attribute is assigned by the program, so differences between groups say nothing about real users.
+- A plan change is checked for form (whole sentences, citable findings, not a repeat), **not for being a good change**.
+- With local seats the later stages are unreliable. In a test run with 10 respondents on 2026-11-29, synthesis hit its output limit twice and took 453 of 507 s, no PRD.md was produced, and the contracts failed their checks. Other runs finished in about a minute.
+
+**Running it**
+
+- `docker compose` publishes the web app on **all network interfaces**, and anyone who can reach it can register. Local council seats need `COUNCIL_ALLOW_LOCAL_PROVIDERS=1`, which turns off the guard that stops a signed-in user making the server call internal services. Use both only on a network you trust, and turn the setting off afterwards.
+- Sheets are 26 columns by 100 rows with no range selection, fill or undo; see [docs/FEATURE_GAPS.md](docs/FEATURE_GAPS.md).
 
 ## Author
 
