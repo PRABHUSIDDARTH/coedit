@@ -10,14 +10,16 @@ The v2 server (`serve_doclm.py`, PID 1439616) was still running and holds about 
 
 ## To finish
 
+Or, in the Claude Code session: type `! kill 1439616`, then say "continue"; Claude runs steps 2 to 4 (and C5 only on ADOPT).
+
 1. Stop the v2 server yourself when it is not needed: `kill 1439616` (check the PID with `pgrep -af serve_doclm`).
-2. `bash scripts/doclm/run_v3_gpu.sh` — trains v3 (330 steps; v2's 250 steps took 854.6 s), runs the one variant only if its registered trigger fires, evaluates once, prints the verdict. Outputs: `~/doclm-runs/v3-lora/`, `~/doclm-runs/v3-eval/`.
+2. `bash scripts/doclm/run_v3_gpu.sh` — trains v3 (330 steps; v2's 250 steps took 854.6 s), runs the one variant only if its registered trigger fires, evaluates eval2 first (it stops before eval3 unless base, v1c and v2 reproduce), then eval3 and held-out once, and prints the verdict. Outputs: `~/doclm-runs/v3-lora/`, `~/doclm-runs/v3-eval/`.
 3. Restart the v2 server, from the repo root:
    ```
    nohup /home/psTech/doclm-env/bin/python scripts/doclm/serve_doclm.py --model-path /home/psTech/doclm-models/Phi-4-mini-instruct --adapter /home/psTech/doclm-runs/v2-lora/adapter --host 127.0.0.1 --host 172.17.0.1 --allow-client 172.19.0.0/16 >> ~/coedit-backups/doclm-server.log 2>&1 &
    ```
    Check: `curl -s http://127.0.0.1:8009/health`.
-4. Then write `docs/doclm/V3_REPORT.md` from the three `REPORT.txt` files and `VERDICT.txt`. C5 only if the verdict is ADOPT. Do not switch serving or the app to v3 without explicit approval.
+4. Then replace the interim `docs/doclm/V3_REPORT.md` with results from the three `REPORT.txt` files and `VERDICT.txt`. C5 only if the verdict is ADOPT. Do not switch serving or the app to v3 without explicit approval.
 
 Do not edit any `scripts/doclm/*.py` between training and evaluation without committing: the evaluation refuses uncommitted scripts.
 
@@ -26,7 +28,7 @@ Do not edit any `scripts/doclm/*.py` between training and evaluation without com
 | Step | Result |
 |---|---|
 | C0 | v2 adapter and merged export copied to `~/doclm-backup/v2-2026-11-29/` (read-only, sha256 in V3_PLAN.md) |
-| C1 | Pre-registration committed before any dataset (97517c1); three logged changes |
+| C1 | Pre-registration committed before any dataset (97517c1); four logged changes |
 | C2 | 10 new kinds; eval3 (150 docs, 45 clean, 35 per kind group) frozen, hashes in `EVAL3_HASH.txt`; train3 2,628 rows (904 empty); dev3 176 rows |
 | C3/C4 tooling | `run_v3_gpu.sh`, `eval3_run.py` (tested end to end with a fake model, never with a real one) |
 

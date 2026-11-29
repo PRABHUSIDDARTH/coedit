@@ -165,3 +165,9 @@ Kinds, roles, set sizes, composition, decision rule and training are unchanged.
 ### 3. GPU blocked; run order unchanged (2026-11-29)
 
 The attempt to stop `serve_doclm.py` (SIGTERM to PID 1439616) was **denied by the Claude Code auto-mode permission check**. No other way of stopping it or freeing its memory was tried; it is still running. C3 onward therefore waits for the user to free the GPU. `scripts/doclm/run_v3_gpu.sh` (added after the freeze, before any training) runs C3 and C4 exactly as registered, including the variant trigger and the dev3-loss choice, which it writes to a file before any evaluation. It stops no process.
+
+### 4. Evaluation order (2026-11-29, before any training or evaluation)
+
+`run_v3_gpu.sh` now evaluates **eval2 first** and stops before eval3 unless the regenerated base, v1c and v2 means equal the recorded ones. Without this, the one eval3 run could be spent on a broken harness (four adapters on one base has not run on real weights). The rule and the sets are unchanged. If the gate stops the run, the cause is found and reported before anything touches eval3.
+
+**Checked, no conflict found:** 15 of the 300 new hard negatives hold "due to the fact that" with an empty gold list. Of the 186 train3 rows with a v1c `style` edit, none has that phrase in an original or a replacement.

@@ -71,8 +71,14 @@ run_set() { # name data hash-file
     --v2-adapter "$HOME/doclm-runs/v2-lora/adapter" --v3-adapter "$V3" --out-dir "$EVAL/$1"
 }
 
-run_set eval3 "$DATA/eval3.jsonl" docs/doclm/EVAL3_HASH.txt
+# eval2 goes first: eval3 is run once, so the harness must first give base, v1c and v2 their
+# recorded eval2 means again
 run_set eval2 "$HOME/doclm-data/v2/eval2.jsonl" docs/doclm/EVAL2_HASH.txt
+if ! grep -q 'means reproduced: YES' "$EVAL/eval2/REPORT.txt"; then
+  echo "STOP: eval2 means for base, v1c and v2 were not reproduced; eval3 has not been run." >&2
+  exit 5
+fi
+run_set eval3 "$DATA/eval3.jsonl" docs/doclm/EVAL3_HASH.txt
 
 if [[ ! -f "$EVAL/heldout/REPORT.txt" ]]; then
   "$PY" -B scripts/doclm/eval3_run.py heldout --data scripts/doclm/data/heldout.v1.jsonl \
