@@ -4,20 +4,25 @@ The text comes from the editor: the API only holds the sync server's binary Yjs 
 does not read and which lags behind the screen. It is only ever sent as the document to check.
 """
 
+import hashlib
+import hmac
+import logging
 import math
+import time
 import uuid
 from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.council import doclm, fix, pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
 from app.council.adapters.base import Completion
 from app.deps import CurrentUser, DbSession
-from app.models import FileKind, Provider, Role
+from app.models import FileKind, Provider, Role, User
 from app.ratelimit import limiter
 from app.routers.council import _decrypted_keys
 from app.routers.files import load_file
@@ -25,6 +30,20 @@ from app.routers.files import load_file
 router = APIRouter(prefix="/api", tags=["fix"])
 
 UNAVAILABLE = "docLM unavailable. Nothing was sent to any other provider."
+
+# One line per request. The app sets no log level of its own, so this logger brings its handler.
+logger = logging.getLogger("coedit.fix")
+if not logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(_handler)
+    logger.setLevel(logging.INFO)
+
+
+def _user_hash(user_id: uuid.UUID) -> str:
+    """The same for the same user, and not reversible without APP_SECRET."""
+    key = get_settings().app_secret.encode()
+    return hmac.new(key, user_id.bytes, hashlib.sha256).hexdigest()[:16]
 
 
 class FixIn(BaseModel):
@@ -49,6 +68,17 @@ class FixOut(BaseModel):
     changes: list[ChangeOut]
     model: str | None  # None only when there was no text to check
     truncated: bool
+
+
+class _Noted:
+    """Notes that the fallback step was reached, whatever it then does."""
+
+    def __init__(self, inner: "_NoFallback | _ProviderFallback", seen: dict) -> None:
+        self._inner, self._seen = inner, seen
+
+    async def complete(self, system: str, user: str, max_tokens: int) -> Completion:
+        self._seen["fallback"] = "yes"
+        return await self._inner.complete(system, user, max_tokens)
 
 
 def get_doclm_transport() -> httpx.AsyncBaseTransport | None:
@@ -100,6 +130,43 @@ async def fix_mistakes(
     transport: Annotated[httpx.AsyncBaseTransport | None, Depends(get_doclm_transport)],
 ) -> FixOut:
     """Suggested corrections for a document the caller may edit. Applies nothing."""
+    # counts and ids only: never the document, a suggestion or a key
+    seen = {"model": "-", "fallback": "no", "suggestions": 0, "ambiguous": 0, "noop": 0}
+    started, code = time.monotonic(), 500
+    user_id = user.id  # read now: the object expires when the transaction is closed
+    try:
+        out = await _fix(file_id, body, user, db, factory, transport, seen)
+        code = 200
+        return out
+    except HTTPException as exc:
+        code = exc.status_code
+        raise
+    finally:
+        logger.info(
+            "fix_request user=%s doc=%s status=%d chars=%d model=%s fallback=%s ms=%d "
+            "suggestions=%d ambiguous=%d noop_dropped=%d",
+            _user_hash(user_id),
+            file_id,
+            code,
+            len(body.text),
+            seen["model"],
+            seen["fallback"],
+            round((time.monotonic() - started) * 1000),
+            seen["suggestions"],
+            seen["ambiguous"],
+            seen["noop"],
+        )
+
+
+async def _fix(
+    file_id: uuid.UUID,
+    body: FixIn,
+    user: User,
+    db: AsyncSession,
+    factory: AdapterFactory,
+    transport: httpx.AsyncBaseTransport | None,
+    seen: dict,
+) -> FixOut:
     file = await load_file(db, user, file_id, Role.editor)  # as for editing the file
     if file.kind is not FileKind.doc:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only documents can be checked.")
@@ -118,13 +185,15 @@ async def fix_mistakes(
     if not body.text.strip():
         return FixOut(changes=[], model=None, truncated=False)
     sent, truncated = fix.truncate(body.text)
-    fallback = (
+    fallback = _Noted(
         _NoFallback()
         if settings.doclm_fallback == "none"
-        else _ProviderFallback(settings.doclm_fallback, db, user, factory)
+        else _ProviderFallback(settings.doclm_fallback, db, user, factory),
+        seen,
     )
     await db.commit()  # do not hold a transaction open while the model works
     answer = await doclm.suggest_edits(sent, fallback, transport=transport)
+    seen["model"] = "".join(str(answer.model).split())[:60] or "-"
     try:
         changes = fix.parse_reply(answer.text)
     except fix.BadReply:
@@ -132,6 +201,8 @@ async def fix_mistakes(
             status.HTTP_502_BAD_GATEWAY,
             "The model's reply could not be used: it was malformed or too large.",
         ) from None
-    return FixOut(
-        changes=fix.place(body.text, sent, changes), model=answer.model, truncated=truncated
-    )
+    placed = fix.place(body.text, sent, changes)
+    seen["suggestions"] = len(placed)
+    seen["ambiguous"] = sum(c["status"] == "ambiguous" for c in placed)
+    seen["noop"] = len(changes) - len(placed)
+    return FixOut(changes=placed, model=answer.model, truncated=truncated)

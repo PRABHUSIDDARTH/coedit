@@ -4,7 +4,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it, vi } from "vitest";
 import type { FixChange } from "@/api/fix";
 import { Comment } from "@/components/editors/doc/extensions";
-import { acceptAll, acceptOne, openItems, reject, skippedText, textMap, toItems } from "./fix";
+import { acceptAll, acceptOne, openItems, outcomeText, reject, staleReply, textMap, toItems } from "./fix";
 
 type Node = Record<string, unknown>;
 const t = (text: string, ...marks: Node[]): Node => ({ type: "text", text, ...(marks.length ? { marks } : {}) });
@@ -20,7 +20,7 @@ const change = (text: string, original: string, replacement: string, id = "c1"):
 };
 const itemsFor = (editor: Editor, ...pairs: [string, string][]) => {
   const { text } = textMap(editor.state.doc);
-  return toItems(pairs.map(([a, b], i) => change(text, a, b, `c${i + 1}`)));
+  return toItems(pairs.map(([a, b], i) => change(text, a, b, `c${i + 1}`)), text);
 };
 const textOf = (editor: Editor) => textMap(editor.state.doc).text;
 /** What another person typing would do. */
@@ -105,11 +105,24 @@ describe("accepting", () => {
   });
 
   it.each([
-    ["the words themselves were changed", (e: Editor) => type(e, 6, "x")],
-    ["text was typed before them", (e: Editor) => type(e, 1, "Well. ")],
-    ["the same words now appear twice", (e: Editor) => type(e, textMap(e.state.doc).text.length + 1, " recieve")],
-    ["they were deleted", (e: Editor) => e.commands.command(({ tr }) => { tr.delete(4, 11); return true; })],
-  ])("skips a stale suggestion: %s", (_why, edit) => {
+    ["another person typed before them", (e: Editor) => type(e, 1, "Well. "), "Well. We receive notes."],
+    ["text was added after them", (e: Editor) => type(e, 17, " now"), "We receive notes now."],
+    ["the same word was typed again elsewhere", (e: Editor) => type(e, textMap(e.state.doc).text.length + 1, " Do not recieve it."), "We receive notes. Do not recieve it."],
+  ])("re-anchors on the current text when %s", (_why, edit, expected) => {
+    const editor = makeEditor(p(t("We recieve notes.")));
+    const items = itemsFor(editor, ["recieve", "receive"]);
+    edit(editor);
+    const result = acceptOne(editor, items, "c1");
+    expect(result.skipped).toBe(0);
+    expect(textOf(editor)).toBe(expected);
+  });
+
+  it.each([
+    ["the words themselves were changed", (e: Editor) => type(e, 6, "x"), "gone"],
+    ["they were deleted", (e: Editor) => e.commands.command(({ tr }) => { tr.delete(4, 11); return true; }), "gone"],
+    ["they only survive inside a longer word", (e: Editor) => type(e, 11, "d"), "gone"],
+    ["everything around them was rewritten", (e: Editor) => e.commands.command(({ tr }) => { tr.insertText("To recieve a parcel, sign", 1, e.state.doc.content.size - 1); return true; }), "unclear"],
+  ])("refuses safely when %s", (_why, edit, reason) => {
     const editor = makeEditor(p(t("We recieve notes.")));
     const items = itemsFor(editor, ["recieve", "receive"]);
     edit(editor);
@@ -117,16 +130,45 @@ describe("accepting", () => {
     const chain = vi.spyOn(editor, "chain");
     const result = acceptOne(editor, items, "c1");
     expect(result.skipped).toBe(1);
+    expect(result.why).toEqual([reason]);
     expect(result.items[0].decision).toBe("skipped");
     expect(chain).not.toHaveBeenCalled();
     expect(textOf(editor)).toBe(before);
   });
 
-  it("still applies when only text after the suggestion changed", () => {
-    const editor = makeEditor(p(t("We recieve notes.")));
-    const items = itemsFor(editor, ["recieve", "receive"]);
-    type(editor, 17, " now");
+  it('accepts "are" when "spare" is in the same sentence', () => {
+    const text = "Each of the spare chairs are stacked by the door.";
+    const editor = makeEditor(p(t(text)));
+    const start = text.indexOf(" are ") + 1;
+    const items = toItems([{ id: "c1", original: "are", replacement: "is", reason: "agreement", position: { start, end: start + 3 }, status: "ok" }], text);
     expect(acceptOne(editor, items, "c1").skipped).toBe(0);
+    expect(textOf(editor)).toBe("Each of the spare chairs is stacked by the door.");
+  });
+
+  it("applies the chosen one of two identical words", () => {
+    const text = "Please close teh gate. We saw teh end.";
+    const editor = makeEditor(p(t(text)));
+    const start = text.lastIndexOf("teh");
+    const items = toItems([{ id: "c1", original: "teh", replacement: "the", reason: "typo", position: { start, end: start + 3 }, status: "ok" }], text);
+    type(editor, 1, "Also: ");
+    expect(acceptOne(editor, items, "c1").skipped).toBe(0);
+    expect(textOf(editor)).toBe("Also: Please close teh gate. We saw the end.");
+  });
+
+  it("keeps close neighbours acceptable after accepting one of them", () => {
+    const editor = makeEditor(p(t("A teh recieve adress.")));
+    let items = itemsFor(editor, ["teh", "the"], ["recieve", "receive"], ["adress", "address"]);
+    for (const id of ["c2", "c1", "c3"]) {
+      const result = acceptOne(editor, items, id);
+      expect(result.skipped, id).toBe(0);
+      items = result.items;
+    }
+    expect(textOf(editor)).toBe("A the receive address.");
+  });
+
+  it("drops a late reply when the document changed while it was being checked", () => {
+    expect(staleReply("We recieve notes.", "We recieve notes.")).toBeNull();
+    expect(staleReply("We recieve notes.", "We recieve notes. More.")).toBe("The document changed while it was being checked, so the suggestions were dropped. Check again.");
   });
 
   it("does nothing in a view-only editor", () => {
@@ -141,7 +183,7 @@ describe("accepting", () => {
     const editor = makeEditor(p(t("A meetting we recieve. teh teh")));
     const items = [
       ...itemsFor(editor, ["meetting", "meeting"], ["recieve", "receive"], ["we recieve", "we got"]),
-      ...toItems([{ id: "c4", original: "teh", replacement: "the", reason: "typo", position: null, status: "ambiguous" }]),
+      ...toItems([{ id: "c4", original: "teh", replacement: "the", reason: "typo", position: null, status: "ambiguous" }], textOf(editor)),
     ];
     const result = acceptAll(editor, items);
     // "recieve" lies inside "we recieve": whichever starts later wins, the other is skipped
@@ -158,9 +200,12 @@ describe("accepting", () => {
     expect(chain).not.toHaveBeenCalled();
   });
 
-  it("words the skip notice", () => {
-    expect(skippedText(0)).toBe("");
-    expect(skippedText(1)).toBe("1 suggestion was skipped: the text has changed since it was suggested. Check again for fresh suggestions.");
-    expect(skippedText(2)).toMatch(/^2 suggestions were skipped: /);
+  it("says why something was not applied", () => {
+    expect(outcomeText([])).toBe("");
+    expect(outcomeText(["gone"])).toBe("1 suggestion was not applied: its text is no longer in the document. Check again for fresh suggestions.");
+    expect(outcomeText(["unclear", "unclear"])).toBe("2 suggestions were not applied: the document changed around them, so it is not clear which text was meant. Check again for fresh suggestions.");
+    expect(outcomeText(["overlap"])).toMatch(/overlaps a change you just accepted/);
+    expect(outcomeText(["readonly"])).toMatch(/you can no longer edit/);
+    expect(outcomeText(["gone", "unclear"]).split(". Check")[0]).toContain("no longer in the document");
   });
 });

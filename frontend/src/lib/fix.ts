@@ -2,6 +2,9 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import type { FixChange } from "@/api/fix";
+import { captureAnchor, reanchor, type Anchor } from "./fix-anchor";
+
+export { staleReply, STALE_REPLY } from "./fix-anchor";
 
 export interface TextMap {
   /** The document as plain text, one line per block. */
@@ -30,9 +33,13 @@ export function textMap(doc: PMNode): TextMap {
 }
 
 export type Decision = "open" | "accepted" | "rejected" | "skipped";
-export type FixItem = FixChange & { decision: Decision };
+/** `anchor` is the text around the words when the suggestion arrived; accepting looks for it. */
+export type FixItem = FixChange & { decision: Decision; anchor?: Anchor };
 
-export const toItems = (changes: FixChange[]): FixItem[] => changes.map((c) => ({ ...c, decision: "open" }));
+/** `text` is the text that was checked; positions in `changes` refer to it. */
+export const toItems = (changes: FixChange[], text: string): FixItem[] =>
+  changes.map((c) => ({ ...c, decision: "open", anchor: c.position ? captureAnchor(text, c.position.start, c.position.end) : undefined }));
+
 export const openItems = (items: FixItem[]): FixItem[] => items.filter((i) => i.decision === "open");
 export const canAccept = (item: FixItem): boolean => item.decision === "open" && item.status === "ok" && item.position !== null;
 
@@ -54,17 +61,23 @@ function unchanged(a: string, b: string): { head: number; tail: number } {
   return { head, tail };
 }
 
-/**
- * Replace one suggestion's text through the editor's command chain, the same path as typing, so
- * the collaboration extension sends it to everyone. Returns false, changing nothing, unless the
- * original is still at its position and nowhere else.
- */
-function apply(editor: Editor, item: FixItem): boolean {
-  if (!editor.isEditable || !item.position) return false;
+export type Why = "gone" | "unclear" | "overlap" | "readonly";
+
+/** Where an item's words are in the editor's current text. */
+function locate(editor: Editor, item: FixItem): { start: number; positions: number[] } | Why {
+  if (!item.anchor) return "unclear";
   const { text, positions } = textMap(editor.state.doc);
-  const { start, end } = item.position;
-  if (text.slice(start, end) !== item.original || text.indexOf(item.original) !== start || text.indexOf(item.original, start + 1) !== -1) return false;
-  for (let i = start; i < end; i++) if (positions[i] === -1 || (i > start && positions[i] !== positions[i - 1] + 1)) return false;
+  const found = reanchor(text, item.original, item.anchor);
+  if (!found.ok) return found.why;
+  const end = found.start + item.original.length;
+  for (let i = found.start; i < end; i++) if (positions[i] === -1 || (i > found.start && positions[i] !== positions[i - 1] + 1)) return "gone";
+  return { start: found.start, positions };
+}
+
+/** Replace the words at `start` through the editor's command chain, the same path as typing, so
+ * the collaboration extension sends the change to everyone. */
+function replace(editor: Editor, item: FixItem, start: number, positions: number[]): boolean {
+  const end = start + item.original.length;
   const { head, tail } = unchanged(item.original, item.replacement);
   // only the characters that differ are touched, so formatting and comments on the rest stay
   const from = head < item.original.length ? positions[start + head] : positions[end - 1] + 1;
@@ -77,25 +90,37 @@ function apply(editor: Editor, item: FixItem): boolean {
   }).run();
 }
 
-export interface Outcome { items: FixItem[]; skipped: number }
+export interface Outcome { items: FixItem[]; skipped: number; why: Why[] }
 
 export function acceptOne(editor: Editor, items: FixItem[], id: string): Outcome {
   const item = items.find((i) => i.id === id);
-  if (!item || !canAccept(item)) return { items, skipped: 0 };
-  if (!apply(editor, item)) return { items: decide(items, id, "skipped"), skipped: 1 };
-  const { start, end } = item.position!;
+  if (!item || !canAccept(item)) return { items, skipped: 0, why: [] };
+  const refuse = (why: Why): Outcome => ({ items: decide(items, id, "skipped"), skipped: 1, why: [why] });
+  if (!editor.isEditable) return refuse("readonly");
+  const here = locate(editor, item);
+  if (typeof here === "string") return refuse(here);
+  const { start } = here;
+  const end = start + item.original.length;
+  // where the other open suggestions are now, before this change moves them
+  const others = new Map(items.filter((o) => o.id !== id && canAccept(o)).map((o) => [o.id, locate(editor, o)]));
+  if (!replace(editor, item, start, here.positions)) return refuse("readonly");
   const shift = item.replacement.length - item.original.length;
-  let skipped = 0;
+  const text = textMap(editor.state.doc).text;
+  const why: Why[] = [];
   const next = items.map((other): FixItem => {
     if (other.id === id) return { ...other, decision: "accepted" };
-    if (!canAccept(other)) return other;
-    const at = other.position!;
-    if (at.end <= start) return other;
-    if (at.start >= end) return { ...other, position: { start: at.start + shift, end: at.end + shift } };
-    skipped++; // it overlaps the text just replaced
-    return { ...other, decision: "skipped" };
+    const at = others.get(other.id);
+    if (at === undefined || typeof at === "string") return other; // refused when it is accepted
+    const stop = at.start + other.original.length;
+    if (at.start < end && stop > start) {
+      why.push("overlap");
+      return { ...other, decision: "skipped" };
+    }
+    const moved = at.start >= end ? at.start + shift : at.start;
+    // its neighbours may just have changed: remember what is around it now
+    return { ...other, position: { start: moved, end: moved + other.original.length }, anchor: captureAnchor(text, moved, moved + other.original.length) };
   });
-  return { items: next, skipped };
+  return { items: next, skipped: why.length, why };
 }
 
 /** Every open suggestion that can be placed, from the end of the document backwards. */
@@ -103,12 +128,23 @@ export function acceptAll(editor: Editor, items: FixItem[]): Outcome {
   const order = items.filter(canAccept).sort((a, b) => b.position!.start - a.position!.start).map((i) => i.id);
   return order.reduce<Outcome>((done, id) => {
     const step = acceptOne(editor, done.items, id);
-    return { items: step.items, skipped: done.skipped + step.skipped };
-  }, { items, skipped: 0 });
+    return { items: step.items, skipped: done.skipped + step.skipped, why: [...done.why, ...step.why] };
+  }, { items, skipped: 0, why: [] });
 }
 
-export function skippedText(count: number): string {
-  if (!count) return "";
-  const what = count === 1 ? "1 suggestion was" : `${count} suggestions were`;
-  return `${what} skipped: the text has changed since it was suggested. Check again for fresh suggestions.`;
+const BECAUSE: Record<Why, (many: boolean) => string> = {
+  gone: (many) => `${many ? "their" : "its"} text is no longer in the document`,
+  unclear: (many) => `the document changed around ${many ? "them" : "it"}, so it is not clear which text was meant`,
+  overlap: (many) => `${many ? "they overlap" : "it overlaps"} a change you just accepted`,
+  readonly: () => "you can no longer edit this document",
+};
+
+export function outcomeText(why: Why[]): string {
+  if (!why.length) return "";
+  const parts = (Object.keys(BECAUSE) as Why[]).flatMap((reason) => {
+    const count = why.filter((w) => w === reason).length;
+    if (!count) return [];
+    return [`${count} ${count === 1 ? "suggestion was" : "suggestions were"} not applied: ${BECAUSE[reason](count > 1)}.`];
+  });
+  return `${parts.join(" ")} Check again for fresh suggestions.`;
 }
