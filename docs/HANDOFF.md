@@ -1,51 +1,52 @@
 # Handoff: docLM v3
 
-**State (2026-11-29): data is built and frozen; v3 is NOT trained and NOT evaluated. There is no verdict. v2 stays, and nothing about the demo changed.**
+**State (2026-11-30): v3 is trained and evaluated. Verdict under the pre-registered rule: ADOPT. v3 is not served: the app and the model server still use v2. The quantized (CPU) v3 failed its gate: NO-GO.**
 
-Branch `docllm-v3`, from `docllm-feature` (64575d5). Not pushed.
+Read [doclm/V3_REPORT.md](doclm/V3_REPORT.md) before repeating the verdict: the gain on truly-unseen kinds rests mostly on four documents of one kind, and eval2's unseen kinds went the other way. CPU results: [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md).
 
-## What blocks the rest
+Branch `docllm-v3` (pre-registration 97517c1; `docllm-feature` merged in with a merge commit, not rebased). **Not pushed.**
 
-The v2 server (`serve_doclm.py`, PID 1439616) was still running and holds about 10.5 of 12 GB of GPU memory. Stopping it was denied by Claude Code's auto-mode permission check, so it was left running.
+## Open decisions (the owner's)
 
-## To finish
+1. Whether to serve v3 instead of v2. Not done, and not to be done without explicit approval. The unquantized adapter is what was adopted: `~/doclm-runs/v3-lora/adapter`.
+2. Whether CPU serving is still wanted. Q4_K_M is NO-GO; trying another quantization needs a new gate on a new or unused set, **not eval3** (used twice).
+3. Push `docllm-v3` or not. Check package licences before publishing anything derived from the new text.
 
-Or, in the Claude Code session: type `! kill 1439616`, then say "continue"; Claude runs steps 2 to 4 (and C5 only on ADOPT).
-
-1. Stop the v2 server yourself when it is not needed: `kill 1439616` (check the PID with `pgrep -af serve_doclm`).
-2. `bash scripts/doclm/run_v3_gpu.sh` — trains v3 (330 steps; v2's 250 steps took 854.6 s), runs the one variant only if its registered trigger fires, evaluates eval2 first (it stops before eval3 unless base, v1c and v2 reproduce), then eval3 and held-out once, and prints the verdict. Outputs: `~/doclm-runs/v3-lora/`, `~/doclm-runs/v3-eval/`.
-3. Restart the v2 server, from the repo root:
-   ```
-   nohup /home/psTech/doclm-env/bin/python scripts/doclm/serve_doclm.py --model-path /home/psTech/doclm-models/Phi-4-mini-instruct --adapter /home/psTech/doclm-runs/v2-lora/adapter --host 127.0.0.1 --host 172.17.0.1 --allow-client 172.19.0.0/16 >> ~/coedit-backups/doclm-server.log 2>&1 &
-   ```
-   Check: `curl -s http://127.0.0.1:8009/health`.
-4. Then replace the interim `docs/doclm/V3_REPORT.md` with results from the three `REPORT.txt` files and `VERDICT.txt`. C5 only if the verdict is ADOPT. Do not switch serving or the app to v3 without explicit approval.
-
-Do not edit any `scripts/doclm/*.py` between training and evaluation without committing: the evaluation refuses uncommitted scripts.
-
-## Done
+## What happened
 
 | Step | Result |
 |---|---|
-| C0 | v2 adapter and merged export copied to `~/doclm-backup/v2-2026-11-29/` (read-only, sha256 in V3_PLAN.md) |
-| C1 | Pre-registration committed before any dataset (97517c1); four logged changes |
-| C2 | 10 new kinds; eval3 (150 docs, 45 clean, 35 per kind group) frozen, hashes in `EVAL3_HASH.txt`; train3 2,628 rows (904 empty); dev3 176 rows |
-| C3/C4 tooling | `run_v3_gpu.sh`, `eval3_run.py` (tested end to end with a fake model, never with a real one) |
+| dev3 smoke test, four adapters, real weights | pass (176/176 on every check) |
+| Training, one run (variant not triggered) | 1,113 s; torch peak 6,321 MiB allocated; whole-GPU sampled peak 7,346 MiB |
+| eval2 gate, eval3, held-out | eval2 means reproduced; all five criteria pass: ADOPT |
+| Merged export `~/doclm-models/docLM-v3-merged` | 174/176 dev3 replies identical to the adapter |
+| GGUF Q4_K_M | built on the second attempt: the first conversion failed on the merged export's tokenizer config (fix in CPU_SERVING.md) |
+| CPU gate | NO-GO: 0.6976 against 0.7533 unquantized |
 
-Data is in `~/doclm-data/v3/`. Your label check sheet is `~/doclm-data/v3/eval3_review.csv`. Downloaded packages are in `~/doclm-data/v3-debs/` (2.6 GB, can be deleted). `~/doclm-data/v3-probe-installed/` is an unused early pool probe.
+The "B1–B4" steps of an earlier kickoff were not found in the transcripts or branches searched.
 
-## Read before trusting a v3 result
+## Where things are (none of it committed)
 
-- train3 got 328 newly-seen documents, not 500; `missing_to` has only 12 training errors.
-- eval3's newly-seen group is mostly one kind: 20 of its 35 documents contain `modal_form`.
-- eval3's clean documents are noisy: at least 3 of 10 checked had the author's own mistakes, so spurious rates are likely overstated for every model.
-- eval3 labels: Claude checked 40 rows (30 errored all correct). The other 120 were not read. Your check is still open.
-- eval3 is mostly man pages, like v2's data. It does not test a new kind of text.
+- Data: `~/doclm-data/v3/` (do not print eval3). Label check sheet, not recorded as done: `~/doclm-data/v3/eval3_review.csv`.
+- Runs: `~/doclm-runs/v3-lora/`, `v3-eval/`, `v3-smoke/`, `v3-cpu-gate/`, log `v3-run.log`.
+- llama.cpp, its venv and the GGUF files: `~/doclm-llamacpp/` (about 10 GB of GGUF; can be rebuilt).
+- Downloaded packages: `~/doclm-data/v3-debs/` (2.6 GB, can be deleted). `~/doclm-data/v3-probe-installed/` is an unused early probe.
+- In this worktree, untracked and gitignored: `.env` (link to the main checkout's), `docker-compose.override.yml` (a copy), `node_modules`, `backend/.venv`. This directory drives the same Compose project as the main checkout: keep the override here.
 
-## Gates on this machine
+## The demo stack (main checkout, `docllm-feature`)
 
-`make test` and `make lint` do not pass here as written: `pnpm` is not installed, and 7 SSRF tests fail because the repo's `.env` (demo settings) sets `COUNCIL_ALLOW_LOCAL_PROVIDERS` and `COUNCIL_PROVIDER_PRESETS`. Each commit was gated on the same steps with those two set to false/empty for pytest only, and the frontend tools run from `node_modules/.bin`, plus the docLM unit tests and ruff. `.env` was not edited.
+- v2 model server restarted with the recorded command; PID in `~/coedit-backups/doclm-server.pid`, log `doclm-server.log`. Live adapter and merged export match the backup hashes.
+- `COUNCIL_ALLOW_LOCAL_PROVIDERS=0` since 2026-11-30 (earlier `.env` saved as `~/coedit-backups/env-before-providers-off-*.backup`). Checked: Fix works; a run with a local seat is refused with 422. So a survey cannot start with local seats only.
+- Published ports are on 127.0.0.1 only, through the gitignored `docker-compose.override.yml`.
 
-## C5 prerequisites not present
+## Gates
 
-No llama.cpp or GGUF tooling was found on disk, and no earlier "CPU gate" script or record was found in the branches searched.
+Plain `make test` and `make lint` pass, in this worktree too. Backend tests ignore app settings in `.env` (e82979a). An earlier version of this file blamed two settings for 7 failing tests; only `COUNCIL_ALLOW_LOCAL_PROVIDERS` caused them.
+
+## About the data
+
+- train3 got 328 newly-seen documents, not 500; `missing_to` has 12 training errors.
+- eval3's newly-seen group is mostly one kind: `modal_form` is in 20 of its 35 documents.
+- eval3's clean documents are noisy (at least 3 of 10 checked hold the author's own mistakes).
+- eval3 labels: Claude read 40 of the 150 rows (all gold edits on the 30 errored ones were correct); the other 110 were not read.
+- Mostly man pages, like v2's data; injected errors only.

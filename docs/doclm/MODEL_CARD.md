@@ -1,5 +1,7 @@
 # Model card: docLM v2
 
+> **Coedit serves v2.** A later model, v3, passed its pre-registered adoption rule but is **not served**; see [docLM v3](#docllm-v3-adopted-under-the-rule-not-served) at the end.
+
 > **Early preview.** docLM does one thing, `suggest_edits`: it proposes edits that a person accepts or rejects. Its measurements come from machine-injected errors, and it did not score higher than the untuned base overall on the held-out set.
 
 ## Headline numbers
@@ -146,3 +148,21 @@ The merged weights are one model with the adapter always on. They are **not** sc
 - **Long documents:** Coedit sends only the first 4,000 characters, and the model replies with at most 512 tokens. Long or multi-paragraph quality is untested.
 - **Placing an edit:** Coedit applies a suggestion only when it can tell which words are meant (whole words, plus the model's sentence number when there are several). Otherwise it is shown as ambiguous.
 - **The merged export was not served in Coedit.** The provided servers need an adapter folder or sharded weights, and the export is a single file.
+
+## docLM v3 (adopted under the rule, not served)
+
+Same recipe as v2, with 628 more training documents (328 with five added error kinds, 300 hard negatives). Full results and limits: [V3_REPORT.md](V3_REPORT.md). The app and serving configuration were **not** changed.
+
+| Measure | v2 | v3 |
+|---|---|---|
+| eval3 mean score, 150 new documents | 0.673 | 0.753 (paired +0.080 [+0.039, +0.125]) |
+| eval3 clean documents changed, of the same 45 | 5 | 2 (an improvement is not established) |
+| eval2 mean score | 0.758 | 0.771 (no detectable difference) |
+| eval2 documents with kinds neither trained on (36) | 0.530 | 0.444 (paired −0.086 [−0.183, +0.009]) |
+| Held-out overall, adapter on for all six tasks | 0.591 | 0.665 (interval of the difference includes 0); `suggest_edits` tied |
+
+- The registered claim of better generalisation to truly-unseen kinds passed (+0.068 [+0.007, +0.157], 35 documents), but most of it is four documents of one kind, and eval2's unseen kinds went the other way. **Do not claim that v3 generalises better to new kinds of error.**
+- Unchanged limits: machine-injected errors, documentation-style English, small per-kind groups, noisy clean documents, licences of the added source packages not reviewed.
+- Merged export: `~/doclm-models/docLM-v3-merged` (174 of 176 dev3 replies identical to the adapter's).
+- **CPU (GGUF Q4_K_M): NO-GO.** It scored 0.698 against its own unquantized 0.753: [CPU_SERVING.md](CPU_SERVING.md).
+
