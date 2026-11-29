@@ -328,9 +328,3 @@ button {
     scroll-behavior: auto !important;
   }
 }
-
-/* playground lane names */
-.pg-lib {
-  font-size: 16px;
-  font-weight: 600;
-}

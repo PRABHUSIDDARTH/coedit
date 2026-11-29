@@ -3,8 +3,8 @@ import { SectionHead } from "../ui/Primitives";
 export default function Limits() {
   return (
     <section className="lim sec" aria-labelledby="lim-title">
-      <SectionHead title={<span id="lim-title">What it is today. What it is not yet.</span>}>
-        Coedit is an early preview and is not publicly available. Here is the honest line.
+      <SectionHead title={<span id="lim-title">What works today and what does not yet</span>}>
+        Coedit is an early preview and is not publicly available.
       </SectionHead>
       <div className="lim-bento">
         <div className="card lim-today lim-a">

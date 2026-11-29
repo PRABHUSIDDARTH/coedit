@@ -436,7 +436,7 @@
   font-style: normal;
   font-weight: 560;
   padding: 0.15em 0.8em;
-  border-radius: 99px;
+  border-radius: 4px;
 }
 .fix-actions b {
   background: var(--accent);
@@ -558,7 +558,7 @@
   align-items: center;
   gap: 1.4cqw;
   padding: 1cqw 1.4cqw;
-  border-radius: 99px;
+  border-radius: 4px;
   border: 1px solid var(--line-2);
   color: var(--muted);
 }
@@ -605,7 +605,7 @@
 .sv-label {
   align-self: flex-start;
   padding: 0.35em 1em;
-  border-radius: 99px;
+  border-radius: 4px;
   border: 1px solid var(--accent);
   color: var(--text);
   background: rgba(255, 90, 31, 0.08);
@@ -1243,33 +1243,6 @@
 .mark-live.on {
   opacity: 1;
 }
-.mark-lines {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-.mark-lines line {
-  stroke: var(--accent);
-  stroke-width: 1;
-}
-.mark-lines circle {
-  fill: var(--accent);
-}
-.mark-call {
-  position: absolute;
-  transform: translateY(-50%);
-  font-size: 13px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: rgba(11, 11, 12, 0.85);
-  white-space: nowrap;
-  pointer-events: none;
-}
-.mark-call.end {
-  transform: translate(-100%, -50%);
-}
 .mark-loading,
 .mark-note {
   position: absolute;
@@ -1284,32 +1257,6 @@
   .mark-stage {
     height: 78vh;
   }
-  /* the callouts take this corner on small screens */
-  .mark-stage .wm-ui-top {
-    display: none;
-  }
-  .mark-lines {
-    display: none;
-  }
-  .mark-call,
-  .mark-call.end {
-    left: 16px !important;
-    right: 16px;
-    transform: none;
-    white-space: normal;
-    text-align: left;
-    width: max-content;
-    max-width: calc(100% - 32px);
-  }
-  .mark-call:nth-of-type(1) {
-    top: 16px !important;
-  }
-  .mark-call:nth-of-type(2) {
-    top: 60px !important;
-  }
-  .mark-call:nth-of-type(3) {
-    top: 104px !important;
-  }
   .mark-note {
     white-space: normal;
     text-align: center;
@@ -1317,76 +1264,6 @@
     padding: 8px 10px;
     border-radius: 12px;
     background: rgba(11, 11, 12, 0.92);
-  }
-}
-
-/* =============================== PLAYGROUND =============================== */
-.pg-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-.pg-lane {
-  padding: 20px;
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  grid-template-rows: auto 1fr;
-  gap: 16px;
-}
-.pg-top {
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.pg-stage {
-  display: grid;
-  place-items: center;
-  min-height: 200px;
-  border-radius: 14px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  padding: 20px;
-  overflow: hidden;
-}
-.pg-card {
-  width: 100%;
-  max-width: 220px;
-  padding: 18px;
-  border-radius: 20px;
-  background: var(--s2);
-  border: 1px solid var(--line-2);
-  font-size: 13px;
-  color: var(--muted);
-}
-.pg-card .sb {
-  height: 7px;
-  margin: 10px 0 0;
-}
-.pg-code {
-  margin: 0;
-  padding: 14px;
-  border-radius: 14px;
-  background: #0d0d0f;
-  border: 1px solid var(--line);
-  font-size: 12px;
-  line-height: 1.55;
-  color: #d4d4cf;
-  overflow: auto;
-  max-height: 260px;
-  white-space: pre;
-}
-.pg-code:focus-visible {
-  border-radius: 14px;
-}
-@media (max-width: 1100px) {
-  .pg-grid {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 640px) {
-  .pg-lane {
-    grid-template-columns: 1fr;
   }
 }
 

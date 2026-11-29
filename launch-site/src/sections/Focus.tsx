@@ -130,7 +130,7 @@ export default function Focus() {
 
   return (
     <section className="focus sec" aria-labelledby="focus-title">
-      <SectionHead title={<span id="focus-title">Clarity comes from evidence you test, not from guesses.</span>}>
+      <SectionHead title={<span id="focus-title">Founder survey results</span>}>
         Turn the aperture. The founder-survey results sharpen as it opens.
       </SectionHead>
       <div className="focus-grid">

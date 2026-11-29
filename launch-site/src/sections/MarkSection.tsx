@@ -12,12 +12,6 @@ function gate(): Gate {
   return "auto";
 }
 
-const CALLOUTS = [
-  { t: "Two arcs, two minds, one document", x: 9, y: 24, ax: 41, ay: 36 },
-  { t: "Built from the SVG, not a mock-up", x: 91, y: 30, ax: 58, ay: 44, end: true },
-  { t: "Drag to rotate", x: 88, y: 82, ax: 57, ay: 66, end: true },
-];
-
 export default function MarkSection() {
   const root = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -42,13 +36,12 @@ export default function MarkSection() {
 
   const interactive = load && ready;
   const live = mode === "auto";
-  const callouts = live ? CALLOUTS : CALLOUTS.filter((c) => c.t !== "Drag to rotate");
 
   return (
     <section ref={root} className="mark sec-full" aria-labelledby="mark-title">
       <div className="mark-head">
-        <h2 id="mark-title" className="sec-title">The mark, in glass.</h2>
-        <p className="sec-lede">Two arcs facing each other, made of glass, bending the document behind them.</p>
+        <h2 id="mark-title" className="sec-title">The Coedit logo in 3D</h2>
+        {live ? <p className="sec-lede">Drag to rotate it, or use the arrow keys.</p> : null}
       </div>
       <div
         ref={stage}
@@ -68,21 +61,6 @@ export default function MarkSection() {
             </div>
           </Suspense>
         ) : null}
-        {live ? (
-          <svg className="mark-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            {callouts.map((c) => (
-              <g key={c.t}>
-                <line x1={c.x} y1={c.y} x2={c.ax} y2={c.ay} vectorEffect="non-scaling-stroke" />
-                <circle cx={c.ax} cy={c.ay} r={0.5} />
-              </g>
-            ))}
-          </svg>
-        ) : null}
-        {callouts.map((c) => (
-          <span key={c.t} className={`mark-call mono${c.end ? " end" : ""}`} style={{ left: `${c.x}%`, top: `${c.y}%` }}>
-            {c.t}
-          </span>
-        ))}
         {load && !ready ? <span className="mark-loading mono" role="status">loading 3D scene…</span> : null}
         {mode === "never" ? <span className="mark-note mono">static image · 3D is off on small screens, with reduced motion or without WebGL</span> : null}
       </div>

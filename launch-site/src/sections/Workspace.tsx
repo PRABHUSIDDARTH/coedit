@@ -19,8 +19,8 @@ export default function Workspace() {
 
   return (
     <section className="ws sec" aria-labelledby="ws-title">
-      <SectionHead title={<span id="ws-title">Three editors. Two are live.</span>}>
-        Switch surfaces without switching tools. In docs and sheets, everyone sees the same state as it changes. The canvas is single-user.
+      <SectionHead title={<span id="ws-title">Docs, sheets and canvas</span>}>
+        In docs and sheets, everyone sees the same state as it changes. The canvas is single-user.
       </SectionHead>
 
       <div className="ws-bento">
@@ -106,7 +106,7 @@ export default function Workspace() {
 
         <div className="card ws-cta">
           <span className="card-k">Built by PrabhuSiddarth</span>
-          <p className="ws-cta-line">See the rest of the work.</p>
+          <p className="ws-cta-line">More work is on the portfolio site.</p>
           <MarkPicture className="ws-cta-mark" />
           <MagneticCTA />
         </div>
@@ -135,7 +135,7 @@ function Spotlight() {
       }}
     >
       <motion.div className="spot-light" style={{ background: bg }} aria-hidden="true" />
-      <h3 className="spot-h">Several seats draft. One synthesis.</h3>
+      <h3 className="spot-h">AI council</h3>
       <p className="spot-p">
         With your own API key, the model seats you pick write drafts, critique each other with scored reviews, and synthesise one handoff pack. All seats may
         share one underlying model unless you configure different ones.
