@@ -171,3 +171,12 @@ The attempt to stop `serve_doclm.py` (SIGTERM to PID 1439616) was **denied by th
 `run_v3_gpu.sh` now evaluates **eval2 first** and stops before eval3 unless the regenerated base, v1c and v2 means equal the recorded ones. Without this, the one eval3 run could be spent on a broken harness (four adapters on one base has not run on real weights). The rule and the sets are unchanged. If the gate stops the run, the cause is found and reported before anything touches eval3.
 
 **Checked, no conflict found:** 15 of the 300 new hard negatives hold "due to the fact that" with an empty gold list. Of the 186 train3 rows with a v1c `style` edit, none has that phrase in an original or a replacement.
+
+### 5. dev3 smoke test before training (2026-11-29, before any v3 weights existed)
+
+`run_v3_gpu.sh smoke` (`eval3_run.py smoke`) was added: dev3 only, four-adapter switching on the real model with v2's adapter in v3's slot. It passed on all 176 documents. `groups_of` now skips group columns that only some rows have (dev3 mixes two metadata shapes). The adoption rule and the evaluation sets are unchanged.
+
+### 6. CPU quantization gate (2026-11-29, after v3 was adopted, before any quantized model produced a reply)
+
+C5 registered "within 0.03 of v3's eval3 score, spurious <= 15%". At the owner's instruction the quantized model is now compared with **its own unquantized replies on the same set** (the eval3 replies of the bf16 base plus v3 adapter, saved by the adoption run). GO needs all of: (1) quantized mean score >= unquantized mean - 0.03; (2) spurious documents among the same 45 clean documents <= unquantized; (3) valid JSON 100%; (4) the registered 15% spurious cap, kept so nothing registered is loosened. The gate runs once, with `cpu_gate.py run`, on the Q4_K_M file served by llama.cpp on 127.0.0.1:8010. Before it, `cpu_gate.py template` must show the same prompt token ids as the HF path on dev3 rows. eval3 is used here only for this gate; its adoption result is not revisited.
+
