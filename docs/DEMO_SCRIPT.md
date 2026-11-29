@@ -4,13 +4,13 @@ For the demo on 2026-11-30. **Early preview**: say so at the start and show the 
 
 ## Before recording
 
-**1. Start the app** (already running at the time of writing):
+**1. Start the app** (already running at the time of writing). Plain commands, so that the local override applies (step 3):
 
 ```bash
 cd /home/psTech/psTech/coedit
 git branch --show-current        # docllm-feature (or the branch you demo from)
 docker compose up -d --wait      # add --build after code changes
-docker compose ps                # db, api, sync, web: healthy
+docker compose ps                # db, api, sync, web: healthy; every port starts with 127.0.0.1
 ```
 
 **2. Start the model server**, if `curl -s http://127.0.0.1:8009/health` does not answer. Check both addresses first; Docker can change them after `docker compose down`:
@@ -30,13 +30,7 @@ In its own terminal, with those two values (it needs about 8 GB of GPU memory):
 
 A server started in the background today writes to `~/coedit-backups/doclm-server.log`; stop it with `kill $(cat ~/coedit-backups/doclm-server.pid)`.
 
-**3. Keep other people on your network out** (recommended while local seats are allowed). Both demo addresses still work:
-
-```bash
-docker compose -f docker-compose.yml -f ~/coedit-backups/web-loopback.override.yml up -d --wait web
-```
-
-This file was checked as configuration but **not applied or tested**. Plain `docker compose up -d` publishes the port again. Do not use it if you demo from a second device.
+**3. Keep other people on your network out** (needed while local seats are allowed). The gitignored `docker-compose.override.yml` in this folder publishes the web app on `127.0.0.1` only, and plain `docker compose` commands (and `make up`) apply it. Installed and checked from this PC on 2026-11-29: every published port is on `127.0.0.1`, and both of this PC's LAN addresses refused ports 5173, 8000, 1234 and 5433 (not tried from a second device). **A command with `-f` skips the override.** With it you cannot demo from a second device. Its contents and the `-f` cases are in [RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md), step 6.
 
 **4. Two windows, two users.** `http://localhost:5173` and `http://127.0.0.1:5173` keep separate sign-ins. Register or sign in as a different user in each, add the second as **editor** of the first's workspace, and open the same new doc in both. Sign in before recording.
 
@@ -50,7 +44,7 @@ This file was checked as configuration but **not applied or tested**. Plain `doc
 
 Allow **2 to 10 minutes**. The 50 respondents should take about a minute; the later stages have taken from one minute to eight. If the run says **Partial: failed at …**, the button under the survey reads **Resume from …** and repeats only what is missing; there is no promise it succeeds. This form has **not** been clicked through in a browser by the assistant (the smoke test started its run through the API), so rehearse it.
 
-**After the demo:** set `COUNCIL_ALLOW_LOCAL_PROVIDERS=0` in `.env`, run `docker compose up -d --force-recreate api`, and stop the model server.
+**After the demo:** set `COUNCIL_ALLOW_LOCAL_PROVIDERS=0` in `.env`, run `docker compose up -d --force-recreate --no-deps api`, and stop the model server.
 
 ## The flow
 
@@ -76,6 +70,7 @@ These two sentences gave these two suggestions in a smoke test on 2026-11-29. **
 ### Honest limits to say
 
 - Early preview. Suggestions can be wrong; some change correct text (11.1% of clean documents in one test set).
+- A wrong suggestion can still apply cleanly: in the 20-sentence regression run, accepting one (`fix-10`) would have **deleted a word**. The demo sentences are not that one. [Results](FIX_FIXTURE_RESULTS.md).
 - On eval2, close to its training data, docLM v2 scored 0.758 against 0.107 for the untuned base. On a small, not human-reviewed held-out set it did **not** beat the base overall (0.591 against 0.597).
 - Only the first 4,000 characters of a document are checked.
 - The survey is simulated. It is not evidence about any market.
@@ -85,7 +80,7 @@ These two sentences gave these two suggestions in a smoke test on 2026-11-29. **
 
 - **No "Fix mistakes" button:** `DOCLM_URL` did not reach the API, or the window's user cannot edit.
 - **"docLM unavailable":** start the model server (step 2), then **Try again**.
-- **Contracts missing on the recorded run:** show the run as it is and say it is partial, with the reason in the run report. Do not present another run as this one. There is no stored complete run in the real app unless your recording makes one.
+- **Contracts missing on the recorded run:** show the run as it is and say it is partial, with the reason in the run report. Do not present another run as this one. A finished N=10 test run from 2026-11-29 is stored in the **SMOKE TEST (safe to delete)** workspace; it is not your recording.
 
 ### Do not claim
 

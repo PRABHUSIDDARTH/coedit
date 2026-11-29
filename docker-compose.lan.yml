@@ -6,6 +6,9 @@
 # anyone who can reach this machine, over plain ws:// (no TLS). Use only on a network you trust, and
 # switch back with:  docker compose up -d     (without this file)
 #
+# Naming files with -f also SKIPS a local docker-compose.override.yml (the loopback-only one), so the web
+# app is published to the network as well. Turn COUNCIL_ALLOW_LOCAL_PROVIDERS off before you do this.
+#
 # No env changes are needed: the browser opens ws://<hostname of the page>:1234, so a device that
 # loads http://<this machine's LAN IP>:5173 connects to ws://<LAN IP>:1234 on its own.
 services:

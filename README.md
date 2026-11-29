@@ -142,7 +142,7 @@ Everything that has and hasn't been tested, plus known limitations, is in [PROJE
 
 **Fix mistakes (early preview)**
 
-- A suggestion can be wrong and still apply cleanly: in a [20-sentence regression run](docs/FIX_FIXTURE_RESULTS.md) one accepted suggestion would have deleted a word. Read each one before accepting; "Accept all" does not judge them.
+- A suggestion can be wrong and still apply cleanly: in a [20-sentence regression run](docs/FIX_FIXTURE_RESULTS.md) accepting one suggestion (`fix-10`) would have deleted a word. Read each one before accepting; "Accept all" does not judge them.
 - It sometimes proposes edits to correct text, and only the first 4,000 characters are checked.
 - Typing in the document while a check is running drops its results; check again.
 
@@ -154,7 +154,7 @@ Everything that has and hasn't been tested, plus known limitations, is in [PROJE
 
 **Running it**
 
-- `docker compose` publishes the web app on **all network interfaces**, and anyone who can reach it can register. Local council seats need `COUNCIL_ALLOW_LOCAL_PROVIDERS=1`, which turns off the guard that stops a signed-in user making the server call internal services. Use both only on a network you trust, and turn the setting off afterwards.
+- `docker compose` publishes the web app on **all network interfaces** unless you add the loopback-only override ([how](docs/RUNNING_THE_SURVEY.md), step 6), and anyone who can reach it can register. Local council seats need `COUNCIL_ALLOW_LOCAL_PROVIDERS=1`, which turns off the guard that stops a signed-in user making the server call internal services. Use both only on a network you trust, and turn the setting off afterwards.
 - Sheets are 26 columns by 100 rows with no range selection, fill or undo; see [docs/FEATURE_GAPS.md](docs/FEATURE_GAPS.md).
 
 ## Author

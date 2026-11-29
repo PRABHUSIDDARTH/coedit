@@ -34,7 +34,17 @@ def _base_database_url() -> str:
     return env.get("DATABASE_URL") or build_database_url(env)
 
 
+def _ignore_dotenv() -> None:
+    """Tests run on the code's default settings plus what they set themselves, never on the
+    developer's .env: one that turns on COUNCIL_ALLOW_LOCAL_PROVIDERS would switch off the guard
+    the SSRF tests check. Only the database address above is read from it."""
+    from app.config import Settings
+
+    Settings.model_config["env_file"] = None
+
+
 _BASE_URL = _base_database_url()
+_ignore_dotenv()
 _PREFIX, _DB_NAME = _BASE_URL.rsplit("/", 1)
 _TEST_DB = f"{_DB_NAME}_test"
 os.environ["DATABASE_URL"] = f"{_PREFIX}/{_TEST_DB}"

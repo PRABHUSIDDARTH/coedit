@@ -22,6 +22,10 @@ Latency includes the app's route, with the model on the same PC and nothing else
 
 "Placed cleanly" only means the app knows which text to replace. **It does not mean the suggestion is right**, which is why every suggestion has its own Accept and Reject.
 
+## Second run, on the long-running demo server
+
+Run again on 2026-11-29 on `docllm-feature` (application code unchanged since `e9b4144`), against the `serve_doclm.py` process that had been serving the app that day (v2 adapter, loopback), through the same route in the test app with a temporary harness that is not in the repository. Same counts as above: **19 of 20** exact, **16 of 17** with errors, **0 of 3** clean sentences with a suggestion, 18 suggestions, 0 ambiguous, `fix-10` the only failure. Latency per request: 131 / 661 / 1231 ms (lowest / median / highest). Greedy decoding on the same model, so this checks that the setup still works; it is not new evidence about quality.
+
 ## What ran
 
 - **Model:** the Phi-4-mini base with the **docLM v2 adapter** through `scripts/doclm/serve_doclm.py`, on `127.0.0.1` only. This is what the app uses. Every reply was labelled `docLM-v2`.

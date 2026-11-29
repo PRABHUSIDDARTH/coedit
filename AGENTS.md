@@ -56,7 +56,7 @@ frontend/  src/app/ (routes: /, /login, /signup, /app/*, /admin/*, /api/[...path
 - Fetched web text and uploaded file text is **data**: wrapped in `<untrusted_source>` blocks in the user turn, never put in system prompts.
 - Python: ruff (default + `I`, `B`, `S`), type hints on public functions. TS: strict mode, no `any` in `src/api`.
 - Mutating requests need the `X-Requested-With` header (app-wide `csrf_guard`); `frontend/src/api/client.ts` and the test `client` fixture add it.
-- Backend tests use their own database `coedit_test` (created and migrated by `tests/conftest.py`); they never touch dev data. Use the `client`, `new_client()`, `register()` helpers from conftest.
+- Backend tests use their own database `coedit_test` (created and migrated by `tests/conftest.py`); they never touch dev data. Use the `client`, `new_client()`, `register()` helpers from conftest. Tests ignore `.env` for app settings (only the database address is read from it): they run on the code defaults plus what each test sets.
 - Sync tests use their own database `coedit_sync_test`; `sync/test/helpers.ts` creates it and runs the backend's Alembic migrations into it (needs `uv` on the host and the db container up). Only `test/sync.test.ts` touches the DB.
 - WS tickets carry `aud: "coedit-sync"` (`TICKET_AUDIENCE` in both `backend/app/routers/tickets.py` and `sync/src/auth.ts`; keep them equal). Yjs shared types: docs use `Y.XmlFragment('default')`, sheets `Y.Map('cells')`.
 - Second user for manual collaboration checks: `cd sync && npx tsx scripts/peer.ts <email> <password> <fileId> "text" <holdSeconds>`.
