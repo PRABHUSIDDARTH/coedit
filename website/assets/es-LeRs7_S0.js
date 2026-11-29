@@ -1,0 +1,1 @@
+import{x as e}from"./index-Cy1CpqGu.js";import{t}from"./animate-CGzqxBGD.js";var n=e({animate:()=>t});export{n as t};
