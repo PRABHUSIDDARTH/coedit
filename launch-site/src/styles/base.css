@@ -117,7 +117,7 @@ button {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-  border-radius: 999px;
+  border-radius: 6px;
 }
 
 .sr-only {
@@ -140,7 +140,7 @@ button {
   padding: 12px 18px;
   background: var(--accent);
   color: #0b0b0c;
-  border-radius: 999px;
+  border-radius: 10px;
   font-weight: 600;
   text-decoration: none;
   transition: top 0.3s var(--ease-expo);
@@ -157,7 +157,7 @@ button {
   gap: 10px;
   min-height: 44px;
   padding: 0 22px;
-  border-radius: 999px;
+  border-radius: 10px;
   font-weight: 560;
   font-size: 15px;
   letter-spacing: -0.01em;
@@ -206,33 +206,6 @@ button {
   transform: translate(2px, -2px);
 }
 
-/* ------------------------------ tags ------------------------------ */
-.lib-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 26px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.02);
-  color: var(--muted);
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.lib-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 10px var(--accent-glow);
-}
-html:not(.tags-on) .lib-tag:not(.pg-lib) {
-  display: none;
-}
-
 /* ------------------------------ grain ------------------------------ */
 .grain {
   position: fixed;
@@ -264,7 +237,7 @@ html:not(.tags-on) .lib-tag:not(.pg-lib) {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 6px 6px 16px;
-  border-radius: 999px;
+  border-radius: 14px;
   background: rgba(17, 17, 19, 0.72);
   border: 1px solid var(--line);
   backdrop-filter: blur(16px) saturate(140%);
@@ -280,73 +253,23 @@ html:not(.tags-on) .lib-tag:not(.pg-lib) {
   letter-spacing: -0.03em;
   font-size: 18px;
 }
-.nav-status {
-  font-size: 11px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  padding: 3px 8px;
-  border-radius: 999px;
-  letter-spacing: 0.02em;
-}
 .nav-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.tag-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  cursor: pointer;
-}
-.tag-toggle .tt-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1px solid var(--muted);
-}
-.tag-toggle[aria-pressed="true"] .tt-dot {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.tag-toggle .tt-state {
-  color: var(--text);
-}
-.tt-short {
-  display: none;
-}
-
 @media (max-width: 980px) {
-  .nav-gh,
-  .nav-status {
+  .nav-gh {
     display: none;
   }
 }
 @media (max-width: 480px) {
-  .tt-long {
-    display: none;
-  }
-  .tt-short {
-    display: inline;
-  }
   .nav {
     padding-left: 12px;
     gap: 6px;
   }
   .nav-logo > span:not(.sr-only) {
     display: none;
-  }
-  .tag-toggle {
-    padding: 0 12px;
   }
 }
 
@@ -360,17 +283,6 @@ html:not(.tags-on) .lib-tag:not(.pg-lib) {
 .sec-head {
   max-width: 980px;
   margin-bottom: clamp(36px, 6vh, 72px);
-}
-.sec-meta {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 22px;
-}
-.sec-index {
-  font-size: 12px;
-  color: var(--dim);
-  letter-spacing: 0.06em;
 }
 .sec-title {
   font-size: clamp(40px, 6.4vw, 104px);
@@ -394,10 +306,8 @@ html:not(.tags-on) .lib-tag:not(.pg-lib) {
   overflow: hidden;
 }
 .card-k {
-  font-size: 12px;
-  color: var(--dim);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 14px;
+  color: var(--muted);
 }
 .muted {
   color: var(--muted);
@@ -417,4 +327,10 @@ html:not(.tags-on) .lib-tag:not(.pg-lib) {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* playground lane names */
+.pg-lib {
+  font-size: 16px;
+  font-weight: 600;
 }

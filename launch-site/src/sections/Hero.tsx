@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { hasWebGL, isMobile, MOTION_ANY, MOTION_DESKTOP, reducedMotion, whenIdle } from "../lib/env";
 import { loadGsap } from "../lib/gsap";
-import { GithubPill, MarkPicture, PortfolioPill, Tag, WordmarkPanel } from "../ui/Primitives";
+import { GithubPill, MarkPicture, PortfolioPill, WordmarkPanel } from "../ui/Primitives";
 
 const MarkScene = lazy(() => import("../three/MarkScene"));
 
@@ -121,13 +121,7 @@ export function Hero() {
       <div className="hero-grid">
         <div className="hero-copy">
           <div className="hero-x">
-            <div className="hero-fade hero-meta">
-              <span className="mono sec-index">01 · 02</span>
-              <Tag>Lenis + GSAP SplitText</Tag>
-            </div>
-          </div>
-          <div className="hero-x">
-            <p className="hero-fade eyebrow mono">Early preview · not publicly available</p>
+            <p className="hero-fade eyebrow">Early preview · not publicly available</p>
           </div>
           <h1 id="hero-title" className="hero-h">
             Write together. Decide with a council.

@@ -69,7 +69,7 @@ export default function Zoom() {
     <section ref={root} className="zoom sec" aria-labelledby="zoom-title">
       <div className="zoom-inner">
         <div className="zoom-head">
-          <SectionHead index="03" tag="GSAP ScrollTrigger" title={<span id="zoom-title">One document. Every mind in it.</span>}>
+          <SectionHead title={<span id="zoom-title">One document. Every mind in it.</span>}>
             Scroll into a schematic of the editor: presence, suggestions you accept or reject, and comments.
           </SectionHead>
         </div>

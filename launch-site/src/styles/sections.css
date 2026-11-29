@@ -26,17 +26,9 @@
   position: relative;
   z-index: 2;
 }
-.hero-meta {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 28px;
-}
 .eyebrow {
-  font-size: 13px;
+  font-size: 15px;
   color: var(--accent);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   margin-bottom: 20px;
 }
 .hero-h {
@@ -255,9 +247,6 @@
   margin-left: auto;
   font-size: 0.85em;
   color: var(--dim);
-  border: 1px solid var(--line);
-  padding: 0.1em 0.7em;
-  border-radius: 999px;
   white-space: nowrap;
 }
 .scr-body {
@@ -739,10 +728,8 @@
 .zoom-label {
   position: absolute;
   font-size: 13px;
-  padding: 7px 12px;
-  border-radius: 999px;
-  background: rgba(11, 11, 12, 0.88);
-  border: 1px solid rgba(255, 90, 31, 0.5);
+  padding: 4px 8px;
+  background: var(--bg);
   white-space: nowrap;
 }
 .zoom-label b {
@@ -796,10 +783,8 @@
     font-size: 13px;
   }
   .zoom-list li {
-    padding: 12px 14px;
-    border-radius: 14px;
-    border: 1px solid var(--line);
-    border-left: 2px solid var(--accent);
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
   }
   .zoom-list b {
     color: var(--accent);
@@ -975,7 +960,7 @@
   position: relative;
   display: inline-flex;
   padding: 4px;
-  border-radius: 999px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--bg);
   margin-bottom: 18px;
@@ -986,7 +971,7 @@
   min-width: 88px;
   padding: 0 18px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   background: transparent;
   cursor: pointer;
   color: var(--muted);
@@ -998,7 +983,7 @@
 .seg-pill {
   position: absolute;
   inset: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--text);
 }
 .seg-label {
@@ -1042,8 +1027,6 @@
 .mh-k {
   font-size: 12px;
   color: var(--dim);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .mh-v {
   font-size: clamp(34px, 4vw, 60px);
@@ -1071,8 +1054,6 @@
 .metric-row dt {
   font-size: 12px;
   color: var(--dim);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .metric-row dd {
   margin: 6px 0 0;
@@ -1196,9 +1177,6 @@
 .focus-label {
   font-size: 12px;
   color: var(--text);
-  border: 1px solid var(--accent);
-  padding: 4px 10px;
-  border-radius: 999px;
 }
 .focus-flow {
   margin-top: 28px;
@@ -1283,10 +1261,9 @@
   position: absolute;
   transform: translateY(-50%);
   font-size: 13px;
-  padding: 7px 12px;
-  border-radius: 999px;
+  padding: 4px 8px;
+  border-radius: 4px;
   background: rgba(11, 11, 12, 0.85);
-  border: 1px solid rgba(255, 90, 31, 0.5);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -1306,6 +1283,10 @@
 @media (max-width: 768px) {
   .mark-stage {
     height: 78vh;
+  }
+  /* the callouts take this corner on small screens */
+  .mark-stage .wm-ui-top {
+    display: none;
   }
   .mark-lines {
     display: none;

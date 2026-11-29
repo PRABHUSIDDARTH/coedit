@@ -66,7 +66,7 @@ Checked in headless Chrome against a local preview on 2026-11-29. Not tested on 
 
 ## Claims mapped to facts
 
-Every sentence and number in the copy maps to a FACT, as an explicit visual label, or as navigation and UI text. Purely structural UI text (section numbers 01–10, library tags, "Replay", "Accept / Reject" placeholders, schematic labels such as "Seat 1", "you", "collaborator", the Playground's real code) carries no product claim.
+Every sentence and number in the copy maps to a FACT, as an explicit visual label, or as navigation and UI text. Purely structural UI text ("Replay", "Accept / Reject" placeholders, schematic labels such as "Seat 1", "you", "collaborator", the Playground's real code) carries no product claim.
 
 | Copy (location) | Mapped FACT |
 |---|---|
@@ -116,7 +116,6 @@ Phrases that are deliberately absent: "available now", "launch day", any date, s
 
 - Every interactive control has a target of at least 44 px and an orange `:focus-visible` ring.
 - The aperture is a `role="slider"` with arrow, Home and End key support. The mark stage rotates with the arrow keys.
-- The library-tag toggle is an `aria-pressed` button and its state persists in `localStorage`.
 - Lazy placeholders are `role="status"` with `aria-busy`.
 - Muted text meets WCAG 2.2 AA contrast. Lighthouse Accessibility scores 100 on both mobile and desktop.
 
@@ -127,7 +126,7 @@ src/main.tsx            entry (?render=mark|compare → tooling pages)
 src/App.tsx             nav, hero, lazy sections, grain
 src/sections/*          one file per section
 src/three/*             SVG geometry, R3F scene, export/compare page
-src/ui/*                pills, tags, schematic screens
+src/ui/*                buttons, section headings, schematic screens
 src/lib/*               env detection, gsap/lenis loader, LazySection
 src/playground/*        the four reveal implementations (also shown as code)
 public/                 fonts, glass fallbacks, coedit-symbol.svg

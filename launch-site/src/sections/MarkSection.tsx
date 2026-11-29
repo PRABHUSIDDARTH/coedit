@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { hasWebGL, isMobile, reducedMotion } from "../lib/env";
-import { MarkPicture, Tag, WordmarkPanel } from "../ui/Primitives";
+import { MarkPicture, WordmarkPanel } from "../ui/Primitives";
 
 const MarkScene = lazy(() => import("../three/MarkScene"));
 
@@ -47,10 +47,6 @@ export default function MarkSection() {
   return (
     <section ref={root} className="mark sec-full" aria-labelledby="mark-title">
       <div className="mark-head">
-        <div className="sec-meta">
-          <span className="mono sec-index">07</span>
-          <Tag>React Three Fiber</Tag>
-        </div>
         <h2 id="mark-title" className="sec-title">The mark, in glass.</h2>
         <p className="sec-lede">Two arcs facing each other, made of glass, bending the document behind them.</p>
       </div>

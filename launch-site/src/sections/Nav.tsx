@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { reducedMotion, whenIdle } from "../lib/env";
 import { GithubPill, PortfolioPill } from "../ui/Primitives";
 
@@ -14,17 +14,6 @@ export function LogoMark({ size = 22 }: { size?: number }) {
 
 export function Nav() {
   const ref = useRef<HTMLElement>(null);
-  const [tagsOn, setTagsOn] = useState(() => document.documentElement.classList.contains("tags-on"));
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("tags-on", tagsOn);
-    try {
-      localStorage.setItem("coedit-tags", tagsOn ? "on" : "off");
-    } catch {
-      /* storage unavailable */
-    }
-  }, [tagsOn]);
-
   // Hide-on-scroll, animated with Motion's vanilla animate(), loaded after idle.
   useEffect(() => {
     if (reducedMotion()) return;
@@ -67,22 +56,9 @@ export function Nav() {
         <a className="nav-logo" href="#top">
           <LogoMark />
           <span>Coedit</span>
-          <span className="nav-status mono">early preview</span>
           <span className="sr-only">, back to top</span>
         </a>
         <div className="nav-actions">
-          <button
-            type="button"
-            className="tag-toggle mono"
-            aria-pressed={tagsOn}
-            onClick={() => setTagsOn((v) => !v)}
-            title="Show or hide the motion-library tags on every section"
-          >
-            <span className="tt-dot" aria-hidden="true" />
-            <span className="tt-long">library tags</span>
-            <span className="tt-short">tags</span>
-            <span className="tt-state">{tagsOn ? "on" : "off"}</span>
-          </button>
           <span className="nav-gh">
             <GithubPill size="sm" />
           </span>

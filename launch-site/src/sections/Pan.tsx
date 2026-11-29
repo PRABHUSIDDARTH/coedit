@@ -55,7 +55,7 @@ export default function Pan() {
     <section ref={root} className="pan sec" aria-labelledby="pan-title">
       <div className="pan-layout">
         <div className="pan-master">
-          <SectionHead index="04" tag="GSAP ScrollTrigger · pin" title={<span id="pan-title">Six surfaces, one workspace.</span>} />
+          <SectionHead title={<span id="pan-title">Six surfaces, one workspace.</span>} />
           <ol className="pan-list" aria-label="Screens">
             {ITEMS.map((it, i) => (
               <li key={it.name} className={i === activeIdx ? "on" : ""}>

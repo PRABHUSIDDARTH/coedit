@@ -19,7 +19,7 @@ export default function Workspace() {
 
   return (
     <section className="ws sec" aria-labelledby="ws-title">
-      <SectionHead index="05" tag="Motion" title={<span id="ws-title">Three editors. Two are live.</span>}>
+      <SectionHead title={<span id="ws-title">Three editors. Two are live.</span>}>
         Switch surfaces without switching tools. In docs and sheets, everyone sees the same state as it changes. The canvas is single-user.
       </SectionHead>
 
@@ -70,33 +70,33 @@ export default function Workspace() {
         <Spotlight />
 
         <div className="card ws-metrics">
-          <span className="mono card-k">docLM · frozen 150-document set · human text with errors added by code</span>
+          <span className="card-k">docLM · frozen 150-document set · human text with errors added by code</span>
           <div className="metric-hero">
             <div className="mh-main">
-              <span className="mono mh-k">score, base → docLM v2</span>
+              <span className="mh-k">Score, base → docLM v2</span>
               <span className="mh-v num">
                 <CountUp to={0.107} decimals={3} /> <span className="mh-arrow">→</span> <CountUp to={0.758} decimals={3} />
               </span>
             </div>
             <div className="mh-main mh-caveat">
-              <span className="mono mh-k">unseen error types</span>
+              <span className="mh-k">Unseen error types</span>
               <span className="mh-v num">0.530</span>
               <span className="mh-note">gain not statistically significant</span>
             </div>
           </div>
           <dl className="metric-row">
             <div>
-              <dt className="mono">seen error types</dt>
+              <dt>Seen error types</dt>
               <dd className="num">0.830</dd>
             </div>
             <div>
-              <dt className="mono">spurious edits, clean text</dt>
+              <dt>Spurious edits, clean text</dt>
               <dd className="num">
                 <CountUp to={11.1} decimals={1} />% <span className="muted">(base 97.8%)</span>
               </dd>
             </div>
             <div>
-              <dt className="mono">valid JSON</dt>
+              <dt>Valid JSON</dt>
               <dd className="num">
                 <CountUp to={100} decimals={0} />%
               </dd>
@@ -105,7 +105,7 @@ export default function Workspace() {
         </div>
 
         <div className="card ws-cta">
-          <span className="mono card-k">built by PrabhuSiddarth</span>
+          <span className="card-k">Built by PrabhuSiddarth</span>
           <p className="ws-cta-line">See the rest of the work.</p>
           <MarkPicture className="ws-cta-mark" />
           <MagneticCTA />
@@ -135,7 +135,6 @@ function Spotlight() {
       }}
     >
       <motion.div className="spot-light" style={{ background: bg }} aria-hidden="true" />
-      <span className="mono card-k">council</span>
       <h3 className="spot-h">Several seats draft. One synthesis.</h3>
       <p className="spot-p">
         With your own API key, the model seats you pick write drafts, critique each other with scored reviews, and synthesise one handoff pack. All seats may
