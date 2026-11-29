@@ -153,5 +153,102 @@ class EndToEnd(unittest.TestCase):
             self.assertNotIn("t-1", reports)
 
 
+class MixedMeta(unittest.TestCase):
+    def test_a_set_with_group_fields_on_only_some_rows_has_no_such_groups(self):
+        meta = [{k: v for k, v in m.items() if k != "kind_group" or i > 1}
+                for i, m in enumerate(META)]  # fmt: skip
+        self.assertEqual(list(E.groups_of(EXAMPLES, meta)), ["all", "clean", "with errors"])
+
+
+class FakeSwitch:
+    """A model whose reply depends on which adapter is active. `broken` names one fault."""
+
+    def __init__(self, broken=None):
+        self.broken, self.active, self.four = broken, "v1c", False
+
+    def select(self, name):
+        if name != "base":
+            self.active = name
+        previous, current = self.active, "base" if name == "base" else self.active
+
+        @contextlib.contextmanager
+        def context():
+            self.current = current
+            yield
+            self.active = previous
+
+        return context()
+
+    def generate(self, _model, _tok, ex):
+        who = self.current
+        if who == "v3":
+            who = "v2" if self.broken != "v3_differs" else "other"
+        if self.broken == "fourth_changes" and self.four and who == "v1c":
+            who = "changed"
+        if self.broken == "no_switch":
+            who = "same"
+        return f'{{"changes": [], "by": "{who}-{ex.id}"}}', 5, False
+
+
+class Smoke(unittest.TestCase):
+    def run_smoke(self, broken=None, name="dev.jsonl", listed=True):
+        records = [
+            {"id": e.id, "task": e.task, "split": "train", "source": "test", "input": e.input,
+             "reference": e.reference}
+            for e in EXAMPLES
+        ]  # fmt: skip
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / name
+            data.write_text("".join(json.dumps(r) + "\n" for r in records))
+            (root / name.replace(".jsonl", ".meta.jsonl")).write_text(
+                "".join(json.dumps(m) + "\n" for m in META)
+            )
+            digest = hashlib.sha256(data.read_bytes()).hexdigest() if listed else "0" * 64
+            (root / "SHA256SUMS").write_text(f"{digest}  dev.jsonl\n")
+            fake = FakeSwitch(broken)
+
+            def add(*_a):
+                fake.four = True
+                return fake.select
+
+            args = argparse.Namespace(
+                data=data, model=Path("unused"), v1c_adapter=Path("unused"),
+                v2_adapter=Path("unused"), out_dir=root / "out",
+            )  # fmt: skip
+            with (
+                mock.patch.object(E, "_gpu"),
+                mock.patch.object(E, "_git", return_value="abc"),
+                mock.patch.object(E, "load_three", return_value=(fake.select, None, None)),
+                mock.patch.object(E, "add_v3", add),
+                mock.patch.object(E.dev_check, "generate", fake.generate),
+                contextlib.redirect_stdout(io.StringIO()) as shown,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                code = E.run_smoke(args)
+                again = E.run_smoke(args) if code == 0 else None
+            return code, shown.getvalue(), again
+
+    def test_a_working_switch_passes_and_the_folder_is_not_reused(self):
+        code, shown, again = self.run_smoke()
+        self.assertEqual(code, 0, shown)
+        self.assertIn("SMOKE PASS", shown)
+        self.assertEqual(again, 2)  # saved replies would hide a later failure
+        self.assertNotIn("eror", shown)
+        self.assertNotIn("t-1", shown)
+
+    def test_each_fault_fails(self):
+        for broken in ("v3_differs", "fourth_changes", "no_switch"):
+            with self.subTest(broken=broken):
+                code, shown, _ = self.run_smoke(broken)
+                self.assertEqual(code, 6, shown)
+                self.assertIn("SMOKE FAIL", shown)
+
+    def test_only_the_listed_dev_file_is_accepted(self):
+        for name, listed in (("eval3.jsonl", True), ("eval2.jsonl", True), ("dev.jsonl", False)):
+            with self.subTest(name=name, listed=listed):
+                self.assertEqual(self.run_smoke(name=name, listed=listed)[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

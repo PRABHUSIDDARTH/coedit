@@ -10,6 +10,7 @@ overwritten; a rerun skips ids that already have a saved reply.
   eval3_run.py set --name eval2 --data .../eval2.jsonl --hash-file docs/doclm/EVAL2_HASH.txt ...
   eval3_run.py heldout --data scripts/doclm/data/heldout.v1.jsonl --v2-outputs ... --out-dir ...
   eval3_run.py verdict --eval3 DIR --eval2 DIR --heldout DIR --out FILE
+  eval3_run.py smoke --data .../dev.jsonl ... --out-dir NEW_DIR   (dev3 only)
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def groups_of(examples: Sequence[Example], meta: Sequence[dict]) -> dict[str, li
     if all("kind_group" in by_id[e.id] for e in examples):
         for name in ("old", "newly_seen", "truly_unseen"):
             out[name] = [i for i in every if by_id[examples[i].id]["kind_group"] == name]
-    else:
+    elif all("seen_kinds_only" in by_id[e.id] for e in examples):
         seen = [by_id[e.id]["seen_kinds_only"] for e in examples]
         out["seen_kinds_only=true"] = [i for i in every if seen[i]]
         out["seen_kinds_only=false"] = [i for i in every if not seen[i]]
@@ -190,10 +191,9 @@ def render_verdict(eval3: dict, eval2: dict, heldout: dict) -> str:
 # ---------------------------------------------------------------- models
 
 
-def load_four(model_path: Path, v1c: Path, v2: Path, v3: Path):
-    """eval2_run.load_three plus the v3 adapter on the same base. load_three has already fixed
-    which adapter name is v1c, so adding v3 does not change it."""
-    three, model, tok = load_three(model_path, v1c, v2)
+def add_v3(three, model, v3: Path):
+    """Add the v3 adapter to what load_three returned: select(name) for all four. load_three has
+    already fixed which adapter name is v1c, so adding v3 does not change it."""
     model.load_adapter(v3, adapter_name="v3")
     model.eval()
 
@@ -203,7 +203,13 @@ def load_four(model_path: Path, v1c: Path, v2: Path, v3: Path):
             return contextlib.nullcontext()
         return three(name)
 
-    return select, model, tok
+    return select
+
+
+def load_four(model_path: Path, v1c: Path, v2: Path, v3: Path):
+    """eval2_run.load_three plus the v3 adapter on the same base."""
+    three, model, tok = load_three(model_path, v1c, v2)
+    return add_v3(three, model, v3), model, tok
 
 
 def _committed() -> bool:
@@ -262,6 +268,72 @@ def run_set(args: argparse.Namespace) -> int:
     (out / REPORT).write_text(text, encoding="utf-8")
     print(text)
     return 0
+
+
+# before the fourth adapter, then after it. v3 goes first and v2 between the others, so a switch
+# that did not take effect would show
+SMOKE_THREE = ("base", "v2", "v1c")
+SMOKE_FOUR = ("v3", "base", "v2", "v1c")
+
+
+def run_smoke(args: argparse.Namespace) -> int:
+    """Four-adapter switching on the real model, on dev3 only, with v2's adapter in v3's slot:
+    v3 must reply as v2 does, and adding it must not change base, v1c or v2."""
+    data, out = args.data.expanduser(), args.out_dir.expanduser()
+    sums = data.with_name("SHA256SUMS")
+    if data.name != "dev.jsonl" or not (sums.exists() and hash_matches(data, sums)):
+        print("refused: the smoke test takes only the dev.jsonl listed in its SHA256SUMS",
+              file=sys.stderr)  # fmt: skip
+        return 2
+    if out.exists() and any(out.iterdir()):
+        print(f"refused: {out} is not empty; saved replies would be reused", file=sys.stderr)
+        return 2
+    _gpu()
+    v1c, v2 = (p.expanduser() for p in (args.v1c_adapter, args.v2_adapter))
+    examples = read_jsonl(data)
+    meta_path = data.with_name(data.stem + ".meta.jsonl")
+    meta = [json.loads(x) for x in meta_path.read_text().splitlines()]
+    out.mkdir(parents=True, exist_ok=True)
+
+    def replies(select, models, stage: str) -> dict:
+        found = {}
+        for name in models:
+            with select(name):
+                found[name] = generate_all(
+                    examples,
+                    out / f"smoke_outputs.{stage}.{name}.jsonl",
+                    lambda ex: dev_check.generate(model, tok, ex),
+                )
+            print(f"{stage}: {name}: {len(found[name])} replies", flush=True)
+        return found
+
+    def differing(a: dict, b: dict) -> int:
+        keys = ("reply", "new_tokens", "hit_max_new_tokens")
+        return sum(any(a[e.id][k] != b[e.id][k] for k in keys) for e in examples)
+
+    three, model, tok = load_three(args.model.expanduser(), v1c, v2)
+    before = replies(three, SMOKE_THREE, "three")
+    after = replies(add_v3(three, model, v2), SMOKE_FOUR, "four")
+
+    n = len(examples)
+    ok = True
+    for name in SMOKE_THREE:
+        changed = differing(before[name], after[name])
+        print(f"{name}: replies changed by adding the fourth adapter: {changed}/{n}")
+        ok &= changed == 0
+    twin = differing(after["v3"], after["v2"])
+    print(f"v3 (v2's adapter) replies differing from v2's: {twin}/{n}")
+    ok &= twin == 0
+    for other in ("base", "v1c"):
+        apart = differing(after["v2"], after[other])
+        print(f"v2 differs from {other} on {apart}/{n} (0 would mean no switch took effect)")
+        ok &= apart > 0
+    # the report code, on real replies
+    summary = summarise(examples, meta, {m: after[m] for m in MODELS})
+    header = {"scripts commit": _git("rev-parse", "HEAD"), "note": "v3 IS v2's adapter here"}
+    (out / REPORT).write_text(render("dev3 smoke", header, summary), encoding="utf-8")
+    print("SMOKE PASS" if ok else "SMOKE FAIL")
+    return 0 if ok else 6
 
 
 def run_heldout(args: argparse.Namespace) -> int:
@@ -349,12 +421,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.add_argument("--model", type=Path, required=True)
         p.add_argument("--v3-adapter", type=Path, required=True)
         p.add_argument("--out-dir", type=Path, required=True)
+    m = sub.add_parser("smoke")
+    for name in ("--data", "--model", "--v1c-adapter", "--v2-adapter", "--out-dir"):
+        m.add_argument(name, type=Path, required=True)
     v = sub.add_parser("verdict")
     for name in ("--eval3", "--eval2", "--heldout", "--out"):
         v.add_argument(name, type=Path, required=True)
     args = ap.parse_args(argv)
     try:
-        return {"set": run_set, "heldout": run_heldout, "verdict": run_verdict}[args.command](args)
+        commands = {"set": run_set, "heldout": run_heldout, "verdict": run_verdict,
+                    "smoke": run_smoke}  # fmt: skip
+        return commands[args.command](args)
     except Exception as e:  # noqa: BLE001 - never let a traceback print data
         print(f"CRASH: {safe_error(e)}", file=sys.stderr)
         return 1

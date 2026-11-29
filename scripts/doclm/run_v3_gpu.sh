@@ -4,6 +4,7 @@
 # Safe to rerun after an interruption: finished steps are skipped, training resumes from its last
 # checkpoint, evaluation skips replies already saved.
 #
+#   bash scripts/doclm/run_v3_gpu.sh smoke   # dev3 only: four-adapter switching, v2 in v3's slot
 #   bash scripts/doclm/run_v3_gpu.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -25,6 +26,15 @@ if ((free < NEEDED_MIB)); then
   exit 4
 fi
 (cd "$DATA" && sha256sum -c --quiet SHA256SUMS)
+
+if [[ "${1:-}" == smoke ]]; then
+  out="$HOME/doclm-runs/v3-smoke/$(date +%Y%m%d-%H%M%S)"
+  echo "smoke output: $out"
+  exec "$PY" -B scripts/doclm/eval3_run.py smoke --data "$DATA/dev.jsonl" --model "$BASE" \
+    --v1c-adapter "$HOME/doclm-runs/v1c-lora/adapter" \
+    --v2-adapter "$HOME/doclm-runs/v2-lora/adapter" --out-dir "$out"
+fi
+[[ $# -eq 0 ]] || { echo "usage: $0 [smoke]" >&2; exit 2; }
 mkdir -p "$EVAL"
 
 train() { # out-dir epochs
@@ -33,9 +43,19 @@ train() { # out-dir epochs
     return
   fi
   mkdir -p "$1"
-  local started=$SECONDS
+  local started=$SECONDS sampler status=0
+  echo "training start: $(date -Is)" | tee -a "$1/train.log"
+  # whole-GPU memory once a second, desktop processes included
+  nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 1000 >>"$1/vram_mib.log" &
+  sampler=$!
   "$PY" -B scripts/doclm/train_lora.py --data "$DATA" --model "$BASE" --out "$1" \
-    --epochs "$2" 2>&1 | tee -a "$1/train.log" | grep -E '^(GPU|train |rows|step |DONE)'
+    --epochs "$2" 2>&1 | tee -a "$1/train.log" | grep -E '^(GPU|train |rows|step |DONE)' || status=$?
+  kill "$sampler"
+  wait "$sampler" 2>/dev/null || true
+  echo "training end: $(date -Is) (pipeline exit $status)" | tee -a "$1/train.log"
+  echo "peak whole-GPU memory sampled: $(sort -n "$1/vram_mib.log" | tail -1) MiB" |
+    tee -a "$1/train.log"
+  ((status == 0)) || return "$status"
   echo "wall-clock including loading: $((SECONDS - started)) s" | tee -a "$1/train.log"
 }
 
