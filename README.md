@@ -57,6 +57,8 @@ Open **http://localhost:5173**. `make seed` creates demo accounts and a workspac
 
 `website/` is the static product page, deployed separately from the app. It uses two extra dependencies that are not part of the app stack: three.js (bundled into `website/assets/hero.js` for the 3D logo) and esbuild (to build that bundle). See `website/README.md`.
 
+`launch-site/` is a separate, standalone launch page (Vite + React + TypeScript static build), also deployed separately and sharing no code with the app. Its extra dependencies are not part of the app stack: vite, React, GSAP (ScrollTrigger and SplitText from the public `gsap` package, GSAP Standard no-charge licence), Lenis, Motion, Anime.js, three.js with React Three Fiber and drei, and the Geist fonts. Versions are pinned in `launch-site/package.json`; see `launch-site/README.md`.
+
 ## Honest status
 
 - **Verified in a browser:** Canvas (persists after reload, read-only for viewers, exports open, no console or CSP errors, stale-save conflicts). Docs and sheets were checked by hand in Chrome and with a scripted second user.
