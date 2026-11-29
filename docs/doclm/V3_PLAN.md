@@ -144,3 +144,20 @@ Merged export, merged-vs-adapter agreement on dev3, GGUF Q4_K_M, CPU gate (withi
 - The "Consequence" paragraph no longer applies: eval3 is the same kind of text (mostly man pages) as v2's data. It does **not** test a new text domain.
 
 Kinds, roles, set sizes, composition, decision rule and training are unchanged.
+
+### 2. Build results and label spot check (2026-11-29, before the freeze; no model had seen eval3)
+
+**Pool:** 2,400 packages unpacked, 1,483 new paragraphs from 415 packages, none shared with the v2 pool (`~/doclm-data/v3-staging/FRESH_POOL_REPORT.json`). Package lists: `docs/doclm/V3_PACKAGES.md`.
+
+**Shortfall (accepted, no further downloads or finder changes):**
+- train3 got **328** newly-seen documents, not 500, including all 195 that v2's leftover paragraphs could supply (the registered fallback). So train3 is **2,628** documents, **904 empty (34.4%)**.
+- dev3 got **46** newly-seen documents, not 50 (17 from dev2's dropped leftovers): 176 rows.
+- Newly-seen training errors are uneven: modal_form 200, verb_s 69, extra_apostrophe 58, adverb_form 28, **missing_to 12**.
+- Because the leftovers were used, some train3 new paragraphs share packages (not paragraphs) with v2's training or dev text. eval3 does not: all its packages are fresh.
+- Hard negatives came out as 177 variants and 123 unchanged paragraphs (variants: contract 91, wording 44, expand 25, british 15, serial_comma 2).
+
+**eval3:** 150 documents (45 clean, 35 per group; 93 with one error, 12 with two), 100 packages. Errors by kind: truly unseen: intro_comma 12, relative_pronoun 11, number_noun 5, missing_article 4, pronoun_case 4. Newly seen: **modal_form 20**, extra_apostrophe 7, adverb_form 3, missing_to 3, verb_s 3. The newly-seen group is mostly one kind.
+
+**Overlap, train3 against eval3 / eval2 / held-out:** no input hit. The only hits are reference-to-reference (5,811 and 2,977), the fixed reason sentences and short identical edits seen in v2; held-out has 0 hits. Highest share of one held document's 5-grams in one training document: 4.2% / 3.8% / 0.0%.
+
+**Spot check by Claude, 40 staged eval3 rows (10 per group), the only time eval3 text was printed:** all gold edits on the 30 errored rows are correct. **The clean set is noisy:** at least 3 of the 10 clean rows hold the author's own mistakes (rows 33, 35, 40), and row 36 is borderline. Some "spurious" edits will therefore be correct ones. This hits all models alike; spurious rates on eval3 are likely overstated. Clean rows were not hand-replaced. Several errored rows also hold authors' own errors besides the injected one. No finder or data change followed the spot check. The sheet for the user's own check is `~/doclm-data/v3/eval3_review.csv`.
