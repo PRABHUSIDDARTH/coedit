@@ -162,7 +162,8 @@ async def test_the_route_uses_the_models_location_but_does_not_return_it(
 
 LINE = re.compile(
     r"^fix_request user=[0-9a-f]{16} doc=\S+ status=(\d{3}) chars=(\d+) model=(\S+) "
-    r"fallback=(yes|no) ms=(\d+) suggestions=(\d+) ambiguous=(\d+) noop_dropped=(\d+)$"
+    r"fallback=(yes|no) ms=(\d+) suggestions=(\d+) ambiguous=(\d+) noop_dropped=(\d+) "
+    r"consent=(yes|no) left_system=(yes|no)$"
 )
 SECRET_TEXT = "Zyxquell the aardwolf recieve teh notes with teh pens."
 
@@ -204,6 +205,7 @@ async def test_refused_and_failed_requests_are_logged_too(
         assert (await ask(world, SECRET_TEXT, who="viewer")).status_code == 403
     down, refused = lines(caplog)
     assert down.group(1, 4) == ("503", "yes")  # the fallback step was reached and refused
+    assert down.group(9, 10) == ("no", "no")
     assert refused.group(1, 3, 4, 6) == ("403", "-", "no", "0")
     assert "aardwolf" not in caplog.text
 
@@ -219,7 +221,8 @@ async def test_the_line_says_when_a_fallback_provider_answered(
     )
     server.error = httpx.ConnectError("refused")
     with caplog.at_level(logging.INFO, logger="coedit.fix"):
-        await ok(world, TEXT)
+        await ok(world, TEXT, allow_fallback=True)
     (line,) = lines(caplog)
     assert line.group(3, 4) == ("third-party-model", "yes")
+    assert line.group(9, 10) == ("yes", "yes")  # consent was given and the text left
     assert "sk-not-real" not in caplog.text

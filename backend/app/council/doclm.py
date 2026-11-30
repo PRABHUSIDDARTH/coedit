@@ -1,9 +1,9 @@
 """Optional local docLM provider for suggest_edits, with automatic fallback.
 
 Off unless DOCLM_URL is set: then the request goes to scripts/doclm/serve_doclm.py, and if the
-call fails or the reply is not a valid suggest_edits JSON object, the existing provider that the
-caller passed in is asked instead. NOTE: a fallback sends the document to that provider, which may
-be a third-party API. Nothing in the app calls this module yet.
+call fails or the reply is not a valid suggest_edits JSON object, the `fallback` that the caller
+passed in is asked instead. NOTE: if that fallback is a provider, the document is sent to it, so
+the caller must pass one only with the user's consent (routers/fix.py does that check).
 
 SYSTEM_PROMPT and build_messages must equal scripts/doclm/scoring.py's (the adapter was trained
 on them, and the server uses the adapter only for exactly this system prompt); a test in

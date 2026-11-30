@@ -172,7 +172,7 @@ None has been built or tested end to end. Today the editor sends **the whole doc
 
 ### Option B: `DOCLM_FALLBACK` to a provider
 
-**How it works in the code:** the provider is called only **after** the docLM call fails. With `DOCLM_URL` empty, Fix returns 409 and never reaches the fallback, so running "provider only" means setting `DOCLM_URL` to an address that fails. That is a workaround: every check logs a warning, a server that hangs makes the user wait 60 s first, and the app reports the survey as available although it cannot run. `DOCLM_FALLBACK` can be `anthropic`, `openai` or `google`.
+**How it works in the code:** the provider is called only **after** the docLM call fails, and only for a request that carries `"allow_fallback": true`. **The editor does not send that flag yet, so this option does not work from the app** until a consent button exists ([BETA_TASKS.md](../BETA_TASKS.md), task b). With `DOCLM_URL` empty, Fix returns 409 and never reaches the fallback, so running "provider only" means setting `DOCLM_URL` to an address that fails. That is a workaround: every check logs a warning, a server that hangs makes the user wait 60 s first, and the app reports the survey as available although it cannot run. `DOCLM_FALLBACK` can be `anthropic`, `openai` or `google`.
 
 **Costs money, paid by each user:** the fallback uses **the requesting user's own saved key and no other**. A user without a saved key for that provider gets an error. Paying for your users with one operator key needs new code. The operator pays nothing to the provider.
 
@@ -203,7 +203,7 @@ A GPU service that starts when requests arrive and stops (scales to zero) when i
 
 | Measure | How | Why it decides |
 |---|---|---|
-| **Cold start** | From scaled-to-zero: request to first reply, split into machine start, container start and model load. At least 20 cold starts at different times; report median and worst | Fix waits **60 s**. A cold start beyond it means an error, or with a fallback set, text sent to a provider (until consent exists, task b) |
+| **Cold start** | From scaled-to-zero: request to first reply, split into machine start, container start and model load. At least 20 cold starts at different times; report median and worst | Fix waits **60 s**. A cold start beyond it means an error or, for a request that allows a configured fallback, the text sent to that provider |
 | **p50 latency** (and p95) | At least 100 warm requests, at about 100 and 500 words, timed from the Coedit API's location so network time counts. Also p50 with the share of cold requests that expected traffic would cause | Whether it beats CPU's 19 to 36 s at 500 words |
 | **Cost per 1,000 checks** | From the host's billed amounts, including cold-start time, idle time before shutdown, any minimum instances, storage and network. At two or three traffic patterns, from one check now and then to steady use | Compare with a CPU machine and with option B. Sparse traffic may mostly pay for starts and idle time |
 | Scale-down delay | How long it stays warm, and the cost of lengthening it | Trades cost against cold starts |

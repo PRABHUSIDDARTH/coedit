@@ -136,7 +136,7 @@ The merged weights are one model with the adapter always on. They are **not** sc
 - **Intended use:** local, experimental suggestions for mechanical errors in short English technical prose, **reviewed by a person** before being applied.
 - **Not for:** the other five tasks, automatic application of edits, or any use where a wrong or missed edit matters.
 - **Untested:** long or multi-paragraph documents, code, lists, tables, non-English text and non-technical writing.
-- **In Coedit (early preview):** the "Fix mistakes" button in documents, off unless `DOCLM_URL` is set. Nothing is applied until a person accepts it. If docLM fails, `DOCLM_FALLBACK=none` (the default) shows an error and sends the document nowhere else; setting a provider there sends the document to that third-party API with the user's own key. The founder survey also needs `DOCLM_URL`, but its simulated respondents run on the **untuned base** with the adapter off.
+- **In Coedit (early preview):** the "Fix mistakes" button in documents, off unless `DOCLM_URL` is set. Nothing is applied until a person accepts it. If docLM fails, `DOCLM_FALLBACK=none` (the default) shows an error and sends the document nowhere else. With a provider set there, the document goes to that third-party API, with the user's own key, only for an API request that carries `allow_fallback: true`; the editor does not send it yet. The founder survey also needs `DOCLM_URL`, but its simulated respondents run on the **untuned base** with the adapter off.
 
 ## Known limitations
 

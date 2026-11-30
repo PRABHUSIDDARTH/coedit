@@ -111,7 +111,8 @@ class Settings(BaseSettings):
     # weights behind it: add only builds that have passed a gate.
     doclm_extra_models: str = ""
     # "Fix mistakes" when docLM fails: "none" (an error; the document goes nowhere else) or a
-    # provider, which is then sent the document using the requesting user's own saved key.
+    # provider. A provider is sent the document, with the requesting user's own saved key, only
+    # for a request that carries allow_fallback: true.
     doclm_fallback: Literal["none", "anthropic", "openai", "google"] = "none"
     # Founder survey: persona calls in flight at once. The local server generates one at a time,
     # so more mostly queues them.
