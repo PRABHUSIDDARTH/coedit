@@ -449,6 +449,14 @@ async def council_adapters(
     return adapters
 
 
+async def _mark_partial(out: RunOut, run: CouncilRun) -> bool:
+    """For a survey run: "partial" is worked out from what is stored; `status` stays as it is."""
+    if resume := await job.resume_point(run):
+        out.partial, out.failed_stage = True, resume.failed_stage
+        out.resume_stages = list(resume.stages)
+    return out.partial
+
+
 async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
     steps = (
         await db.scalars(
@@ -477,10 +485,8 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
     out.report = [f"{s.stage.value} by {s.provider}: {s.error}" for s in steps if s.error]
     out.timeouts = sum(1 for s in steps if (s.error or "").startswith("timed out"))
     out.retries = sum((s.retry_of is not None) + (s.sdk_retries or 0) for s in steps)
-    if survey is not None and (resume := await job.resume_point(run)):
-        out.partial, out.failed_stage = True, resume.failed_stage
-        out.resume_stages = list(resume.stages)
-        out.report.append(f"partial: failed at {resume.failed_stage}")
+    if survey is not None and await _mark_partial(out, run):
+        out.report.append(f"partial: failed at {out.failed_stage}")
     if survey is not None and (dropped := await job.dropped_duplicates(run.id)):
         out.report.append(
             f"contracts: {len(dropped)} repeated endpoint or schema left out (the first was "
@@ -522,7 +528,11 @@ async def list_runs(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -
     surveyed = set(
         await db.scalars(select(SurveyRun.run_id).where(SurveyRun.run_id.in_([r.id for r in runs])))
     )
-    return [run_summary(run, run.id in surveyed) for run in runs]
+    out = [run_summary(run, run.id in surveyed) for run in runs]
+    for row, run in zip(out, runs, strict=True):
+        if row.has_survey:  # at most ten rows; each needs a few queries of its own
+            await _mark_partial(row, run)
+    return out
 
 
 @router.get("/council/runs/{run_id}", response_model=RunOut)

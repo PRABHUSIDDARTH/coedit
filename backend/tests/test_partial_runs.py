@@ -229,3 +229,34 @@ async def test_a_contract_over_the_cap_saves_no_contract_file_and_leaves_the_run
     assert got["contracts_ok"] is False
     assert "2 components; the limit is 1" in got["contract_problems"]["openapi.yaml"][0]
     assert any("schemas/ not saved" in line for line in run["report"])
+
+
+async def listed(world: World, run_id: str) -> dict:
+    resp = await world.owner.get(f"/api/workspaces/{world.workspace_id}/council/runs")
+    assert resp.status_code == 200, resp.text
+    return next(r for r in resp.json() if r["id"] == run_id)
+
+
+async def test_the_runs_list_says_partial_and_keeps_the_stored_status(
+    world: World, scripted, server
+) -> None:
+    editor = scripted[Provider.anthropic]
+    complete = editor.synthesis_text
+    editor.synthesis_text = "=== FILE: AGENTS.md ===\n# AGENTS.md\nx\n"
+    first = await run_to_end(world, survey=SURVEY)
+    row = await listed(world, first["id"])
+    assert (row["status"], row["partial"], row["failed_stage"]) == ("done", True, "synthesis")
+    assert row["resume_stages"] == ["synthesis", "architecture"]
+    editor.synthesis_text = complete
+    await rerun_to_end(world, first["id"])
+    row = await listed(world, first["id"])
+    assert (row["status"], row["partial"], row["failed_stage"]) == ("done", False, None)
+
+
+async def test_the_runs_list_never_calls_a_run_without_a_survey_partial(
+    world: World, scripted, server
+) -> None:
+    fail_at(scripted[Provider.anthropic], "synthesis")
+    run = await run_to_end(world)
+    row = await listed(world, run["id"])
+    assert (row["status"], row["partial"], row["resume_stages"]) == ("failed", False, [])
