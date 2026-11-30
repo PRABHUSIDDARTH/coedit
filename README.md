@@ -125,7 +125,7 @@ A later adapter, v3, passed its pre-registered adoption rule. **The app and the 
 - **No claim of better generalization to unseen kinds.** The registered eval3 test passed (+0.068 [+0.007, +0.157]), but mostly on four documents of one error kind, and on eval2's 36 unseen-kind documents v3 scored lower (−0.086, interval −0.183 to +0.009).
 - **Fewer edits to correct text is not established** (2 against 5 of 45 clean eval3 documents).
 - **eval3 is limited:** few errors per unseen kind, one error kind (`modal_form`) in 20 of the 35 newly-trained-kind documents, noisy "clean" documents, the same type of text as training with machine-injected errors, and unchecked licences on the added source packages.
-- **CPU:** the Q4_K_M version scored 0.698 against the unquantized 0.753 and **failed** its gate. A diagnostic points to that quantization itself (why is not diagnosed), and a larger Q8_0 file passed the same checks (0.7525). Coedit uses no CPU model; one 500-word check took 19 to 36 s on 4 or 8 desktop cores ([CPU serving](docs/doclm/CPU_SERVING.md)).
+- **CPU:** the Q4_K_M version scored 0.698 against the unquantized 0.753: **failed, cause not yet diagnosed**. A later diagnostic points to, but does not prove, a loss from that quantization, and a larger Q8_0 file passed the same checks (0.7525). Coedit uses no CPU model; one 500-word check took 19 to 36 s on 4 or 8 desktop cores ([CPU serving](docs/doclm/CPU_SERVING.md)).
 
 Details: [v3 report](docs/doclm/V3_REPORT.md) and [model card](docs/doclm/MODEL_CARD.md#doclm-v3-passed-the-rule-not-deployed).
 
