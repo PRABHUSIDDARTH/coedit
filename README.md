@@ -104,7 +104,7 @@ docker network inspect coedit_default -f '{{(index .IPAM.Config 0).Subnet}}'   #
 
 ## docLM (experimental local edit suggestions)
 
-**Early preview.** docLM v2 is a LoRA adapter on Phi-4-mini-instruct that does one thing, **`suggest_edits`**: it proposes edits that a person accepts or rejects. It was trained on 1,200 documentation paragraphs and 800 model-generated passages, all with errors injected by code. Full numbers, data sources and limits are in the [model card](docs/doclm/MODEL_CARD.md).
+**Early preview. v2 is the model Coedit serves and was demoed with** (locally; Coedit is not deployed anywhere). docLM v2 is a LoRA adapter on Phi-4-mini-instruct that does one thing, **`suggest_edits`**: it proposes edits that a person accepts or rejects. It was trained on 1,200 documentation paragraphs and 800 model-generated passages, all with errors injected by code. Full numbers, data sources and limits are in the [model card](docs/doclm/MODEL_CARD.md).
 
 | eval2 (150 documents; mean score, 95% bootstrap interval) | |
 |---|---|
@@ -117,8 +117,20 @@ docker network inspect coedit_default -f '{{(index .IPAM.Config 0).Subnet}}'   #
 - **On documents that need no edits, v2 still proposed some on 11.1%.**
 - **The held-out set was not improved:** 0.591 for v2 against 0.597 for the untuned base (50 tasks, Claude-drafted, not human-reviewed, 8 or 9 per type). That is one reason the server turns the adapter on **only for `suggest_edits`** and runs everything else, including the survey's simulated respondents, on the untuned base.
 
+### v3: passed its rule, not deployed
+
+A later adapter, v3, passed its pre-registered adoption rule. **The app and the model server still use v2.**
+
+- **Better on the five error kinds added to its training:** 0.786 against 0.647 on 35 new documents (paired +0.139 [+0.043, +0.253]). Over all 150 documents of the new set, eval3: 0.753 against 0.673.
+- **No claim of better generalization to unseen kinds.** The registered eval3 test passed (+0.068 [+0.007, +0.157]), but mostly on four documents of one error kind, and on eval2's 36 unseen-kind documents v3 scored lower (−0.086, interval −0.183 to +0.009).
+- **Fewer edits to correct text is not established** (2 against 5 of 45 clean eval3 documents).
+- **eval3 is limited:** few errors per unseen kind, one error kind (`modal_form`) in 20 of the 35 newly-trained-kind documents, noisy "clean" documents, the same type of text as training with machine-injected errors, and unchecked licences on the added source packages.
+- **CPU:** the Q4_K_M version scored 0.698 against the unquantized 0.753 and **failed** its gate; **failed, cause not yet diagnosed** ([CPU serving](docs/doclm/CPU_SERVING.md)).
+
+Details: [v3 report](docs/doclm/V3_REPORT.md) and [model card](docs/doclm/MODEL_CARD.md#doclm-v3-passed-the-rule-not-deployed).
+
 ```bash
-# scoped server on 127.0.0.1:8009: adapter for suggest_edits, untuned base for everything else
+# scoped server on 127.0.0.1:8009: adapter for suggest_edits, untuned base for everything else: adapter for suggest_edits, untuned base for everything else
 ~/doclm-env/bin/python scripts/doclm/serve_doclm.py \
     --model-path ~/doclm-models/Phi-4-mini-instruct --adapter ~/doclm-runs/v2-lora/adapter
 curl http://127.0.0.1:8009/health
@@ -134,7 +146,7 @@ The weights and training data are not in this repository. By default the server 
 - **AI council:** one real end-to-end run on Gemini and Groq. NVIDIA NIM, OpenAI, Anthropic and Ollama adapters exist but have **not** been run live. It has not been compared against a single model.
 - **Canvas** is single-user: no realtime co-editing, images or version history.
 - **Not deployed:** it runs locally with Docker Compose.
-- **docLM (early preview):** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it. Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
+- **docLM (early preview):** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it (v2; v3 is not deployed). Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
 
 Everything that has and hasn't been tested, plus known limitations, is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 

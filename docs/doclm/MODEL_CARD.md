@@ -1,6 +1,6 @@
-# Model card: docLM v2
+# Model card: docLM (v2 in use; v3 evaluated, not deployed)
 
-> **Coedit serves v2.** A later model, v3, passed its pre-registered adoption rule but is **not served**; see [docLM v3](#docllm-v3-adopted-under-the-rule-not-served) at the end.
+> **v2 is the model Coedit serves and was demoed with** (locally: Coedit is not deployed anywhere). A later model, v3, passed its pre-registered adoption rule but is **not deployed**; see [docLM v3](#doclm-v3-passed-the-rule-not-deployed) at the end. Everything above that section is about v2.
 
 > **Early preview.** docLM does one thing, `suggest_edits`: it proposes edits that a person accepts or rejects. Its measurements come from machine-injected errors, and it did not score higher than the untuned base overall on the held-out set.
 
@@ -149,20 +149,35 @@ The merged weights are one model with the adapter always on. They are **not** sc
 - **Placing an edit:** Coedit applies a suggestion only when it can tell which words are meant (whole words, plus the model's sentence number when there are several). Otherwise it is shown as ambiguous.
 - **The merged export was not served in Coedit.** The provided servers need an adapter folder or sharded weights, and the export is a single file.
 
-## docLM v3 (adopted under the rule, not served)
+## docLM v3 (passed the rule, not deployed)
 
-Same recipe as v2, with 628 more training documents (328 with five added error kinds, 300 hard negatives). Full results and limits: [V3_REPORT.md](V3_REPORT.md). The app and serving configuration were **not** changed.
+v3 passed all five criteria of its [pre-registered rule](V3_PLAN.md). It is **not deployed**: the app and the model server still use v2. Same recipe as v2, with 628 more training documents (328 with five added error kinds, 300 hard negatives). Full results: [V3_REPORT.md](V3_REPORT.md).
 
-| Measure | v2 | v3 |
-|---|---|---|
-| eval3 mean score, 150 new documents | 0.673 | 0.753 (paired +0.080 [+0.039, +0.125]) |
-| eval3 clean documents changed, of the same 45 | 5 | 2 (an improvement is not established) |
-| eval2 mean score | 0.758 | 0.771 (no detectable difference) |
-| eval2 documents with kinds neither trained on (36) | 0.530 | 0.444 (paired −0.086 [−0.183, +0.009]) |
-| Held-out overall, adapter on for all six tasks | 0.591 | 0.665 (interval of the difference includes 0); `suggest_edits` tied |
+| Measure | v2 | v3 | v3 − v2, paired 95% bootstrap interval |
+|---|---|---|---|
+| eval3 mean score, 150 new documents | 0.673 | 0.753 | +0.080 [+0.039, +0.125] |
+| eval3, the five error kinds added in v3 (35) | 0.647 | 0.786 | +0.139 [+0.043, +0.253] |
+| eval3, kinds v2 already trained on (35) | 0.827 | 0.879 | +0.052 [−0.034, +0.146] (includes 0) |
+| eval3, kinds neither trained on (35) | 0.268 | 0.336 | +0.068 [+0.007, +0.157] (see below) |
+| eval2, kinds neither trained on (36) | 0.530 | 0.444 | −0.086 [−0.183, +0.009] |
+| eval2, all 150 | 0.758 | 0.771 | +0.013 [−0.032, +0.058] (no detectable difference) |
+| eval3 clean documents changed, of the same 45 | 5 | 2 | not established (clean-score difference [0.000, +0.156]) |
+| Held-out overall, adapter on for all six tasks | 0.591 | 0.665 | +0.075 [−0.017, +0.173] (includes 0); `suggest_edits` tied |
 
-- The registered claim of better generalisation to truly-unseen kinds passed (+0.068 [+0.007, +0.157], 35 documents), but most of it is four documents of one kind, and eval2's unseen kinds went the other way. **Do not claim that v3 generalises better to new kinds of error.**
-- Unchanged limits: machine-injected errors, documentation-style English, small per-kind groups, noisy clean documents, licences of the added source packages not reviewed.
-- Merged export: `~/doclm-models/docLM-v3-merged` (174 of 176 dev3 replies identical to the adapter's).
-- **CPU (GGUF Q4_K_M): NO-GO.** It scored 0.698 against its own unquantized 0.753: [CPU_SERVING.md](CPU_SERVING.md).
+**What this supports:** v3 is better at the error kinds added to its training.
 
+**No claim of better generalization to unseen kinds.** The registered test for that claim on eval3 did pass (+0.068, interval above 0), but a breakdown made after seeing the result shows it is not convincing evidence: 31 of the 35 documents scored the same, most of the summed gain is four documents of one kind (`number_noun`), and without the five documents containing that kind the difference is +0.013 [0.000, +0.033]. On eval2's 36 documents with unseen kinds, v3 scored **lower** (−0.086, interval −0.183 to +0.009, which includes 0).
+
+**Spurious edits:** v3 changed no more clean documents than v2 on eval3 (2 against 5) or eval2 (4 against 5). **An improvement is not established.**
+
+**Limits of eval3:**
+
+- **Low power on unseen kinds:** 35 documents, 4 to 12 errors per kind; per-kind results are not corrected for the number of comparisons.
+- **Uneven newly-seen group:** `modal_form` is in 20 of its 35 documents. `adverb_form`, `missing_to` and `verb_s` have 3 each, and v3 scores 0 on `missing_to` although it was trained (12 training errors).
+- **Noisy clean documents:** at least 3 of 10 checked hold the author's own mistakes, so some "spurious" edits are correct ones.
+- **Same kind of text** as the training data (mostly man pages) with machine-injected errors. No errors people actually made.
+- **Package licences unchecked:** the added text comes from Ubuntu packages whose licences were not reviewed. Neither the data nor the weights are published here.
+
+**Other:** merged export `docLM-v3-merged` matched the adapter's reply on 174 of 176 dev3 documents.
+
+**CPU:** the Q4_K_M (GGUF) version **failed** its gate, 0.698 against the unquantized 0.753 on eval3; **failed, cause not yet diagnosed**. See [CPU_SERVING.md](CPU_SERVING.md).
