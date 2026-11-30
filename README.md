@@ -38,9 +38,9 @@ Built solo as a full-stack project to learn how realtime systems, access control
 ## Engineering decisions worth a look
 
 - **Two services, one permission model.** The API and the sync server share one source of truth for roles. The sync server re-checks every connection's role every 30 seconds, so demoting someone cuts off writes without waiting for a reconnect.
-- **LLM calls with someone else's key.** Keys are typed per run and never stored. Each run has token and cost caps, and provider URLs pass an SSRF guard before any request leaves the server. Local providers such as Ollama are off unless explicitly enabled.
+- **LLM calls with someone else's key.** Keys for the built-in providers are saved per user, encrypted (AES-256-GCM); a key typed for a custom OpenAI-compatible seat is held in memory for that run and not stored. Each run has token and cost caps. Requests to custom seats, including listing their models, go through an SSRF guard (the operator's own `DOCLM_URL` does not). Local providers such as Ollama are off unless explicitly enabled.
 - **Conflict-safe saves.** Canvas saves carry a revision number; a stale save from a second tab gets a conflict response instead of silently overwriting.
-- **Hardening by default.** Rate limiting with trusted-proxy handling, security headers and CSP, non-root containers for the sync and web services, a database password with no default, and secret scanning on every pull request.
+- **Hardening by default.** Rate limiting with trusted-proxy handling, security headers and CSP, non-root containers for the sync and web services, and a database password with no default. For secrets, GitHub secret scanning and push protection are enabled on the repository, and `make lint` runs a local secrets check. There are no CI workflow files yet, so tests and lint do not run on pull requests. (The GitGuardian app's check ran on each of the 24 pull requests up to 2026-11-30: 23 passed, and one that failed was still merged. No check is required for merging.)
 - **An evaluation harness before any fine-tuning.** `scripts/doclm/` holds a frozen 50-task held-out set (sha256 recorded), a scorer, and a reproducible baseline for a small open model. The goal is to measure a local model on Coedit-style tasks before training anything.
 
 ## Run it locally
@@ -51,7 +51,7 @@ docker compose up -d --build
 docker compose ps                # wait for all four services to be healthy
 ```
 
-Open **http://localhost:5173**. `make seed` creates demo accounts and a workspace; `make test`, `make lint` and `make secrets-check` run the checks. The full guide and a demo outline are in `PROJECT_STATUS.md` and `docs/DEMO_SCRIPT.md`.
+Open **http://localhost:5173**. `make seed` creates demo accounts and a workspace; `make test`, `make lint` and `make secrets-check` run the checks. A demo outline is in [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
 
 ## Website
 
@@ -125,7 +125,7 @@ A later adapter, v3, passed its pre-registered adoption rule. **The app and the 
 - **No claim of better generalization to unseen kinds.** The registered eval3 test passed (+0.068 [+0.007, +0.157]), but mostly on four documents of one error kind, and on eval2's 36 unseen-kind documents v3 scored lower (−0.086, interval −0.183 to +0.009).
 - **Fewer edits to correct text is not established** (2 against 5 of 45 clean eval3 documents).
 - **eval3 is limited:** few errors per unseen kind, one error kind (`modal_form`) in 20 of the 35 newly-trained-kind documents, noisy "clean" documents, the same type of text as training with machine-injected errors, and unchecked licences on the added source packages.
-- **CPU:** the Q4_K_M version scored 0.698 against the unquantized 0.753: **failed, cause not yet diagnosed**. A later diagnostic points to, but does not prove, a loss from that quantization, and a larger Q8_0 file passed the same checks (0.7525). Coedit uses no CPU model; one 500-word check took 19 to 36 s on 4 or 8 desktop cores ([CPU serving](docs/doclm/CPU_SERVING.md)).
+- **CPU:** the Q4_K_M version scored 0.698 against the unquantized 0.753: **failed, cause not yet diagnosed**. A later diagnostic points to, but does not prove, a loss from that quantization, and a larger Q8_0 file passed the same checks (0.7525). Coedit uses no CPU model; one request for an invented 500-word document, sent straight to llama-server with the Q8_0 file, took 19 to 36 s on 4 or 8 desktop cores ([CPU serving](docs/doclm/CPU_SERVING.md)).
 
 Details: [v3 report](docs/doclm/V3_REPORT.md) and [model card](docs/doclm/MODEL_CARD.md#doclm-v3-passed-the-rule-not-deployed).
 
@@ -142,8 +142,8 @@ The weights and training data are not in this repository. By default the server 
 
 ## Honest status
 
-- **Verified in a browser:** Canvas (persists after reload, read-only for viewers, exports open, no console or CSP errors, stale-save conflicts). Docs and sheets were checked by hand in Chrome and with a scripted second user.
-- **AI council:** one real end-to-end run on Gemini and Groq. NVIDIA NIM, OpenAI, Anthropic and Ollama adapters exist but have **not** been run live. It has not been compared against a single model.
+- **Checked in a browser:** Canvas, on 2026-11-16/17, before this branch's changes: persists after reload, read-only for viewers, exports open, no console or CSP errors, stale-save conflicts ([record](docs/CANVAS_BROWSER_CHECK.md)). For docs and sheets, an earlier written audit records browser automation in one Chrome profile and a scripted second user, **not two people in two real browsers**. No browser check of the Fix mistakes panel or the survey screens is recorded.
+- **AI council:** one real end-to-end run on Gemini and Groq, made before this branch's changes to the council pipeline; those changes have been tested only with fake providers and a local model. NVIDIA NIM, OpenAI, Anthropic and Ollama adapters exist but have **not** been run live. It has not been compared against a single model.
 - **Canvas** is single-user: no realtime co-editing, images or version history.
 - **Not deployed:** it runs locally with Docker Compose.
 - **docLM (early preview):** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it (v2; v3 is not deployed). Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.

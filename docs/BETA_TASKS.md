@@ -2,7 +2,7 @@
 
 A task list, not code: **nothing here is built.** Written 2026-11-30 from the code on `docllm-v3`. File lists are the likely ones, not promises. Effort is a **rough estimate** in working days for one developer who knows the code, without review or deployment time.
 
-This list covers Fix and its inference service. It is **not a full launch checklist** for Coedit. Serving options are compared in [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md#deployment-options-for-a-public-beta).
+Tasks a to f cover Fix and its inference service; g is a founder-survey display gap. It is **not a full launch checklist** for Coedit. Serving options are compared in [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md#deployment-options-for-a-public-beta).
 
 | Task | Rough effort | Needed |
 |---|---|---|
@@ -12,6 +12,7 @@ This list covers Fix and its inference service. It is **not a full launch checkl
 | d. Short selections | 3 to 5 days | for the CPU option |
 | e. Protect the inference service | 3 to 5 days | before the service is reachable by anything but one trusted machine |
 | f. A fourth frozen eval set | 4 to 7 days, much of it label review | before any further model decision |
+| g. Show "partial" wherever a survey run's status appears | 0.5 to 1 day | before any beta that includes the survey |
 
 ## a. Accept a model allow-list in Fix's reply check
 
@@ -120,3 +121,22 @@ This list covers Fix and its inference service. It is **not a full launch checkl
 **Files:** new `scripts/doclm/build_eval4.py` (or an extension of `build_v3.py` and `pool_v3.py`), new `docs/doclm/EVAL4_PLAN.md` and `EVAL4_HASH.txt`; the run scripts (`eval3_run.py`, `cpu_gate.py`) pointed at it. `scoring.py` and `schema.py` do not change.
 
 **Tests:** build tests as in `test_build_v3.py`: no overlap with any earlier set, counts per kind, same output from the same seed, and a refusal to run if a hash differs.
+
+## g. Show "partial" wherever a survey run's status appears
+
+**How a run is `done` with files missing:** a failed or refused contracts stage does not end the run. `_write_contracts` saves no contract files and carries on (`council/survey/job.py`); with no valid OpenAPI file `write_architecture` writes no `ARCHITECTURE.md` and carries on; the end of the run in `council/pipeline.py` then sets `done`. A survey run's synthesis requires only `AGENTS.md`, so a missing `PRD.md` does not stop it either. **This is deliberate and tested:** the stored status stays `done`, and "partial" is worked out when the run is read (`resume_point`), so the rest can be resumed.
+
+**What already shows it** (from the code; not checked in a browser): the run's own view replaces "Done" with "Partial: failed at …" (`run-view.tsx`), the run report says so, and the re-run button reads "Resume from …". A run missing only `PRD.md` was **not** counted as partial until a fix on 2026-11-30.
+
+**What still says "done":**
+- the **Earlier runs** list: `list_runs` returns the stored status without working out "partial", and `app/app/council/page.tsx` prints it;
+- the survey card's heading, from `phaseText(run.status)` in `survey-view.tsx` and `lib/survey.ts`;
+- the stage ticks in `run-view.tsx`, which mark every stage done when the status is `done`;
+- the database row itself.
+
+**Do:** show "Partial" in the list row, the survey heading and the stage ticks. Add `partial` to `list_runs` (`RunOut` already has the field; the list does not fill it). Changing the stored status instead is not a small change: `failed` would offer "Resume run", meant for unfinished surveys, and a new status needs a migration.
+
+**Files:** `backend/app/routers/council.py`, `frontend/src/app/app/council/page.tsx`, `components/council/survey-view.tsx`, `run-view.tsx`, `lib/survey.ts`. The screen changes are frontend presentation files.
+
+**Tests:** `backend/tests/test_partial_runs.py` with a case for the list; `frontend/src/lib/survey.test.ts`; `run-view.test.ts`. Check by hand in a browser.
+
