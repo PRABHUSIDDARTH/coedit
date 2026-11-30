@@ -99,7 +99,7 @@ All replies were valid JSON and none hit the token limit. Every paired differenc
 
 "Matches F16", written down before any GGUF reply of this diagnostic: mean at least F16 − 0.01, at least 168/176 replies identical to F16's, and no more clean documents changed. Candidate: the smallest of Q5_K_M, Q6_K and Q8_0 that matches.
 
-**dev3 cannot see the problem.** Q4_K_M, which failed on eval3, scored highest here. So dev3 says nothing about which quantization is safe: Q8_0 was picked by the rule, and Q5_K_M and Q6_K missing by one reply is not evidence that they are worse. dev3 chose the training checkpoint, which may be part of why it is easy; that was not tested.
+**dev3 cannot see the problem.** Q4_K_M, which failed on eval3, scored highest here. So dev3 says nothing about which quantization is safe: Q8_0 was picked by the rule, and Q5_K_M and Q6_K missing by one reply is not evidence that they are worse. The runs also differed in threads: all F16 replies came from 16 threads on the efficiency cores (the first 80 while the PyTorch reference ran on the other cores), and the quantized runs used 24 threads on all cores, so "same text as F16" may mix thread effects with quantization (not tested). dev3 chose the training checkpoint, which may be part of why it is easy; that was not tested.
 
 ### eval3 confirmation (Q8_0 only, run once)
 
