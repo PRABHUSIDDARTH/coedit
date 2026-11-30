@@ -35,11 +35,19 @@ export async function prepareDatabase(): Promise<pg.Pool> {
   const admin = new pg.Client({ connectionString: `postgres://${base}/${process.env.POSTGRES_DB ?? "coedit"}` });
   await admin.connect();
   try {
+    // The test files run in parallel processes. On a new server they would all create and
+    // migrate the database at once, so they take turns; closing the connection frees the lock.
+    await admin.query("select pg_advisory_lock(hashtext($1))", [TEST_DB]);
     const found = await admin.query("select 1 from pg_database where datname = $1", [TEST_DB]);
     if (found.rowCount === 0) await admin.query(`CREATE DATABASE "${TEST_DB}"`);
+    migrate();
   } finally {
     await admin.end();
   }
+  return new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
+}
+
+function migrate() {
   execFileSync("uv", ["run", "alembic", "upgrade", "head"], {
     cwd: fileURLToPath(new URL("../../backend", import.meta.url)),
     env: {
@@ -51,7 +59,6 @@ export async function prepareDatabase(): Promise<pg.Pool> {
     },
     stdio: ["ignore", "ignore", "inherit"],
   });
-  return new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
 }
 
 /** Insert a user, workspace and doc file; returns the file id (= Hocuspocus document name). */
