@@ -4,13 +4,13 @@
 
 Read [doclm/V3_REPORT.md](doclm/V3_REPORT.md) before repeating the verdict: the gain on truly-unseen kinds rests mostly on four documents of one kind, and eval2's unseen kinds went the other way. CPU results: [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md).
 
-Branch `docllm-v3` (pre-registration 97517c1; `docllm-feature` merged in with a merge commit, not rebased). Pushed up to 388d8db on 2026-11-30 at the owner's instruction (`docllm-feature` up to b80ea09); **later commits are not pushed.**
+Branch `docllm-v3` (pre-registration 97517c1; `docllm-feature` merged in with a merge commit, not rebased). `docllm-v3` pushed up to e6af568 on 2026-11-30 at the owner's instruction (`docllm-feature` up to b80ea09); **later commits are not pushed.** On 2026-11-30 `docllm-v3` contained every `docllm-feature` commit, and the local `docllm-feature` was to be fast-forwarded to it. A dry-run merge of origin/main (9cdb900) had no conflicts.
 
 ## Open decisions (the owner's)
 
 1. Whether to serve v3 instead of v2. Not done, and not to be done without explicit approval. The unquantized adapter is what was adopted: `~/doclm-runs/v3-lora/adapter`.
-2. How to serve a public beta: see the two options in [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md). Any further CPU gate needs a new or unused set, **not eval3** (used three times).
-3. Push the commits after 388d8db or not. Check package licences before publishing anything derived from the new text.
+2. How to serve a public beta: three options in [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md); the tasks needed first are in [BETA_TASKS.md](BETA_TASKS.md). Any further CPU gate needs a new or unused set, **not eval3** (used three times).
+3. Push the commits after e6af568, and the fast-forwarded `docllm-feature`, or not. Check package licences before publishing anything derived from the new text.
 4. When to delete the GGUF files (kept until the owner says).
 
 ## What happened

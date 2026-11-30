@@ -1,6 +1,6 @@
 # docLM on CPU (GGUF, llama.cpp)
 
-**Nothing in Coedit uses a CPU model, and neither deployment option below works today without changes.**
+**Nothing in Coedit uses a CPU model.** Of the three [deployment options](#deployment-options-for-a-public-beta) below, none is ready for a public beta; the tasks are in [BETA_TASKS.md](../BETA_TASKS.md).
 
 - **Q4_K_M: NO-GO** (2026-11-30, the registered gate, run once). Everything under [Gate](#gate) and [Measurements](#measurements) is about this file.
 - **Q8_0: passed the same four checks** in a later [diagnostic](#diagnostic-2026-11-30). That was a follow-up after a failure, and the third use of eval3.
@@ -135,9 +135,9 @@ The same invented, repetitive document: 636 prompt tokens, 180 generated, 3 runs
 
 Server peak memory in these runs: 4,561 MiB. It was not recorded over a long Q8_0 run; the Q4_K_M server grew from 4,410 to 6,690 MiB over 150 documents.
 
-## Two options for a public beta
+## Deployment options for a public beta
 
-Neither has been built or tested end to end. Today the editor sends **the whole document** and the API checks the first 4,000 characters; Fix gives the model **60 seconds**.
+None has been built or tested end to end. Today the editor sends **the whole document** and the API checks the first 4,000 characters; Fix gives the model **60 seconds**.
 
 ### Option A: docLM on CPU, Fix limited to short selections
 
@@ -147,9 +147,9 @@ Neither has been built or tested end to end. Today the editor sends **the whole 
 - A machine that can spare 4 to 8 good cores, the 4.08 GB model file, and memory to plan at 8 GB or more (long-run use of Q8_0 not measured). Hosting prices were not looked up.
 - **A frontend change** so the editor can send a selection and place suggestions inside it, plus a matching limit in the API. Only lowering the API's 4,000-character limit needs no frontend change, but then Fix checks the start of the document, not the user's selection.
 - **A model decision.** The tested CPU file is v3. Using it means deploying v3, which is the owner's decision. Using v2 means converting it and gating it on a set **other than eval3**.
-- **Model name.** Tested: llama-server answers with `models/docLM-v3-Q8_0.gguf` in `model`, whatever the request says. Fix accepts only `docLM-v2`, so as configured here **it would reject every reply**, and with a fallback configured, send each document to that provider. llama-server's `--alias` option (not tested) would set the name, but calling v3 `docLM-v2` would mislabel it; the name check should change with the model.
+- **Model name.** Tested: llama-server answers with `models/docLM-v3-Q8_0.gguf` in `model`, whatever the request says. Fix accepts only `docLM-v2`, so as configured here **it would reject every reply**, and with a fallback configured, send each document to that provider. llama-server's `--alias` sets the name (tested later on 2026-11-30: with `--alias docLM-v3-Q8_0` the reply carried that name whatever the request sent), but calling v3 `docLM-v2` would mislabel it, so the name check has to change with the model.
 - **The founder survey cannot use this server:** it needs the untuned base and a `base_model` field in `/health`, and llama-server returns only `{"status":"ok"}` (the merged weights also have the adapter always on).
-- llama-server was run with no authentication, on loopback; a deployment must keep it private.
+- The measurements ran llama-server on loopback with no authentication. It has an `--api-key` option (tested later: chat without the key gets 401; `/health` stays open), but no allow-list, body cap or rate limit was found in its options.
 
 **Loses:** checking a whole document in one go; speed; concurrency. With one slot (`-np 1`), requests wait in line: at about 27 s each, a third request in line would pass the 60 s limit. Parallel slots were not measured.
 
@@ -173,3 +173,26 @@ These prices are dated in that file and **were not re-checked**. The token count
 - **Privacy:** up to the first 4,000 characters of the document go to a third party. Users should be told before they click; whether the current screen does so was not checked.
 - **docLM itself:** none of the docLM measurements apply. **No provider has been measured on this task** through this path, including how often it changes correct text or returns a reply Coedit cannot parse.
 - **Access** for anyone without their own provider key.
+
+### Option C: an on-demand GPU endpoint
+
+A GPU service that starts when requests arrive and stops (scales to zero) when idle, running docLM unquantized. **Nothing here has been measured, and no host or price has been looked up.**
+
+**Why consider it:** it could serve **v2**, the model in use, with no quantization step. `serve_doclm.py` already switches the adapter on only for `suggest_edits` and answers the survey from the untuned base, so Fix and the survey could both keep working. For scale: on the development PC the v2 server holds about 7.7 GB of GPU memory. The recorded results were measured on that PC; another GPU or library version needs the agreement check below.
+
+**What it takes:** a container with the model and server; the protections in [BETA_TASKS.md](../BETA_TASKS.md) task e (`serve_doclm.py` has no authentication and refuses public listen addresses); and a decision about the host, which would receive users' text. Users should be told, and the host's retention and logging terms read.
+
+**Measure before deciding.** Use invented documents and dev3, **never eval3**. Write the pass thresholds down before measuring.
+
+| Measure | How | Why it decides |
+|---|---|---|
+| **Cold start** | From scaled-to-zero: request to first reply, split into machine start, container start and model load. At least 20 cold starts at different times; report median and worst | Fix waits **60 s**. A cold start beyond it means an error, or with a fallback set, text sent to a provider (until consent exists, task b) |
+| **p50 latency** (and p95) | At least 100 warm requests, at about 100 and 500 words, timed from the Coedit API's location so network time counts. Also p50 with the share of cold requests that expected traffic would cause | Whether it beats CPU's 19 to 36 s at 500 words |
+| **Cost per 1,000 checks** | From the host's billed amounts, including cold-start time, idle time before shutdown, any minimum instances, storage and network. At two or three traffic patterns, from one check now and then to steady use | Compare with a CPU machine and with option B. Sparse traffic may mostly pay for starts and idle time |
+| Scale-down delay | How long it stays warm, and the cost of lengthening it | Trades cost against cold starts |
+| Concurrency | Several checks at once; time spent waiting; whether a second instance starts | The server generates one reply at a time |
+| Same output | dev3 replies against the merged model's saved CPU replies and the recorded GPU mean (0.8671 for v3's merged export). For v2, save reference replies on its dev set first | Shows the deployed stack behaves like the measured one |
+| Failures | Start failures, no GPU available, restarts | Decides whether a fallback is needed at all |
+
+**Loses, compared with a machine you own:** predictable latency; control of where text goes; a fixed monthly cost. With an always-on instance the cold start goes away, and the cost becomes that of a rented GPU.
+

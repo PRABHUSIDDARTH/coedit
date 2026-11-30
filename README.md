@@ -130,7 +130,7 @@ A later adapter, v3, passed its pre-registered adoption rule. **The app and the 
 Details: [v3 report](docs/doclm/V3_REPORT.md) and [model card](docs/doclm/MODEL_CARD.md#doclm-v3-passed-the-rule-not-deployed).
 
 ```bash
-# scoped server on 127.0.0.1:8009: adapter for suggest_edits, untuned base for everything else: adapter for suggest_edits, untuned base for everything else
+# scoped server on 127.0.0.1:8009: adapter for suggest_edits, untuned base for everything else
 ~/doclm-env/bin/python scripts/doclm/serve_doclm.py \
     --model-path ~/doclm-models/Phi-4-mini-instruct --adapter ~/doclm-runs/v2-lora/adapter
 curl http://127.0.0.1:8009/health
