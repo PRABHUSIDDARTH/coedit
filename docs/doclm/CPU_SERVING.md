@@ -152,6 +152,48 @@ Fix accepts a reply only if its `model` is exactly `docLM-v2`, `docLM-v3` or a n
 
 A name is **only what the operator configured**. It does not show which weights are loaded: record the model file's SHA-256 with the deployment, and list only builds that have passed a gate. Q4_K_M has not.
 
+## The inference proxy
+
+`deploy/inference/` is an nginx proxy (token on the chat route, open health check, size cap, per-address rate limit, IP allow-list, only those two routes). Commands and limits: [its README](../../deploy/inference/README.md). **Coedit's backend sends no token, so Coedit cannot use it yet.**
+
+Smoke test on 2026-11-30, on the development PC, loopback only: proxy on 8011, llama-server with `docLM-v3-Q8_0` on 8010, **CPU only** (the build has no GPU support), `-t 8`, no core pinning, other load not controlled. The v2 GPU server stayed up and was not used. Both were stopped afterwards.
+
+```bash
+python3 deploy/inference/make_token.py <folder outside the repository>
+build/bin/llama-server -m models/docLM-v3-Q8_0.gguf --alias docLM-v3-Q8_0 \
+    --api-key-file <folder>/token --host 127.0.0.1 --port 8010 -c 4096 -np 1 -t 8 --jinja --no-webui
+INFERENCE_SECRETS_DIR=<folder> docker compose -f deploy/inference/docker-compose.inference.yml up -d
+python3 deploy/inference/smoke_test.py --token-file <folder>/token --model docLM-v3-Q8_0
+```
+
+| Check through the proxy | Result |
+|---|---|
+| `/health` without a token | 200, `{"status":"ok"}` |
+| Chat with no token; wrong token; the right token upper-cased, with one character added or removed, or under `Basic` | 401, all six |
+| Chat with the right token | 200, reply named `docLM-v3-Q8_0` |
+| Body over 64 KB, with `Content-Length` and chunked (right token) | 413, both |
+| `/`, `/props`, `/slots`, `/metrics`, `/v1/models`, `/tokenize`, `/completion`, `/_token` (right token) | 404, all |
+| `POST /health` | 403 |
+| From `127.0.0.2`, which `allow.conf` does not list: health, and chat with the right token | 403, both |
+| 30 wrong-token chat requests back to back (0.01 s) | 6 answered 401, 24 answered 429 |
+| The right token straight after | 429; `/health` still 200 |
+
+All 20 checks passed. The same test against llama-server alone, with no proxy and no key, failed 15 checks; there `/props`, `/slots` and `/v1/models` answered 200.
+
+Also checked:
+- llama-server itself, called without the token, answered 401 (`--api-key-file`).
+- Without `token.map`, Docker refuses to create the proxy.
+- The token appeared in 0 lines of the proxy's log, llama-server's log and `docker inspect` of the proxy.
+
+**Coedit's own Fix request** (the backend's `suggest_edits` code, token added by the test) through the proxy:
+- with `docLM-v3-Q8_0` not in `DOCLM_EXTRA_MODELS`: refused (`adapter_not_used`);
+- listed, a 31-word invented text: accepted, reply parsed, 2 changes; 128 prompt and 75 reply tokens, 5.7 s;
+- listed, an invented 500-word text with errors in most sentences: **refused three times as invalid JSON** (41.7 to 45.3 s).
+
+**Why those were refused**, checked by calling llama-server directly (not through the proxy): a 500-word text with 33 planted errors stopped at Fix's **512-token reply limit** (46.0 s), which cuts the JSON off. A 500-word invented text with 2 planted errors finished with 75 reply tokens, valid, in 10.4 s (3 runs). So a text with many errors gets **no suggestions at all**. This is Fix's limit, not the proxy's or the quantization's; the same 512 applies on GPU, where this text was not tried. These timings are not comparable with the pinned runs [above](#latency-for-a-500-word-document-q8_0).
+
+llama-server's peak resident memory over these requests: 4,707 MiB.
+
 ## Deployment options for a public beta
 
 None has been built or tested end to end. Today the editor sends **the whole document** and the API checks the first 4,000 characters; Fix gives the model **60 seconds**.
@@ -166,7 +208,7 @@ None has been built or tested end to end. Today the editor sends **the whole doc
 - **A model decision.** The tested CPU file is v3. Using it means deploying v3, which is the owner's decision. Using v2 means converting it and gating it on a set **other than eval3**.
 - **Model name:** llama-server must be started with `--alias`, and that name listed in `DOCLM_EXTRA_MODELS`: see [Model names](#model-names). Without it every reply is refused.
 - **The founder survey cannot use this server:** it needs the untuned base and a `base_model` field in `/health`, and llama-server returns only `{"status":"ok"}` (the merged weights also have the adapter always on).
-- The measurements ran llama-server on loopback with no authentication. It has an `--api-key` option (tested later: chat without the key gets 401; `/health` stays open), but no allow-list, body cap or rate limit was found in its options.
+- The measurements ran llama-server on loopback with no authentication. It has an `--api-key` option (tested later: chat without the key gets 401; `/health` stays open), but no allow-list, body cap or rate limit was found in its options. The [inference proxy](#the-inference-proxy) adds them; the backend cannot send its token yet.
 
 **Loses:** checking a whole document in one go; speed; concurrency. With one slot (`-np 1`), requests wait in line: at about 27 s each, a third request in line would pass the 60 s limit. Parallel slots were not measured.
 

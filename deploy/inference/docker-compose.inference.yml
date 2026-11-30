@@ -1,0 +1,36 @@
+# The proxy in front of a docLM model server. This is its OWN Compose project: it is not part of
+# Coedit's stack and is never combined with ../../docker-compose.yml. The model server is not in
+# here; run it on the same machine, on loopback. See README.md.
+#
+#   INFERENCE_SECRETS_DIR=~/.config/coedit-inference \
+#     docker compose -f deploy/inference/docker-compose.inference.yml up -d
+name: coedit-inference
+
+services:
+  proxy:
+    image: nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    # Linux host networking: nginx sees each client's own address, which the allow-list and the
+    # per-address rate limit need. Behind a published port it could see Docker's address instead.
+    network_mode: host
+    environment:
+      # where the proxy listens, and the model server behind it. Loopback unless changed.
+      INFERENCE_LISTEN: ${INFERENCE_LISTEN:-127.0.0.1:8011}
+      INFERENCE_UPSTREAM: ${INFERENCE_UPSTREAM:-127.0.0.1:8010}
+      # per client address. The Coedit API is ONE address, so all its users share this.
+      INFERENCE_RATE: ${INFERENCE_RATE:-30r/m}
+      INFERENCE_BURST: ${INFERENCE_BURST:-5}
+      INFERENCE_MAX_BODY: ${INFERENCE_MAX_BODY:-64k}
+      INFERENCE_READ_TIMEOUT: ${INFERENCE_READ_TIMEOUT:-90s}
+      NGINX_ENVSUBST_FILTER: ^INFERENCE_
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - type: bind
+        source: ${INFERENCE_ALLOW_FILE:-./allow.conf}
+        target: /etc/nginx/allow.conf
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${INFERENCE_SECRETS_DIR:?set INFERENCE_SECRETS_DIR to the folder make_token.py wrote}/token.map
+        target: /etc/nginx/secrets/token.map
+        read_only: true
+        bind: { create_host_path: false }
