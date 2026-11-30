@@ -180,4 +180,4 @@ v3 passed all five criteria of its [pre-registered rule](V3_PLAN.md). It is **no
 
 **Other:** merged export `docLM-v3-merged` matched the adapter's reply on 174 of 176 dev3 documents.
 
-**CPU:** the Q4_K_M (GGUF) version **failed** its gate, 0.698 against the unquantized 0.753 on eval3; **failed, cause not yet diagnosed**. See [CPU_SERVING.md](CPU_SERVING.md).
+**CPU:** the Q4_K_M (GGUF) version **failed** its gate, 0.698 against the unquantized 0.753 on eval3. A later diagnostic found no fault in tokenization, chat template or settings and **points to the accuracy lost in the Q4_K_M quantization itself**; why it shows on eval3 and not on dev3 is **not diagnosed**. In that diagnostic a larger Q8_0 file passed the same checks (0.7525). No CPU model is used by Coedit, and v2 has no CPU result. See [CPU_SERVING.md](CPU_SERVING.md).

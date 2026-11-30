@@ -1,6 +1,6 @@
 # docLM v3 report
 
-**2026-11-29/30. Verdict under the pre-registered rule: ADOPT v3.** All five criteria pass. **v3 is not served: Coedit still runs v2**, and switching needs the owner's approval. The CPU (quantized) version of v3 **failed** its gate: [CPU_SERVING.md](CPU_SERVING.md).
+**2026-11-29/30. Verdict under the pre-registered rule: ADOPT v3.** All five criteria pass. **v3 is not served: Coedit still runs v2**, and switching needs the owner's approval. The CPU (Q4_K_M) version of v3 **failed** its gate; a later diagnostic passed a Q8_0 version on the same checks: [CPU_SERVING.md](CPU_SERVING.md).
 
 Read the verdict together with [How much the generalisation result bears](#how-much-the-generalisation-result-bears): it is much weaker than "SUPPORTED" sounds.
 
@@ -85,4 +85,4 @@ Overall 0.6654 against v2's 0.5908: paired +0.075 [−0.017, +0.173], which incl
 
 Also: documents are resampled one by one although several can share a source package. Claude read 40 of the 150 eval3 rows before the freeze; the owner's own label check (`~/doclm-data/v3/eval3_review.csv`) is not recorded as done.
 
-**eval3 has now been used twice** (the adoption run and the CPU gate), aggregates only. Do not use it again for any decision.
+**eval3 has now been used three times** (the adoption run, the Q4_K_M gate, and the Q8_0 confirmation in the CPU diagnostic), aggregates only. Do not use it again for any decision.

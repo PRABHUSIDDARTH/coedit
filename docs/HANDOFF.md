@@ -1,16 +1,17 @@
 # Handoff: docLM v3
 
-**State (2026-11-30): v3 is trained and evaluated. Verdict under the pre-registered rule: ADOPT. v3 is not served: the app and the model server still use v2. The quantized (CPU) v3 failed its gate: NO-GO.**
+**State (2026-11-30): v3 is trained and evaluated. Verdict under the pre-registered rule: ADOPT. v3 is not served: the app and the model server still use v2. On CPU, Q4_K_M failed its gate (NO-GO); a later diagnostic passed Q8_0 on the same checks.**
 
 Read [doclm/V3_REPORT.md](doclm/V3_REPORT.md) before repeating the verdict: the gain on truly-unseen kinds rests mostly on four documents of one kind, and eval2's unseen kinds went the other way. CPU results: [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md).
 
-Branch `docllm-v3` (pre-registration 97517c1; `docllm-feature` merged in with a merge commit, not rebased). **Not pushed.**
+Branch `docllm-v3` (pre-registration 97517c1; `docllm-feature` merged in with a merge commit, not rebased). Pushed up to 388d8db on 2026-11-30 at the owner's instruction (`docllm-feature` up to b80ea09); **later commits are not pushed.**
 
 ## Open decisions (the owner's)
 
 1. Whether to serve v3 instead of v2. Not done, and not to be done without explicit approval. The unquantized adapter is what was adopted: `~/doclm-runs/v3-lora/adapter`.
-2. Whether CPU serving is still wanted. Q4_K_M is NO-GO; trying another quantization needs a new gate on a new or unused set, **not eval3** (used twice).
-3. Push `docllm-v3` or not. Check package licences before publishing anything derived from the new text.
+2. How to serve a public beta: see the two options in [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md). Any further CPU gate needs a new or unused set, **not eval3** (used three times).
+3. Push the commits after 388d8db or not. Check package licences before publishing anything derived from the new text.
+4. When to delete the GGUF files (kept until the owner says).
 
 ## What happened
 
@@ -21,7 +22,8 @@ Branch `docllm-v3` (pre-registration 97517c1; `docllm-feature` merged in with a 
 | eval2 gate, eval3, held-out | eval2 means reproduced; all five criteria pass: ADOPT |
 | Merged export `~/doclm-models/docLM-v3-merged` | 174/176 dev3 replies identical to the adapter |
 | GGUF Q4_K_M | built on the second attempt: the first conversion failed on the merged export's tokenizer config (fix in CPU_SERVING.md) |
-| CPU gate | NO-GO: 0.6976 against 0.7533 unquantized |
+| CPU gate, Q4_K_M | NO-GO: 0.6976 against 0.7533 unquantized |
+| CPU diagnostic | no tokenizer, template or settings fault found; dev3 does not show the Q4_K_M drop; Q8_0 on eval3 0.7525, same checks pass |
 
 The "B1–B4" steps of an earlier kickoff were not found in the transcripts or branches searched.
 
@@ -29,8 +31,8 @@ The "B1–B4" steps of an earlier kickoff were not found in the transcripts or b
 
 - Data: `~/doclm-data/v3/` (do not print eval3). Label check sheet, not recorded as done: `~/doclm-data/v3/eval3_review.csv`.
 - Runs: `~/doclm-runs/v3-lora/`, `v3-eval/`, `v3-smoke/`, `v3-cpu-gate/`, log `v3-run.log`.
-- llama.cpp, its venv and the GGUF files: `~/doclm-llamacpp/` (about 10 GB of GGUF; can be rebuilt).
-- Downloaded packages: `~/doclm-data/v3-debs/` (2.6 GB, can be deleted). `~/doclm-data/v3-probe-installed/` is an unused early probe.
+- llama.cpp, its venv and the GGUF files: `~/doclm-llamacpp/` (bf16, F16, Q8_0, Q6_K, Q5_K_M, Q4_K_M, about 28 GB; can be rebuilt). Diagnostic scripts, replies and logs: `~/doclm-llamacpp/diag/`. eval3 confirmation: `~/doclm-runs/v3-cpu-diag/`.
+- Downloaded packages: `~/doclm-data/v3-debs/` was **deleted** on 2026-11-30. A list of the 2,400 `.deb` files (name and version in the file name, with SHA-256) is in `~/doclm-data/v3/v3-debs.manifest.sha256`, and a listing of the deleted tree in `v3-debs.listing.txt`. Rebuilding the pool means downloading those versions again, if the archive still has them. `~/doclm-data/v3-probe-installed/` is an unused early probe.
 - In this worktree, untracked and gitignored: `.env` (link to the main checkout's), `docker-compose.override.yml` (a copy), `node_modules`, `backend/.venv`. This directory drives the same Compose project as the main checkout: keep the override here.
 
 ## The demo stack (main checkout, `docllm-feature`)
