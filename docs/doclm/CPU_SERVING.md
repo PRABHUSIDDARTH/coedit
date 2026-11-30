@@ -135,6 +135,23 @@ The same invented, repetitive document: 636 prompt tokens, 180 generated, 3 runs
 
 Server peak memory in these runs: 4,561 MiB. It was not recorded over a long Q8_0 run; the Q4_K_M server grew from 4,410 to 6,690 MiB over 150 documents.
 
+## Model names
+
+Fix accepts a reply only if its `model` is exactly `docLM-v2`, `docLM-v3` or a name in `DOCLM_EXTRA_MODELS` (comma-separated, no wildcards or paths). Anything else, including the base model's name, counts as a failed docLM call.
+
+- **llama-server:** by default it answers with the model file's path (`models/docLM-v3-Q8_0.gguf`), whatever the request says, so Fix refuses it. Start it with `--alias`, using a name that says what is loaded, **quantization included**, and add that name to the setting:
+
+  ```bash
+  build/bin/llama-server -m models/docLM-v3-Q8_0.gguf --alias docLM-v3-Q8_0 ...
+  # in Coedit's .env
+  DOCLM_EXTRA_MODELS=docLM-v3-Q8_0
+  ```
+
+  Do not alias a quantized file to `docLM-v3` (it would hide the quantization) or to `docLM-v2`. Tested on 2026-11-30: with `--alias docLM-v3-Q8_0` the reply carried that name whatever the request sent.
+- **`serve_doclm.py`:** it reports `--adapter-name`, default `docLM-v2`. **Serving v3 needs `--adapter-name docLM-v3`.** It refuses to start when a version in the last two folder names of `--adapter` disagrees with the name (for example `v3-lora/adapter` under the default). A folder with no version in its name is not checked.
+
+A name is **only what the operator configured**. It does not show which weights are loaded: record the model file's SHA-256 with the deployment, and list only builds that have passed a gate. Q4_K_M has not.
+
 ## Deployment options for a public beta
 
 None has been built or tested end to end. Today the editor sends **the whole document** and the API checks the first 4,000 characters; Fix gives the model **60 seconds**.
@@ -147,7 +164,7 @@ None has been built or tested end to end. Today the editor sends **the whole doc
 - A machine that can spare 4 to 8 good cores, the 4.08 GB model file, and memory to plan at 8 GB or more (long-run use of Q8_0 not measured). Hosting prices were not looked up.
 - **A frontend change** so the editor can send a selection and place suggestions inside it, plus a matching limit in the API. Only lowering the API's 4,000-character limit needs no frontend change, but then Fix checks the start of the document, not the user's selection.
 - **A model decision.** The tested CPU file is v3. Using it means deploying v3, which is the owner's decision. Using v2 means converting it and gating it on a set **other than eval3**.
-- **Model name.** Tested: llama-server answers with `models/docLM-v3-Q8_0.gguf` in `model`, whatever the request says. Fix accepts only `docLM-v2`, so as configured here **it would reject every reply**, and with a fallback configured, send each document to that provider. llama-server's `--alias` sets the name (tested later on 2026-11-30: with `--alias docLM-v3-Q8_0` the reply carried that name whatever the request sent), but calling v3 `docLM-v2` would mislabel it, so the name check has to change with the model.
+- **Model name:** llama-server must be started with `--alias`, and that name listed in `DOCLM_EXTRA_MODELS`: see [Model names](#model-names). Without it every reply is refused.
 - **The founder survey cannot use this server:** it needs the untuned base and a `base_model` field in `/health`, and llama-server returns only `{"status":"ok"}` (the merged weights also have the adapter always on).
 - The measurements ran llama-server on loopback with no authentication. It has an `--api-key` option (tested later: chat without the key gets 401; `/health` stays open), but no allow-list, body cap or rate limit was found in its options.
 

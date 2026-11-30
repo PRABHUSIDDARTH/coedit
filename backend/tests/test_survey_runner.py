@@ -312,6 +312,8 @@ async def test_health_check_passes_and_accepts_a_url_ending_in_v1() -> None:
         chat("x", status=500),
         httpx.Response(200, text="<html>"),
         chat(json.dumps(GOOD), model="docLM-v2"),
+        chat(json.dumps(GOOD), model="docLM-v3"),
+        chat(json.dumps(GOOD), model="docLM-v3-Q8_0"),
     ],
 )
 async def test_a_broken_server_stops_the_survey_and_stores_nothing_for_it(answer) -> None:

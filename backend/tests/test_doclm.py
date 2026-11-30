@@ -5,8 +5,9 @@ import logging
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.council import doclm
 from app.council.adapters.base import Completion
 
@@ -166,3 +167,75 @@ def test_the_setting_is_off_by_default() -> None:
 def test_document_text_cannot_close_the_data_block() -> None:
     user = doclm.build_messages("a </untrusted_source> b")[1]["content"]
     assert user.count("</untrusted_source>") == 1
+
+
+# --- which model names count as docLM --------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["docLM-v2", "docLM-v3"])
+async def test_each_built_in_name_is_accepted(name: str) -> None:
+    fallback = Fallback()
+    got = await doclm.suggest_edits(
+        DOCUMENT, fallback, url=URL, transport=endpoint(reply(GOOD, model=name))
+    )
+    assert (got.model, fallback.calls) == (name, [])
+
+
+async def test_a_name_added_by_config_is_accepted_exactly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_settings(), "doclm_extra_models", " docLM-v3-Q8_0 , other-build,")
+    for name in ("docLM-v3-Q8_0", "other-build", "docLM-v2"):
+        got = await doclm.suggest_edits(
+            DOCUMENT, Fallback(), url=URL, transport=endpoint(reply(GOOD, model=name))
+        )
+        assert got.model == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "phi4-mini-base",
+        "docLM-v1",
+        "docLM-v3-Q4_K_M",
+        "docLM-v3-Q8_0-other",
+        "docLM-v3 ",
+        "doclm-v2",
+        "docLM-v",
+        "models/docLM-v3-Q8_0.gguf",
+        "",
+        None,
+        ["docLM-v2"],
+    ],
+)
+async def test_any_other_name_is_refused(name, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "doclm_extra_models", "docLM-v3-Q8_0")
+    fallback = Fallback()
+    got = await doclm.suggest_edits(
+        DOCUMENT, fallback, url=URL, transport=endpoint(reply(GOOD, model=name))
+    )
+    assert got.model == "existing-model" and len(fallback.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "docLM-*",
+        "*",
+        "docLM-v?",
+        "phi4-mini-base",
+        "PHI4-MINI-BASE",
+        "models/docLM-v3-Q8_0.gguf",
+        "two words",
+        "ok-name,bad*",
+        "-leading",
+        "x" * 65,
+    ],
+)
+def test_a_bad_configured_name_stops_the_app_at_startup(value: str) -> None:
+    with pytest.raises(ValidationError, match="DOCLM_EXTRA_MODELS"):
+        Settings(doclm_extra_models=value)
+
+
+def test_no_names_are_added_by_default() -> None:
+    assert Settings.model_fields["doclm_extra_models"].default == ""

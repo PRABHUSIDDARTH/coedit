@@ -2,8 +2,10 @@
 """Scoped docLM server: the bf16 base once, with the v2 adapter used ONLY for suggest_edits.
 
 Same /v1/chat/completions request and response as serve_hf.py (which is not changed). The
-response's "model" field names the path that ran: docLM-v2 (adapter on) or phi4-mini-base
-(adapter disabled). A request is suggest_edits when its system message is exactly
+response's "model" field names the path that ran: --adapter-name (default docLM-v2; adapter on)
+or phi4-mini-base (adapter disabled). The name is only a label: pass --adapter-name docLM-v3
+when --adapter is v3. Coedit's Fix accepts docLM-v2, docLM-v3 and the names in
+DOCLM_EXTRA_MODELS. A request is suggest_edits when its system message is exactly
 scoring.SYSTEM_PROMPTS["suggest_edits"], the prompt the adapter was trained on; an optional
 "task" field, if sent, decides instead. Everything else runs on the base. GET /health.
 An optional "repetition_penalty" (1.0 to 2.0, default 1.0) applies only when the adapter is off.
@@ -29,6 +31,7 @@ import argparse
 import contextlib
 import ipaddress
 import json
+import re
 import sys
 import threading
 from collections.abc import Sequence
@@ -45,6 +48,24 @@ BASE_NAME = "phi4-mini-base"
 DEFAULT_MAX_TOKENS = 1024  # as serve_hf.py
 MAX_PENALTY = 2.0
 LOOPBACK = ipaddress.ip_network("127.0.0.0/8")
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # as backend/app/config.py
+VERSION = re.compile(r"(?<![A-Za-z])v(\d+[a-z]?)(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def check_adapter_name(name: str, adapter: Path) -> None:
+    """ValueError for a name that cannot label this adapter. The version check compares only the
+    last two folder names of the adapter's path with the name: it catches v3 left under the
+    default docLM-v2, but proves nothing about the weights."""
+    if not MODEL_NAME.fullmatch(name) or name.lower() == BASE_NAME:
+        raise ValueError(f"--adapter-name {name!r}: give an exact name, not the base model's")
+    named = {v.lower() for v in VERSION.findall(name)}
+    folders = "/".join(adapter.resolve().parts[-2:])
+    found = {v.lower() for v in VERSION.findall(folders)}
+    if named and found and not named & found:
+        raise ValueError(
+            f"the adapter folder says v{'/v'.join(sorted(found))} but the reported name would "
+            f"be {name}: set --adapter-name to match"
+        )
 
 
 def exposure(hosts: list[str] | None, allow: list[str] | None) -> tuple[list[str], list]:
@@ -136,7 +157,9 @@ def _parse(raw: bytes) -> dict | None:
         return None
 
 
-def make_handler(engine: Engine, allowed: list | None = None) -> type[BaseHTTPRequestHandler]:
+def make_handler(
+    engine: Engine, allowed: list | None = None, adapter_name: str = ADAPTER_NAME
+) -> type[BaseHTTPRequestHandler]:
     allowed = [LOOPBACK] if allowed is None else allowed
 
     class H(BaseHTTPRequestHandler):
@@ -165,7 +188,7 @@ def make_handler(engine: Engine, allowed: list | None = None) -> type[BaseHTTPRe
                 200,
                 {
                     "status": "ok",
-                    "adapter_model": ADAPTER_NAME,
+                    "adapter_model": adapter_name,
                     "base_model": BASE_NAME,
                     "adapter_tasks": [ADAPTER_TASK],
                 },
@@ -200,7 +223,7 @@ def make_handler(engine: Engine, allowed: list | None = None) -> type[BaseHTTPRe
             self._send(
                 200,
                 {
-                    "model": ADAPTER_NAME if adapter else BASE_NAME,
+                    "model": adapter_name if adapter else BASE_NAME,
                     "choices": [
                         {
                             "index": 0,
@@ -222,18 +245,28 @@ def make_handler(engine: Engine, allowed: list | None = None) -> type[BaseHTTPRe
     return H
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--model-path", type=Path, required=True)
-    ap.add_argument("--adapter", type=Path, required=True, help="the v2 LoRA directory")
+    ap.add_argument("--adapter", type=Path, required=True, help="the LoRA directory")
+    ap.add_argument(
+        "--adapter-name",
+        default=ADAPTER_NAME,
+        help=f"the model name reported when the adapter is on (default {ADAPTER_NAME})",
+    )
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--host", action="append", help="repeatable; default 127.0.0.1")
     ap.add_argument(
         "--allow-client", action="append", help="repeatable CIDR; loopback is always allowed"
     )
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     try:
         hosts, allowed = exposure(args.host, args.allow_client)
+        check_adapter_name(args.adapter_name, args.adapter.expanduser())
     except ValueError as exc:
         print(f"docLM server NOT started: {exc}", file=sys.stderr)
         return 2
@@ -253,12 +286,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     import dev_check
 
     model, tok = dev_check.load_models(model_path, adapter)
-    handler = make_handler(Engine(model, tok), allowed)  # one engine: one lock for all
+    # one engine: one lock for all
+    handler = make_handler(Engine(model, tok), allowed, args.adapter_name)
     servers = [ThreadingHTTPServer((host, args.port), handler) for host in hosts]
     for server in servers[1:]:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     where = ", ".join(f"http://{host}:{args.port}/v1" for host in hosts)
     print(f"serving docLM (scoped) on {where}", flush=True)
+    print(f"adapter reported as: {args.adapter_name}", flush=True)
     print(f"clients allowed: {', '.join(map(str, allowed))}", flush=True)
     servers[0].serve_forever()
     return 0
