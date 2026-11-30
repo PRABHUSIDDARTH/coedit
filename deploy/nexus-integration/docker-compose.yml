@@ -1,0 +1,103 @@
+# Scratch stack for the storage contract tests: NexusCloud (built from NEXUSCLOUD_SRC) with MinIO
+# as its only provider, plus a throwaway Postgres for Coedit's own tests.
+#
+# THROWAWAY AND LOCAL ONLY. Everything listens on 127.0.0.1, on ports 18000-18999. No cloud
+# account is used. All data is lost on `down -v`. See README.md for the commands.
+#
+# The fixed project name keeps this apart from the "coedit" and "nexuscloud-orchestra" projects.
+name: nexusit
+
+x-nexuscloud: &nexuscloud
+  image: nexusit-api:scratch
+  build:
+    context: ${NEXUSCLOUD_SRC:?Set NEXUSCLOUD_SRC to a NexusCloud checkout}
+  # Host networking: a presigned URL is signed for the address NexusCloud used to reach MinIO,
+  # so NexusCloud and the test client on the host must use the same one.
+  network_mode: host
+  environment:
+    ENVIRONMENT: development
+    DATABASE_URL: postgresql+asyncpg://nexuscloud:${NC_POSTGRES_PASSWORD:?}@127.0.0.1:18432/nexuscloud
+    REDIS_URL: redis://127.0.0.1:18379/0
+    SECRET_KEY: ${NC_SECRET_KEY:?}
+    ENCRYPTION_KEY: ${NC_ENCRYPTION_KEY:?}
+    PUBLIC_API_URL: http://127.0.0.1:18575
+    # NexusCloud refuses a custom endpoint per connection. boto3 itself reads this variable when
+    # no endpoint is given, so its unchanged "aws" provider talks to MinIO instead of AWS.
+    AWS_ENDPOINT_URL_S3: http://127.0.0.1:18900
+    AWS_EC2_METADATA_DISABLED: "true"
+    LOCAL_STORAGE_ENABLED: "false"
+    # NexusCloud has no long-lived service credential; a test run outlives its 15-minute default.
+    ACCESS_TOKEN_TTL_MINUTES: "120"
+
+services:
+  nc-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nexuscloud
+      POSTGRES_PASSWORD: ${NC_POSTGRES_PASSWORD:?}
+      POSTGRES_DB: nexuscloud
+    ports: ["127.0.0.1:18432:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      # -h 127.0.0.1: the first-start init server listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U nexuscloud"]
+      interval: 2s
+      retries: 30
+
+  nc-redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:18379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  minio:
+    # Test fixture only (MinIO is AGPL-3.0; not shipped with either project). Docker Hub and Quay
+    # no longer served minio/minio on 2026-12-01; this is Chainguard's build, pinned.
+    image: cgr.dev/chainguard/minio@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
+    ports: ["127.0.0.1:18900:9000"]
+    # A volume, not tmpfs: the tests stop and start MinIO and its objects must survive. Root only
+    # because a new volume is root-owned and the image runs as 65532; local fixture only.
+    user: "0:0"
+    volumes: ["minio-data:/data"]
+
+  nc-migrate:
+    <<: *nexuscloud
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      nc-db: { condition: service_healthy }
+
+  nc-api:
+    <<: *nexuscloud
+    command: ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "18575", "--no-access-log"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18575/readyz', timeout=2)"]
+      interval: 3s
+      retries: 30
+    depends_on:
+      nc-db: { condition: service_healthy }
+      nc-redis: { condition: service_healthy }
+      nc-migrate: { condition: service_completed_successfully }
+      minio: { condition: service_started }
+
+  coedit-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: coedit
+      POSTGRES_PASSWORD: ${COEDIT_POSTGRES_PASSWORD:?}
+      POSTGRES_DB: coedit
+    ports: ["127.0.0.1:18433:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U coedit"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  minio-data:
