@@ -87,6 +87,27 @@ async def test_a_failed_synthesis_leaves_a_partial_run_that_resumes_there(
     assert 'id="draft-openai"' in asked[-1] and 'id="critique-google"' in asked[-1]
 
 
+async def test_a_run_without_a_prd_is_partial_and_resumes_at_synthesis(
+    world: World, scripted, server
+) -> None:
+    editor = scripted[Provider.anthropic]
+    complete = editor.synthesis_text
+    editor.synthesis_text = "=== FILE: AGENTS.md ===\n# AGENTS.md\nx\n"
+    first = await run_to_end(world, survey=SURVEY)
+    assert first["status"] == "done"
+    assert set(await output_files(world)) == {"AGENTS.md", "ARCHITECTURE.md"}
+    assert first["partial"] is True and first["failed_stage"] == "synthesis"
+    assert first["resume_stages"] == ["synthesis", "architecture"]
+    assert "partial: failed at synthesis" in first["report"]
+    assert "the synthesis stage did not produce PRD.md" in first["report"]
+    assert (await survey_of(world, first["id"]))["failed_stage"] == "synthesis"
+    editor.synthesis_text = complete
+    run = await rerun_to_end(world, first["id"])
+    assert run["status"] == "done" and run["partial"] is False
+    assert stages_after(run, first) == ["synthesis", "architecture"]
+    assert set(await output_files(world)) == set(FINALS)
+
+
 async def test_a_failed_architecture_keeps_the_synthesis_files(
     world: World, scripted, server
 ) -> None:

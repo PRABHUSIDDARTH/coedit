@@ -534,7 +534,7 @@ async def resume_point(run: CouncilRun, seats: set[str] | None = None) -> Resume
     drafts = critiques = None
     if not (survey.contract_problems == {} and current("openapi.yaml")):
         missing.append("contracts")
-    if not current("AGENTS.md"):
+    if not (current("AGENTS.md") and current("PRD.md")):
         start = max((i for i, s in enumerate(steps) if s.stage == Stage.revision), default=-1)
         this_pass = steps[start + 1 :]
         stored = {
