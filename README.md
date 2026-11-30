@@ -148,7 +148,7 @@ The weights and training data are not in this repository. By default the server 
 - **Not deployed:** it runs locally with Docker Compose.
 - **docLM (early preview):** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it (v2; v3 is not deployed). Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
 
-Everything that has and hasn't been tested, plus known limitations, is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+Missing features in Docs, Sheets and Slides are listed in [docs/FEATURE_GAPS.md](docs/FEATURE_GAPS.md); known limitations are below.
 
 ## Known limitations
 
