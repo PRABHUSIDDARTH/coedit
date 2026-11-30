@@ -13,14 +13,14 @@ Cut from `docllm-feature` at `6bcb174`, worktree `~/coedit-beta`, pushed. `docll
 | `334346d` | CI workflow, `.gitleaksignore`, and a fix for a sync-test race on a new database |
 | after these | documents only (this file among them) |
 
-- **CI has run on GitHub:** [run 46444640553](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46444640553) on `334346d`, all six jobs passed (923 backend, 22 sync, 203 frontend tests). **Its `launch-site` job found no `launch-site/` and did nothing**; that build ran only locally, on a merge with `main`. The `pull_request` trigger has never run. No check is required for merging.
+- **CI has run on GitHub:** [run 46444640553](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46444640553) on `334346d`, all six jobs passed (923 backend, 22 sync, 203 frontend tests). [Run 46445846272](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46445846272) on `b42f048` passed too. **Its `launch-site` job found no `launch-site/` and did nothing**; that build ran only locally, on a merge with `main`. The `pull_request` trigger has never run. No check is required for merging.
 - **`main` gets no workflow** until this branch, or the workflow, is merged.
 - **Behaviour change in this branch's code:** even with `DOCLM_FALLBACK` set, the app would not fall back at all, because the editor sends no consent flag.
 - **Nothing is deployed:** your four containers were not rebuilt or recreated, the v2 server on 8009 was not restarted, and the proxy is not running. They have none of these changes.
 - **The proxy is not usable by Coedit yet:** the backend sends no token.
 - **Found about Fix:** a text with many errors can hit the 512-token reply limit and get no suggestions ([CPU_SERVING.md](doclm/CPU_SERVING.md#the-inference-proxy)).
 - No frontend file changed. The only change outside the backend, scripts, deployment, CI and documents is the test helper `sync/test/helpers.ts`.
-- The token made for the smoke test is in the session's temporary folder only; make a new one for real use.
+- The token made for the smoke test was deleted afterwards; make a new one with `make_token.py`.
 
 The sections below were written for `docllm-feature` and `docllm-v3` and still describe those branches.
 
