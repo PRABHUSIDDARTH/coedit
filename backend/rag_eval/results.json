@@ -1,0 +1,154 @@
+{
+ "run_at": "2026-12-01T15:19:16+00:00",
+ "manifest_sha256": "d4bd536c5cd78681770b33438901002976fbd91c4979829d0556c713414bc7bc",
+ "embedder": "bge-small-en-v1.5@5c38ec7c",
+ "floor": 0.52,
+ "sources_per_answer": 6,
+ "workspaces": 3,
+ "chunks_per_workspace": [
+  32,
+  32,
+  32
+ ],
+ "wrong_refusals": {
+  "count": 0,
+  "of": 84,
+  "share": 0.0,
+  "wilson95": [
+   0.0,
+   0.044
+  ]
+ },
+ "wrong_refusals_below_floor": {
+  "count": 0,
+  "of": 84,
+  "share": 0.0,
+  "wilson95": [
+   0.0,
+   0.044
+  ]
+ },
+ "wrong_refusals_citation_check_or_other": {
+  "count": 0,
+  "of": 84,
+  "share": 0.0,
+  "wilson95": [
+   0.0,
+   0.044
+  ]
+ },
+ "unanswerable_reach_model": {
+  "count": 30,
+  "of": 48,
+  "share": 0.625,
+  "wilson95": [
+   0.484,
+   0.748
+  ]
+ },
+ "unanswerable_near_reach_model": {
+  "count": 27,
+  "of": 30,
+  "share": 0.9,
+  "wilson95": [
+   0.744,
+   0.965
+  ]
+ },
+ "unanswerable_unrelated_reach_model": {
+  "count": 3,
+  "of": 18,
+  "share": 0.167,
+  "wilson95": [
+   0.058,
+   0.392
+  ]
+ },
+ "answerable_sent_with_gold_chunk": {
+  "count": 82,
+  "of": 84,
+  "share": 0.976,
+  "wilson95": [
+   0.917,
+   0.993
+  ]
+ },
+ "recall_at_1": {
+  "count": 72,
+  "of": 84,
+  "share": 0.857,
+  "wilson95": [
+   0.767,
+   0.916
+  ]
+ },
+ "recall_at_3": {
+  "count": 79,
+  "of": 84,
+  "share": 0.94,
+  "wilson95": [
+   0.868,
+   0.974
+  ]
+ },
+ "recall_at_6": {
+  "count": 82,
+  "of": 84,
+  "share": 0.976,
+  "wilson95": [
+   0.917,
+   0.993
+  ]
+ },
+ "recall_at_10": {
+  "count": 82,
+  "of": 84,
+  "share": 0.976,
+  "wilson95": [
+   0.917,
+   0.993
+  ]
+ },
+ "random_baseline_recall": {
+  "1": 0.031,
+  "3": 0.094,
+  "6": 0.188,
+  "10": 0.312
+ },
+ "mrr_at_20": 0.909,
+ "citation_accuracy_scripted_answerer": {
+  "count": 61,
+  "of": 84,
+  "share": 0.726,
+  "wilson95": [
+   0.623,
+   0.81
+  ]
+ },
+ "leaks": 0,
+ "leak_checks": 396,
+ "gate_disagreements_app_vs_protocol": 0,
+ "indexing_seconds": 2.6,
+ "median_ask_seconds_without_a_model": 0.095,
+ "wrongly_refused": [],
+ "unanswerable_skipped_by_floor": [
+  "What is the warden's name?",
+  "How do I tune a guitar by ear?",
+  "What is the capital of New Zealand?",
+  "Why do onions make people cry?",
+  "Who wrote the play Waiting for Godot?",
+  "How does noise cancelling work in headphones?",
+  "What is a leap second?",
+  "Who is the centre manager?",
+  "How do I make fresh pasta?",
+  "Which is the largest desert on Earth?",
+  "What causes tides?",
+  "How do I back up a phone to a computer?",
+  "Who is the museum director?",
+  "How do I reset a home router?",
+  "What is the chemical symbol for tungsten?",
+  "Which language is most widely spoken in Brazil?",
+  "What is the rule for offside in football?",
+  "Who invented the World Wide Web?"
+ ]
+}
