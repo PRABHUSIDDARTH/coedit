@@ -1,0 +1,283 @@
+# Production: one VM (2 vCPU, 12 GB RAM; arm64 or amd64). Runbook: docs/DEPLOY.md.
+#
+#   docker compose --env-file deploy/prod/.env -f deploy/prod/docker-compose.prod.yml config -q
+#
+# Stands alone: never combine it with the root docker-compose.yml (that file publishes the
+# database, API and sync ports, and its project name is the development stack's).
+# Only "caddy" publishes ports. A required value is written ${NAME:?...} and Compose refuses to
+# start without it; `env_file` is not used, so no value can reach a service unchecked.
+name: coedit-prod
+
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  # the free-tier boot volume is small: keep container logs bounded
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-nexuscloud: &nexuscloud
+  <<: *defaults
+  image: coedit-prod/nexuscloud:${NEXUSCLOUD_TAG:-941e7c5}
+  build:
+    # a checkout of NexusCloud's nexus-hardening branch at the commit in docs/DEPLOY.md
+    context: ${NEXUSCLOUD_SRC:?set NEXUSCLOUD_SRC to the pinned NexusCloud checkout}
+
+x-nexuscloud-env: &nexuscloud-env
+  ENVIRONMENT: production
+  DATABASE_URL: postgresql+asyncpg://nexuscloud:${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD is not set}@db:5432/nexuscloud
+  REDIS_URL: redis://redis:6379/0
+  SECRET_KEY: ${NEXUS_SECRET_KEY:?NEXUS_SECRET_KEY is not set}
+  ENCRYPTION_KEY: ${NEXUS_ENCRYPTION_KEY:?NEXUS_ENCRYPTION_KEY is not set}
+  # NexusCloud refuses to start in production without https addresses. Nothing serves these
+  # names: NexusCloud has no public route here. ".invalid" never resolves (RFC 2606).
+  PUBLIC_API_URL: https://nexuscloud.invalid
+  FRONTEND_URL: https://nexuscloud.invalid
+  CORS_ORIGINS: https://nexuscloud.invalid
+  # it also requires mail settings; with the placeholder, password-reset mail cannot be sent
+  SMTP_HOST: ${NEXUS_SMTP_HOST:-smtp.invalid}
+  SMTP_FROM: ${NEXUS_SMTP_FROM:-nexuscloud@nexuscloud.invalid}
+  LOCAL_STORAGE_ENABLED: "false"
+  TRUSTED_PROXIES: "127.0.0.1"
+  # keep false: after restoring a database backup, a sweep would delete newer objects
+  ORPHAN_SWEEP_DELETE: "false"
+
+services:
+  caddy:
+    <<: *defaults
+    image: caddy:2.11.9-alpine
+    ports:
+      - "80:80"
+      - "443:443"  # TCP only: the firewall opens no UDP, and the Caddyfile turns HTTP/3 off
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?SITE_DOMAIN is not set (the host name, without https://)}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is not set}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # certificates and ACME account: losing it can hit rate limits
+      - caddy_config:/config
+    networks: [edge, front]
+    mem_limit: 256m
+    memswap_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      web: { condition: service_healthy }
+      sync: { condition: service_healthy }
+
+  db:
+    <<: *defaults
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "shared_buffers=384MB", "-c", "effective_cache_size=1GB",
+              "-c", "work_mem=4MB", "-c", "maintenance_work_mem=96MB", "-c", "max_connections=60"]
+    environment:
+      POSTGRES_USER: coedit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}
+      POSTGRES_DB: coedit
+      # read once, by postgres-init/, when the volume is empty
+      NEXUS_DB_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD is not set}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [data]
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    shm_size: 128m
+    stop_grace_period: 60s
+    healthcheck:
+      # -h 127.0.0.1: the first-start init server listens on the socket only
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U coedit -d coedit"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *defaults
+    image: coedit-prod/api:${COEDIT_TAG:-latest}
+    build: ../../backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://coedit:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}@db:5432/coedit
+      APP_SECRET: ${APP_SECRET:?APP_SECRET is not set}
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:?WS_TICKET_SECRET is not set}
+      KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}
+      WEB_ORIGIN: https://${SITE_DOMAIN:?SITE_DOMAIN is not set}
+      BLOB_DIR: /data/blobs
+      # the web container on "front" is the only proxy; Caddy replaces any client-sent X-Forwarded-For
+      RATE_LIMIT_TRUSTED_PROXIES: ${FRONT_SUBNET:-172.28.10.0/24}
+      # fixed on purpose: each of these is unsafe on a public host
+      COUNCIL_FAKE: "0"
+      COUNCIL_ALLOW_LOCAL_PROVIDERS: "0"
+      NEXUSCLOUD_ALLOW_PRIVATE: "0"
+      # "local" = the blobs volume. See docs/DEPLOY.md before choosing "nexuscloud".
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      NEXUSCLOUD_BASE_URL: ${NEXUSCLOUD_BASE_URL:-}
+      NEXUSCLOUD_TOKEN: ${NEXUSCLOUD_TOKEN:-}
+      # Fix mistakes: a provider by default (the text is sent to it, with the user's own key);
+      # "doclm" uses a model server you run, set in DOCLM_URL
+      FIX_BACKEND: ${FIX_BACKEND:-anthropic}
+      DOCLM_URL: ${DOCLM_URL:-}
+      DOCLM_EXTRA_MODELS: ${DOCLM_EXTRA_MODELS:-}
+      DOCLM_FALLBACK: none
+      COUNCIL_MODEL_ANTHROPIC: ${COUNCIL_MODEL_ANTHROPIC:-}
+      COUNCIL_MODEL_OPENAI: ${COUNCIL_MODEL_OPENAI:-}
+      COUNCIL_MODEL_GOOGLE: ${COUNCIL_MODEL_GOOGLE:-}
+    volumes: [blobs:/data/blobs]
+    # "egress" reaches the model providers; it publishes nothing
+    networks: [front, data, egress]
+    mem_limit: 1g
+    memswap_limit: 1g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s  # migrations run first
+    depends_on:
+      db: { condition: service_healthy }
+
+  sync:
+    <<: *defaults
+    image: coedit-prod/sync:${COEDIT_TAG:-latest}
+    build: ../../sync
+    environment:
+      DATABASE_URL: postgres://coedit:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}@db:5432/coedit
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:?WS_TICKET_SECRET is not set}
+      PORT: "1234"
+      NODE_OPTIONS: --max-old-space-size=512
+    networks: [front, data]
+    mem_limit: 768m
+    memswap_limit: 768m
+    stop_grace_period: 30s  # open documents are written to the database on SIGTERM
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1234/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      db: { condition: service_healthy }
+      api: { condition: service_healthy }  # the API's start applies the schema
+
+  web:
+    <<: *defaults
+    # the tag includes the host name because the sync address is built into the image
+    image: coedit-prod/web:${COEDIT_TAG:-latest}
+    build:
+      context: ../../frontend
+      args:
+        NEXT_PUBLIC_SYNC_URL: wss://${SITE_DOMAIN:?SITE_DOMAIN is not set}/sync
+        ENABLE_HSTS: "1"
+        CSP_MODE: enforce
+    environment:
+      API_TARGET: http://api:8000
+      NODE_OPTIONS: --max-old-space-size=512
+    networks: [front]
+    mem_limit: 768m
+    memswap_limit: 768m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      api: { condition: service_healthy }
+
+  redis:
+    <<: *defaults
+    image: redis:7-alpine
+    # the Celery broker: refuse writes when full rather than dropping queued work
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction", "--save", "", "--appendonly", "no"]
+    networks: [nexus]
+    mem_limit: 256m
+    memswap_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  nexus-migrate:
+    <<: *nexuscloud
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    environment: *nexuscloud-env
+    networks: [data]
+    mem_limit: 512m
+    memswap_limit: 512m
+    depends_on:
+      db: { condition: service_healthy }
+
+  nexus-api:
+    <<: *nexuscloud
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7575", "--no-access-log"]
+    environment: *nexuscloud-env
+    networks: [data, nexus, egress]
+    mem_limit: 768m
+    memswap_limit: 768m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7575/readyz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      nexus-migrate: { condition: service_completed_successfully }
+
+  nexus-worker:
+    <<: *nexuscloud
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=2", "--max-tasks-per-child=100"]
+    environment: *nexuscloud-env
+    networks: [data, nexus, egress]
+    mem_limit: 1g
+    memswap_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app:celery_app inspect ping -d celery@$$HOSTNAME --timeout 10"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      redis: { condition: service_healthy }
+      nexus-migrate: { condition: service_completed_successfully }
+
+  nexus-beat:
+    <<: *nexuscloud
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--loglevel=info", "-s", "/tmp/celerybeat-schedule", "--pidfile=/tmp/celerybeat.pid"]
+    environment: *nexuscloud-env
+    networks: [nexus]
+    mem_limit: 256m
+    memswap_limit: 256m
+    healthcheck:
+      # the beat process is still the one that wrote the pid file; it cannot tell a stalled scheduler
+      test: ["CMD-SHELL", "kill -0 $$(cat /tmp/celerybeat.pid)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      redis: { condition: service_healthy }
+      nexus-migrate: { condition: service_completed_successfully }
+
+networks:
+  edge: {}            # caddy only: published ports and certificate issuance
+  egress: {}          # outbound calls; nothing on it publishes a port
+  front:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${FRONT_SUBNET:-172.28.10.0/24}
+  data:
+    internal: true    # Postgres
+  nexus:
+    internal: true    # Redis
+
+volumes:
+  pgdata:
+  blobs:
+  caddy_data:
+  caddy_config:
