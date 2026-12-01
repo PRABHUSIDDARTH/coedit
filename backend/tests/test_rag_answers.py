@@ -10,6 +10,7 @@ import os
 import re
 import uuid
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 
 import asyncpg
@@ -20,6 +21,7 @@ from app.council import prompts
 from app.council.adapters import get_adapter_factory
 from app.council.adapters.base import Completion, ProviderError
 from app.council.adapters.fake import FakeAdapter
+from app.council.prices import Price
 from app.main import app
 from app.models import Provider
 from app.routers.rag import get_embedder
@@ -50,15 +52,19 @@ def quoting_first_source(user_prompt: str) -> str:
 class Scripted:
     model = "scripted-model"
     name = "anthropic"
+    #: a seat's own price (USD per million tokens), as custom seats carry one
+    price = Price(Decimal(2), Decimal(10))
 
     def __init__(self) -> None:
         self.reply: Callable[[str], str] | str = quoting_first_source
         self.calls: list[tuple[str, str]] = []
         self.before_reply = None
         self.error: Exception | None = None
+        self.max_tokens: list[int] = []
 
     async def complete(self, system: str, user: str, max_tokens: int) -> Completion:
         self.calls.append((system, user))
+        self.max_tokens.append(max_tokens)
         if self.error:
             raise self.error
         if self.before_reply:

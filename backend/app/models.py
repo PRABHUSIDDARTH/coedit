@@ -39,6 +39,7 @@ __all__ = [
     "ProviderKey",
     "RagChunk",
     "RagFile",
+    "RagUsage",
     "Role",
     "RunStatus",
     "Stage",
@@ -405,3 +406,25 @@ class RagChunk(Base):
     tsv: Mapped[str] = mapped_column(
         TSVECTOR, Computed("to_tsvector('english', content)", persisted=True), deferred=True
     )
+
+
+class RagUsage(Base):
+    """One workspace question (see rag/usage.py). Mirrors the spend fields of CouncilStep; it
+    holds no question or answer text."""
+
+    __tablename__ = "rag_usage"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL")
+    )
+    provider: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    input_tokens: Mapped[int] = mapped_column(default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(default=0, server_default="0")
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), default=Decimal(0), server_default="0"
+    )
+    error: Mapped[str | None] = mapped_column(Text)  # an error class or HTTP status only
+    created_at: Mapped[datetime] = _created_at()

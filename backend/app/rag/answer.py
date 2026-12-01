@@ -17,7 +17,6 @@ from app.rag.retrieve import Hit
 
 NOT_FOUND = "not found in this workspace"
 TOP_K = 6
-MAX_TOKENS = 700
 MAX_REPLY = 20_000
 MAX_ANSWER = 2_000
 MAX_CITATIONS = 12

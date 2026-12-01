@@ -14,9 +14,11 @@ from app.config import get_settings
 from app.council import pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
 from app.council.adapters.base import LLMAdapter
+from app.council.prices import UnknownModelPrice
 from app.deps import CurrentUser, DbSession, require_role
 from app.models import Provider, Role
 from app.rag import answer as rag
+from app.rag import usage
 from app.rag.embed import Embedder
 from app.rag.index import refresh_workspace
 from app.rag.retrieve import all_readable, retrieve
@@ -143,6 +145,22 @@ async def ask(
             status.HTTP_503_SERVICE_UNAVAILABLE, "Workspace search is not configured."
         )
     provider, adapter, demo = await _adapter(db, user, workspace_id, body, factory, seat_factory)
+    try:
+        price = pipeline.seat_price(adapter)  # as in the council: no price, no call
+    except UnknownModelPrice:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This model has no listed price, so its spend cannot be recorded. Add it to "
+            "COUNCIL_PRICES or choose another provider.",
+        ) from None
+    # from here on the question counts, whether or not a model ends up being called
+    limit = get_settings().rag_daily_questions
+    usage_id = await usage.reserve(db, user_id, workspace_id, provider, adapter.model, limit)
+    if usage_id is None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"You have reached today's limit of {limit} questions. It resets at 00:00 UTC.",
+        )
 
     await refresh_workspace(db, workspace_id, embedder)
     (vector,) = await asyncio.to_thread(embedder.embed, [body.question])
@@ -154,16 +172,27 @@ async def ask(
     try:
         completion = await asyncio.wait_for(
             adapter.complete(
-                rag.prompts.RAG_SYSTEM, rag.user_prompt(body.question, hits), rag.MAX_TOKENS
+                rag.prompts.RAG_SYSTEM,
+                rag.user_prompt(body.question, hits),
+                get_settings().rag_max_output_tokens,
             ),
             pipeline.seat_timeout(adapter) + pipeline.TIMEOUT_MARGIN_SECONDS,
         )
     except Exception as exc:  # noqa: BLE001  (a provider message can quote the key)
         reason = pipeline.safe_error(exc)
         log.warning("rag: model call failed: %s", reason)
+        await usage.finish(db, usage_id, error=reason)
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"The model call failed: {reason}"
         ) from None
+    # recorded before anything can refuse the reply: the call was made and is paid for
+    await usage.finish(
+        db,
+        usage_id,
+        input_tokens=completion.input_tokens,
+        output_tokens=completion.output_tokens,
+        cost_usd=price.cost(completion.input_tokens, completion.output_tokens),
+    )
 
     # Access may have changed while the model worked. The answer may draw on any source it
     # was sent, so all of them must still be readable, not only the cited ones.

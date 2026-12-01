@@ -161,6 +161,10 @@ class Settings(BaseSettings):
     # Directory with the embedding model for workspace search (docs/RAG.md; fetched by
     # scripts/rag/fetch_embedding_model.py). Empty = workspace search is off.
     rag_embed_dir: str = ""
+    # Workspace questions one user may ask per day (00:00 UTC to 00:00 UTC), and the most a
+    # model may write per answer. Neither can be switched off.
+    rag_daily_questions: int = Field(default=50, ge=1, le=10_000)
+    rag_max_output_tokens: int = Field(default=700, ge=100, le=2_000)
 
     @model_validator(mode="after")
     def _database_url_from_parts(self) -> "Settings":
