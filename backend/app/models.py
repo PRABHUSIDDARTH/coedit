@@ -6,7 +6,9 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    REAL,
     BigInteger,
+    Computed,
     DateTime,
     Enum,
     ForeignKey,
@@ -17,7 +19,7 @@ from sqlalchemy import (
     false,
     func,
 )
-from sqlalchemy.dialects.postgresql import CITEXT, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, CITEXT, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -35,6 +37,8 @@ __all__ = [
     "Membership",
     "Provider",
     "ProviderKey",
+    "RagChunk",
+    "RagFile",
     "Role",
     "RunStatus",
     "Stage",
@@ -364,3 +368,40 @@ class SurveyArtifact(Base):
     name: Mapped[str] = mapped_column(Text)
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
+
+
+class RagFile(Base):
+    """What a file's chunks were made from (see rag/index.py)."""
+
+    __tablename__ = "rag_files"
+
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), primary_key=True
+    )
+    stamp: Mapped[str] = mapped_column(Text)
+    indexed_at: Mapped[datetime] = _created_at()
+
+
+class RagChunk(Base):
+    """A piece of a file's text with its embedding. Derived data: a trigger removes it when the
+    file is soft-deleted, and it can be rebuilt. `workspace_id` is a copy for indexing only;
+    permission checks use the file's own workspace (rag/retrieve.py)."""
+
+    __tablename__ = "rag_chunks"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    ordinal: Mapped[int]
+    kind: Mapped[str] = mapped_column(Text)
+    locator: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    embedder: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(ARRAY(REAL))
+    tsv: Mapped[str] = mapped_column(
+        TSVECTOR, Computed("to_tsvector('english', content)", persisted=True), deferred=True
+    )
