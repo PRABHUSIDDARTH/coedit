@@ -11,7 +11,7 @@ Oracle Cloud's Always Free Ampere A1 (arm64), or a paid x86 VM as the fallback. 
 
 | Needed | Why |
 |---|---|
-| **A consent screen for Fix mistakes (not built)** | Production defaults to a provider. Today there is a visible notice and nothing else: no opt-in, no record, no way for a workspace owner to turn it off for their documents. The `noticed_provider` field only proves which notice a page was built to show; it is **not consent**. The screen needs: an explicit choice before the first send, stored per user and per provider, withdrawable, asked again when the provider changes, and checked by the API. |
+| **A consent screen for Fix mistakes (not built)** | Production defaults to a provider. Today there is a visible notice and nothing else: no opt-in, no record, no way for a workspace owner to turn it off for their documents. The `noticed_provider` field only proves which notice a page was built to show; it is **not consent**. The screen needs: an explicit choice before the first send, stored per user and per provider, withdrawable, asked again when the provider changes, and checked by the API. The [planned policy](SECURITY_GOVERNANCE.md) for hosted answers in search is stricter than today's Fix default (a workspace owner's switch, off by default): decide whether Fix should follow it. |
 | **A decision on registration** | **Anyone who can reach the site can create an account.** There is no invite list, e-mail check or off switch. Accounts can upload files (50 MB each, no total quota) and fill the disk. |
 | A privacy notice | Documents are stored on this VM. With a provider, Fix mistakes sends text to it, and the AI Council sends briefs to the providers a user chooses. |
 | An off-VM copy of backups | See [Backups](#backups). |
@@ -44,7 +44,8 @@ and restarted. Containers get no extra swap.
 **Reachable from the internet:** TCP 80 (certificate checks and a redirect to HTTPS) and TCP 443.
 Behind 443: the web app, `/api/*` (through the web app to the API) and `/sync` (the collaboration
 WebSocket, which needs a 60-second ticket from the API and re-checks membership in the database).
-Pages under `/admin` are a preview on sample data and are public like the rest of the app.
+Pages under `/admin` ask for **no sign-in**: anyone can open them. They are a preview on sample
+data, with no backend.
 TCP 22 answers only to the address in your firewall rule.
 
 **Not reachable from outside:** Postgres (5432), Redis (6379), NexusCloud's API (7575), worker and
@@ -122,7 +123,8 @@ plan. These files have never been validated.
   subnet's), no dynamic-group or instance-principal policy, metadata v2 only. Google Cloud:
   network tag `coedit-vm`, `--no-service-account --no-scopes`, and do not use the `default` network
   (delete it if nothing else needs it).
-- Install Docker Engine with the Compose plugin (`config` was checked with **2.29.2**; use that or
+- Install Docker Engine with the Buildx plugin (`docker-buildx-plugin`; some distribution packages
+  leave it out) and the Compose plugin (`config` was checked with **2.29.2**; use that or
   newer) and Git, from Docker's instructions for your architecture. Turn on automatic security
   updates.
 - **OCI Ubuntu images ship their own iptables rules.** Docker's published ports normally bypass

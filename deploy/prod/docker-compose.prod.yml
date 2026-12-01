@@ -96,6 +96,7 @@ services:
   api:
     <<: *defaults
     image: coedit-prod/api:${COEDIT_TAG:-latest}
+    pull_policy: never  # built here; a registry image of this name is not ours
     build: ../../backend
     environment:
       DATABASE_URL: postgresql+asyncpg://coedit:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}@db:5432/coedit
@@ -140,6 +141,7 @@ services:
   sync:
     <<: *defaults
     image: coedit-prod/sync:${COEDIT_TAG:-latest}
+    pull_policy: never  # built here; a registry image of this name is not ours
     build: ../../sync
     environment:
       DATABASE_URL: postgres://coedit:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}@db:5432/coedit
@@ -164,6 +166,7 @@ services:
     <<: *defaults
     # the sync address is built into this image: rebuild it after changing SITE_DOMAIN
     image: coedit-prod/web:${COEDIT_TAG:-latest}
+    pull_policy: never
     build:
       context: ../../frontend
       args:
