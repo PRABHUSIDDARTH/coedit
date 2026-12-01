@@ -10,12 +10,12 @@ process, against a throwaway database. It does not use or need your running Coed
        -e POSTGRES_PASSWORD="$SMOKE_DB_PASSWORD" -p 127.0.0.1:55488:5432 \\
        --tmpfs /var/lib/postgresql/data postgres:16-alpine
 2. The embedding model (once):
-     python3 scripts/rag/fetch_embedding_model.py ~/coedit-rag-models/all-MiniLM-L6-v2
+     python3 scripts/rag/fetch_embedding_model.py ~/coedit-rag-models/bge-small-en-v1.5
 3. Your key, typed so that it is not saved in your shell history:
      read -rs RAG_SMOKE_API_KEY && export RAG_SMOKE_API_KEY
 4. Run, from backend/:
      RAG_SMOKE_PROVIDER=anthropic \\
-     RAG_EMBED_DIR=~/coedit-rag-models/all-MiniLM-L6-v2 \\
+     RAG_EMBED_DIR=~/coedit-rag-models/bge-small-en-v1.5 \\
      RAG_SMOKE_DATABASE_URL="postgresql+asyncpg://coedit:$SMOKE_DB_PASSWORD@127.0.0.1:55488/rag_smoke" \\
      uv run python ../scripts/rag_smoke_real.py
 5. docker stop rag-smoke-db; unset RAG_SMOKE_API_KEY SMOKE_DB_PASSWORD

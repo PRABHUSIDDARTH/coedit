@@ -21,7 +21,8 @@ class ModelSpec:
     pooling: str  # "mean" over the tokens, or "cls" (the first token)
     max_tokens: int  # the model card's limit
     query_prefix: str  # put before a question, never before a passage
-    #: below this cosine similarity no model is called; chosen on rag_eval/calibration.txt
+    #: a low floor: below this cosine similarity nothing retrieved is worth a model call.
+    #: Above it the model decides. Chosen by rag_eval/PROTOCOL.md on calibration.txt
     min_similarity: float
 
 
@@ -35,7 +36,7 @@ MINILM = ModelSpec(
     pooling="mean",
     max_tokens=256,
     query_prefix="",
-    min_similarity=0.43,
+    min_similarity=0.19,
 )
 BGE_SMALL = ModelSpec(
     name="bge-small-en-v1.5",
@@ -47,10 +48,12 @@ BGE_SMALL = ModelSpec(
     pooling="cls",
     max_tokens=512,
     query_prefix="Represent this sentence for searching relevant passages: ",
-    min_similarity=0.0,
+    min_similarity=0.52,
 )
 SPECS = {spec.name: spec for spec in (MINILM, BGE_SMALL)}
-DEFAULT = MINILM
+#: the app's model: it let fewer unanswerable calibration questions past its floor
+#: (rag_eval/calibration_result.json). MiniLM stays only so that the comparison can be rerun
+DEFAULT = BGE_SMALL
 
 
 class ModelFilesError(Exception):

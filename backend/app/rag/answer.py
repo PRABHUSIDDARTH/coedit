@@ -37,7 +37,9 @@ class Parsed:
 
 
 def weak_evidence(hits: list[Hit], min_similarity: float) -> bool:
-    """Checked before any model call: nothing retrieved is close enough to the question."""
+    """Checked before any model call, with a deliberately low floor: true only when nothing
+    retrieved is close to the question. Anything else goes to the model, which decides whether
+    the text answers it and may abstain."""
     return not hits or max(h.similarity for h in hits) < min_similarity
 
 

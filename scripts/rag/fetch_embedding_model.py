@@ -44,7 +44,7 @@ MODELS = {
         },
     ),
 }
-DEFAULT = "all-MiniLM-L6-v2"
+DEFAULT = "bge-small-en-v1.5"
 
 
 def sha256(path: Path) -> str:

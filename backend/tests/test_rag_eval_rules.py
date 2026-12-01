@@ -1,7 +1,12 @@
 """The floor rule of rag_eval/PROTOCOL.md, on made-up scores."""
 
+import hashlib
+import json
+from pathlib import Path
+
 import pytest
 
+from app.rag.onnx_embedder import DEFAULT
 from rag_eval.rules import (
     Question,
     choose_floor,
@@ -10,6 +15,7 @@ from rag_eval.rules import (
     held_out_wrong,
     wilson,
 )
+from tests.test_rag_embedder_specs import fetch
 
 
 def questions(answerable: list[float], unanswerable: list[float], workspace="w") -> list[Question]:
@@ -70,3 +76,15 @@ def test_wilson_interval() -> None:
 )
 def test_the_better_embedder_lets_fewer_unanswerable_reach_the_model(reach, winner) -> None:
     assert choose_model(reach, incumbent="current") == winner
+
+
+def test_the_app_uses_the_model_and_floor_that_calibration_chose() -> None:
+    root = Path(__file__).parents[1] / "rag_eval"
+    result = json.loads((root / "calibration_result.json").read_text())
+    calibration = hashlib.sha256((root / "calibration.txt").read_bytes()).hexdigest()
+    assert result["calibration_sha256"] == calibration
+    assert (DEFAULT.name, DEFAULT.min_similarity) == (
+        result["chosen"]["model"],
+        result["chosen"]["floor"],
+    )
+    assert fetch.DEFAULT == DEFAULT.name
