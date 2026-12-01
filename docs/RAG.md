@@ -13,14 +13,42 @@ python3 scripts/rag/fetch_embedding_model.py ~/coedit-rag-models/all-MiniLM-L6-v
 
 Without `RAG_EMBED_DIR` the "Ask workspace" button is hidden and `/ask` answers 503. If the
 setting points at missing files or files whose hashes differ, the button is shown and every
-question gets that 503. The panel is on every signed-in page and starts on your **first**
-workspace, not the one you are viewing: pick another in its list. In Docker the directory must also be mounted into the
-`api` container; the Compose file does not do this yet.
+question gets that 503. Then a workspace **owner must switch on hosted answers** for each
+workspace (below). In Docker the directory must also be mounted into the `api` container; the
+Compose file does not do this yet.
 
-**Migration `0013` runs when the API next starts** (like all migrations here). It creates two
-tables and a trigger on `files`, adds no enum values, and `alembic downgrade 0012` removes it.
-It was run down and up on a test database. Back up first as usual
-([RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md)).
+**Migrations `0013` to `0016` run when the API next starts** (like all migrations here). They add
+the tables `rag_files`, `rag_chunks` and `rag_usage`, a trigger on `files`, and the column
+`workspaces.rag_hosted_answers`. None adds an enum value; each was downgraded and upgraded again
+on a test database. Back up first as usual ([RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md)).
+
+## Hosted answers are opt-in
+
+Off for every workspace until its **owner** turns it on in Settings, Workspace tab (or
+`PATCH /api/workspaces/{id}/rag-settings`). While off, **no provider and no custom seat is
+called**, including a seat that points at a model on your own machine: the server does not try
+to tell them apart. It is checked before any work, again just before sending, and again after
+the reply (a reply that arrives after it was switched off is dropped; what was already sent
+cannot be taken back). `COUNCIL_FAKE=1` demo answers send nothing and work without it.
+Embedding is always local. This switch covers "Ask workspace" only, not the council or Fix.
+
+## Cost control
+
+- **Daily cap:** `RAG_DAILY_QUESTIONS` per user (default 50, at least 1), across workspaces, per
+  UTC day. A question counts once the server accepts it for processing, **including** one then
+  refused for weak evidence or whose model call fails. Requests refused for setup reasons (no
+  key, hosted answers off, no price, search not configured, per-minute limit) do not count.
+  Concurrent questions cannot pass the cap together (a per-user database lock).
+- **Output:** `RAG_MAX_OUTPUT_TOKENS` (default 700, 100 to 2000) is passed to the provider. It
+  relies on the provider honouring it.
+- **Usage:** one `rag_usage` row per counted question: user, workspace, provider, model, tokens,
+  cost, and the safe error text if the call failed. **No question or answer text.** Cost uses the
+  council's price table, and as in the council **a model without a price is not called**. Council
+  spend is stored per council run (`council_steps`), whose rows need a run and a one-way enum,
+  so this is a separate table with the same spend fields. There is no screen or API to read it.
+  A failed or abandoned call records zero cost even if the provider billed it. There is no
+  per-question or daily money cap.
+- 10 questions per user per minute (in memory, per API process), as before.
 
 ## Who can see what
 
@@ -36,8 +64,12 @@ workspace you are not a member of.
   Re-indexing gives chunks new ids, so a refusal (`access_changed`) can also happen when another
   question re-indexes an edited file while yours is being answered, with no change of access.
 - A database trigger removes a file's chunks when it is soft-deleted; a hard delete cascades.
-- The panel keeps its history in memory only. Answers already on screen stay there after access
-  is removed, until the page is left or the next question is refused with an error.
+- **The panel** asks about the workspace you are viewing (the app's `useCurrentWorkspace`;
+  opening a file switches to its workspace). History is in memory only and is cleared when the
+  viewed workspace changes, when any file of the workspace disappears, when a question is
+  refused with 401, 403 or 404, or when the server reports `access_changed`. While the panel is
+  open it re-reads membership and the file list every 10 s, so **removed access can stay on
+  screen for up to about 10 s**.
 
 Per-file sharing, if added, must be added to `_READABLE` in `retrieve.py`.
 
@@ -53,8 +85,11 @@ Per-file sharing, if added, must be added to `_READABLE` in `retrieve.py`.
 There is no event from the sync server, so **re-indexing happens when someone asks**: before each
 question, files whose stored state or name changed are indexed again. The first question after
 many changes waits for that work. The sync server saves edits after 2 s of quiet (at most 10 s),
-so the newest typing may not be there yet. At most 1,000 chunks per file; the rest is dropped
-without notice.
+so the newest typing may not be there yet.
+
+**Truncation:** at most 1,000 chunks per file are indexed. A file over that is recorded, and
+every answer and refusal carries a note, "document truncated", naming each such file you can
+read (up to 20), shown in the panel. The note does not say what was left out.
 
 Retrieval fuses two rankings by reciprocal rank: PostgreSQL full text (any question word, English
 stemming) and cosine similarity, computed in SQL over `real[]` columns. No pgvector and no vector
@@ -66,12 +101,11 @@ measured beyond a few dozen chunks.
 The caller's own saved provider key is used, through the council's adapters; docLM is not used.
 Without a key the request is refused: canned "demo" seats answer only with `COUNCIL_FAKE=1`, and
 are labelled. Owners may name an OpenAI-compatible seat in the API (`seat`); the panel cannot.
-10 questions per user per minute. **Unlike the council, a model with no listed price is not refused, no token
-or cost cap applies and spend is not recorded**: each
-question is one call with at most 6 chunks and 700 output tokens.
+Each question is at most one call with at most 6 chunks.
 
 Two kinds of refusal come before and after the model:
-1. If no retrieved chunk reaches cosine similarity 0.34, no model is called.
+1. If no retrieved chunk reaches cosine similarity **0.43**, no model is called. **This refuses
+   many answerable questions** (see [Eval](#eval)).
 2. The reply is refused unless it is JSON that cites sources it was given, with quotes found in
    them (case and spacing ignored, 8 characters or the whole chunk), and has no link that the
    cited chunks lack.
@@ -110,73 +144,121 @@ dimensions, inputs cut at 256 word pieces. English.
 
 ## Eval
 
-`backend/rag_eval/`. Three made-up workspaces (41 chunks: 15, 12 and 14), 46 answerable and 30
-unanswerable questions (18 near the workspace's topics, 12 unrelated). **The same author wrote
-the code, the documents and the questions.** The threshold was chosen on a separate calibration
-workspace (5 chunks, 24 questions) by a rule written down beforehand. Questions, corpus, runner
-and retrieval code were hashed in `FROZEN.sha256` and committed (`4236fc4`) before the first and
-only run. Filler documents were added **before** that, because the first draft had about 8 chunks
-per workspace.
+`backend/rag_eval/`. The rules for choosing the refuse/answer threshold are in
+[PROTOCOL.md](../backend/rag_eval/PROTOCOL.md), committed before any new question was written.
+**Criterion:** fewest wrongly refused answerable questions, subject to refusing at least 85% of
+unanswerable ones. Order of commits: protocol, eval questions with their hash, calibration set,
+calibration result, freeze (`FROZEN.sha256`), one run. Everything is synthetic and **written by
+the same author as the code**; no question repeats one from the first eval (checked).
 
-| Retrieval (answerable, n=46) | Result | Picking chunks at random |
+### Calibration: 153 questions (87 answerable, 66 unanswerable), 6 workspaces, 35 chunks
+
+Four rule families: **A** cosine only; **B** cosine plus weighted `ts_rank_cd`; **C** cosine
+plus weighted word coverage; **D** cosine or coverage. Each workspace held out in turn:
+
+| Held out | Wrongly refused answerable | Unanswerable refused |
 |---|---|---|
-| recall@1 | 35/46 (0.76) | 0.07 |
-| recall@3 | 44/46 (0.96) | 0.22 |
-| recall@6 (what a model is sent) | 46/46 (1.00) | 0.44 |
-| recall@10 | 46/46 (1.00) | 0.74 |
-| MRR@20 | 0.865 | |
+| **A** | 51/87 | **56/66 (84.8%)** |
+| B | 46/87 | 53/66 (80.3%) |
+| C | 50/87 | 53/66 (80.3%) |
+| D | 52/87 | 55/66 (83.3%) |
 
-| Through `/ask`, with a **scripted answerer, not a model** | Result |
-|---|---|
-| Citation accuracy (cited the right chunk, of those answered) | 33/35 |
-| **Answerable questions wrongly refused by the threshold** | **11/46 (24%)** |
-| Unanswerable refused, all | 24/30 |
-| Unanswerable refused, near the topics | 12/18 |
-| Unanswerable refused, unrelated | 12/12 |
-| Leaks (retrieval as each workspace's user and as the others', and cited files) | 0 in 228 retrieval checks |
+**No family reached 85% held out**, so the protocol's fallback applied: the most unanswerable
+refused. That is **cosine only, threshold 0.43** (fitted on all: 52/87 wrong, 57/66 refused).
+**The full-text score does not take part in the gate.** B had fewer wrong refusals but also
+refused fewer unanswerable questions, so the two rows are not like for like; fitted on all data
+(optimistic), B's fewest wrong refusals were 42 against A's 47 at 80% refusal, and equal (52) at
+85%. These data do not show a useful gain from it.
+
+The cost of refusing more, family A fitted on all calibration questions:
+
+| Unanswerable refused at least | 60% | 70% | 80% | 85% | 90% | 95% |
+|---|---|---|---|---|---|---|
+| Fewest answerable wrongly refused, of 87 | 27 | 37 | 47 | 52 | 56 | 60 |
+
+### Eval run (once): 103 questions, 4 other workspaces, 35 chunks (10, 9, 8, 8)
+
+| Through `/ask`, rule 0.43, **scripted answerer, not a model** | Result | 95% interval |
+|---|---|---|
+| **Answerable wrongly refused** | **31/63 (49%)** | 37 to 61% |
+| Unanswerable refused, all (target was 85%) | **32/40 (80%)** | 65 to 90% |
+| near the topics | 16/24 (67%) | 47 to 82% |
+| unrelated | 16/16 (100%) | 81 to 100% |
+| Citation accuracy, of 32 answered | 27/32 (84%) | 68 to 93% |
+| Leaks | 0 in 412 retrieval checks | |
+
+| Retrieval (n=63) | Result | Picking at random |
+|---|---|---|
+| recall@1 | 49/63 (78%) | 12% |
+| recall@3 | 60/63 (95%) | 35% |
+| recall@6 | 63/63 (100%) | 69% |
+| MRR@20 | 0.858 | |
+
+**Comparisons declared before calibration, used for no choice** (gate only):
+
+| Same 103 questions | Answerable wrongly refused | Unanswerable refused |
+|---|---|---|
+| Chosen rule, cosine 0.43 | 31/63 | 32/40 |
+| The first eval's rule, cosine 0.34 | 11/63 | 28/40 |
+| Cosine 0.43, all eval documents in one workspace (35 chunks) | 30/63 | 31/40 |
 
 How to read it:
-- **The threshold is badly calibrated: it refuses about one answerable question in four**, though
-  retrieval had the right chunk in the top 6 for all of them. The calibration set was too small.
-  It has not been retuned, because tuning on these questions would make them useless as a test.
-  A possible cause, not tested: the gate looks only at the best cosine similarity and ignores the
-  full-text score retrieval already computes.
-  Next step: a larger calibration set, then a **new** frozen test set.
-- The threshold alone let 6 of 18 near-topic unanswerable questions through. Refusing those
-  depends on the model, which was not measured.
-- Small corpus: these recall figures will not carry over to large workspaces.
-- The scripted answerer quotes the retrieved sentence closest to the question. Citation accuracy
-  therefore measures retrieval and the citation checks, **not a model's citing**.
-- Timings (1.6 s indexing, 0.06 s median per question without a model) are from one desktop.
-
-**After the run**, `app/rag/index.py` changed in one path (a file deleted during indexing), so
-`run` now refuses until re-frozen. The results are those of `4236fc4`.
+- **The gate as chosen is not good enough to use as it is.** It refuses about half of the
+  answerable questions, although retrieval had the right chunk in the top 6 for all of them, and
+  it still missed the 85% target on the eval set.
+- On these questions 0.34 refused 20 fewer answerable questions at the price of 4 more
+  unanswerable ones reaching the model. **The code was not changed after seeing this**: choosing
+  a threshold from the eval questions would spend them as a test. Changing the target (for
+  example, letting the model handle near-topic refusals, which is not measured) is a product
+  decision, to be followed by a new frozen set.
+- Neither similarity nor the full-text signals separate near-topic unanswerable questions from
+  answerable ones well here. Another signal (a cross-encoder reranker, or asking the model) is
+  untested.
+- The workspaces are tiny (about 6 chunks each in calibration, 8 to 10 in the eval), so recall
+  says little, and the threshold may behave differently on real workspaces. The one-workspace
+  comparison only reaches 35 chunks.
+- Intervals treat questions as independent; they share workspaces, so they are likely too narrow.
 
 ```bash
 cd backend
-uv run python -m rag_eval.run check      # gold phrases name exactly one chunk
-RAG_EMBED_DIR=… RAG_EVAL_DATABASE_URL=postgresql+asyncpg://…/name_eval uv run python -m rag_eval.run run
+uv run python -m rag_eval.run check   # data checks, no model
 ```
 
-Use a throwaway database server: the runner creates the database and adds users to it.
+`run` refuses to repeat while `results.json` exists.
+
+### First eval (history, run on an earlier commit)
+
+In [rag_eval/v1/](../backend/rag_eval/v1/README.md): **run on commit `4236fc4`; it does not
+describe the current code.** With threshold 0.34, chosen on 24 questions: 11/46 answerable
+wrongly refused, 24/30 unanswerable refused, recall@1 35/46, recall@6 46/46, MRR 0.865, citation
+accuracy 33/35 (scripted), 0 leaks in 228 checks.
+
+## Smoke test with a real model
+
+`scripts/rag_smoke_real.py` asks five fixed questions with your own key; its top lines say how
+to run it. **It has never been run**: tests cover its pass/fail rules, output, key handling and
+error handling with stand-ins, and that its questions pass the threshold, not its run against
+the app or a provider. With a gate this strict, test your own questions too.
 
 ## Tests
 
-`backend/tests/test_rag_{extract,permissions,answers,embedder}.py` and
-`frontend/src/components/rag/ask-view.test.ts`. The Yjs test states come from the JavaScript
+`backend/tests/test_rag_*.py` and `frontend/src/components/rag/*.test.ts`. The Yjs test states come from the JavaScript
 library (`sync/scripts/rag-fixtures.ts`). The tests of the real embedding model are skipped
 unless `RAG_TEST_EMBED_DIR` is set, **so CI does not run them**.
 
 ## What was not tested
 
 - **Any real language model:** answer quality, how often it replies in the required JSON, how
-  often it says "not found", and whether it resists injection. `COUNCIL_FAKE` and scripts only.
+  often it says "not found", whether it resists injection, and whether providers honour the
+  output limit. `COUNCIL_FAKE` and scripts only. The smoke script has not been run.
 - Real provider keys or custom seats end to end.
-- The panel in a browser (layout, overlap with editor controls, keyboard and screen reader use).
-  It was type-checked, linted, built and tested by server rendering.
-- Docker: the backend image was built and `app.main` and the embedder module imported in it
-  (Python 3.12.16). The Compose stack was not run with these changes, no model was loaded in a
-  container, and the web image was not built.
-- Large workspaces, large files, many users at once, and non-English text.
-- Concurrent indexing of the same file under load (the row lock is not exercised by a test).
-- A model call that times out.
+- In a browser: once, by hand-written script in headless Chrome with demo answers (not in CI),
+  17 checks passed: the panel follows the viewed workspace, its answers clear on removed
+  membership and on a deleted file (about 9 s), and the settings switch for owner and viewer.
+  **Not** checked: layout or overlap with editor controls, keyboard and screen reader use,
+  other browsers, small screens, the truncation note, switching workspace from the sidebar.
+- Docker: the backend image was built and imports checked at an earlier commit on this branch
+  (Python 3.12.16). The Compose stack was not run, and the web image was not built.
+- Large workspaces and files (truncation was tested with the limit lowered to 3), many users at
+  once, non-English text, concurrent indexing of one file under load, a model call that times out.
+- The CI workflow has not run on this branch.
