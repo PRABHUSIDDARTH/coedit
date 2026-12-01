@@ -9,12 +9,13 @@ Oracle Cloud's Always Free Ampere A1 (arm64), or a paid x86 VM as the fallback. 
 
 ## Before anyone else uses it
 
-| Needed | Why |
+| Needed | State |
 |---|---|
-| **A consent screen for Fix mistakes (not built)** | Production defaults to a provider. Today there is a visible notice and nothing else: no opt-in, no record, no way for a workspace owner to turn it off for their documents. The `noticed_provider` field only proves which notice a page was built to show; it is **not consent**. The screen needs: an explicit choice before the first send, stored per user and per provider, withdrawable, asked again when the provider changes, and checked by the API. The [planned policy](SECURITY_GOVERNANCE.md) for hosted answers in search is stricter than today's Fix default (a workspace owner's switch, off by default): decide whether Fix should follow it. |
-| **A decision on registration** | **Anyone who can reach the site can create an account.** There is no invite list, e-mail check or off switch. Accounts can upload files (50 MB each, no total quota) and fill the disk. |
-| A privacy notice | Documents are stored on this VM. With a provider, Fix mistakes sends text to it, and the AI Council sends briefs to the providers a user chooses. |
-| An off-VM copy of backups | See [Backups](#backups). |
+| **Decide who may register** | Registration is **closed**. With no invite code and no allowlist, **nobody can register, you included**: set one in `.env` ([Access and limits](#access-and-limits)). |
+| **A copy of `.env` and of the backup key, off the machine** | **Your job.** Nothing copies them. |
+| The off-VM backup set up and **rehearsed** | Scripts exist; tested against a mock bucket only. |
+| Consent for Fix mistakes | Built: a dialog, a stored record, and the API refuses without it. **Not built: withdrawing consent**, and a workspace owner's switch to keep their documents away from providers. Consent is per user, but a document can hold other people's text. The [planned policy](SECURITY_GOVERNANCE.md) for hosted answers in search is stricter (a workspace owner's switch, off by default). |
+| A privacy notice | **Not written.** It should cover documents stored here, backups at your bucket provider, and what goes to AI providers (Fix mistakes, and the AI Council's briefs, which have no consent step). |
 
 ## What runs, and the memory budget
 
@@ -44,8 +45,8 @@ and restarted. Containers get no extra swap.
 **Reachable from the internet:** TCP 80 (certificate checks and a redirect to HTTPS) and TCP 443.
 Behind 443: the web app, `/api/*` (through the web app to the API) and `/sync` (the collaboration
 WebSocket, which needs a 60-second ticket from the API and re-checks membership in the database).
-Pages under `/admin` ask for **no sign-in**: anyone can open them. They are a preview on sample
-data, with no backend.
+The admin console, a preview on sample data with **no sign-in**, is **off**: the web image is
+built without it and Caddy also answers 404 for `/admin`.
 TCP 22 answers only to the address in your firewall rule.
 
 **Not reachable from outside:** Postgres (5432), Redis (6379), NexusCloud's API (7575), worker and
@@ -65,8 +66,47 @@ by Docker bypass `ufw` and ordinary `INPUT` rules, so never add `ports:` to anot
 - Containers with outbound access can reach the cloud's metadata address. Create the VM with
   **no instance principal or service account**, and on OCI require the v2 metadata endpoint.
 - These are fixed in the compose file and must stay so on a public host:
-  `COUNCIL_ALLOW_LOCAL_PROVIDERS=0`, `NEXUSCLOUD_ALLOW_PRIVATE=0`, `COUNCIL_FAKE=0`,
+  `APP_ENV=production`, `COUNCIL_ALLOW_LOCAL_PROVIDERS=0`, `NEXUSCLOUD_ALLOW_PRIVATE=0`, `COUNCIL_FAKE=0`,
   `DOCLM_FALLBACK=none`.
+
+## Access and limits
+
+**Registration** (`REGISTRATION`, default `closed` here):
+
+| In `.env` | Effect |
+|---|---|
+| `REGISTRATION_INVITE_CODES` | The sign-up form shows an "Invite code" field. `openssl rand -hex 16`; 16 characters or more, comma-separated. **A code works any number of times until you remove it**, so remove it once people have joined. |
+| `REGISTRATION_ALLOWLIST` | Exact addresses that need no code. **Addresses are not verified**: whoever knows a listed one can register it first. Domains and wildcards are refused for that reason. |
+| neither | Nobody new can register. |
+
+Apply a change with `dc up -d --no-build api`. Closing registration removes no account, and there
+is **no screen or command to disable or delete one**.
+
+**Attempts** (per 15 minutes, in memory, reset when the API restarts): 30 sign-ins and 10
+sign-ups per client address, and 8 per e-mail address for each. Refused ones count, so invite
+codes cannot be guessed quickly. Anyone can use up another person's 8 attempts and lock them out
+for the window. The client address comes from Caddy; IPv6 is not set up.
+
+**Request bodies**, limited by both Caddy and the API: uploads 51 MiB (a file may be 50 MB),
+canvas saves about 5 MiB, everything else 2 MiB. One WebSocket message to `sync` may be 8 MiB.
+
+**Storage caps**: `STORAGE_USER_QUOTA_BYTES` 500 MiB, `STORAGE_TOTAL_QUOTA_BYTES` 4 GiB (0 =
+none). Counted: uploaded versions, canvases, and the stored state of docs and sheets.
+
+- The API refuses uploads and growing canvas saves over a cap, before writing, and refuses new
+  council runs when there is no room.
+- **Edits to docs and sheets are not refused.** The sync server writes them straight to the
+  database. They count against the caps, but **an invited user can still fill the disk through
+  them**. The caps are not a hard bound on disk use.
+- **Deleting a file frees nothing**: files are only marked deleted, and nothing purges them. A
+  user at their cap stays there until you raise it.
+
+**The 4 GiB default is an estimate for a 20 GB disk**, not a measurement: roughly 4–6 GB for the
+system and Docker, 3–5 GB for images and build cache, 1–2 GB for databases, logs and local dumps,
+4 GB of uploads, and room for one more copy of them while the backup archive is staged. That is
+tight, and building the images on a 20 GB disk may not fit; check `df -h`, and `docker builder
+prune` removes the build cache. With the 100 GB boot volume suggested below you may raise the cap,
+but mind the single-upload and bucket limits under [Backups](#backups).
 
 ## Staying inside the free tier
 
@@ -197,75 +237,126 @@ with data:** it deletes the database, the uploads and the certificates.
 
 ```bash
 python3 deploy/prod/smoke_test.py https://coedit.example.com
+# add --expect-open-registration only if you set REGISTRATION=open
 ```
 
 Running it from outside makes the closed-port check go through the cloud firewall. Also confirm
 from a third network (a phone hotspot) that SSH does **not** connect. The script does not sign in,
-so then check by hand: register, create a document, edit it in two browsers, upload and download a
+so then check by hand: register with your invite code (and see a sign-up without it refused),
+create a document, edit it in two browsers, upload and download a
 file, save a provider key in Settings, and use Fix mistakes (the notice must name the provider
-**before** you press the button).
+**before** you press the button, and the first use must ask for consent).
 
-### 8. Nightly backups
+### 8. Backups
+
+**First, by hand, and before anyone uses the site: copy `deploy/prod/.env` off the machine.**
+No backup contains it. **You have to do this yourself; nothing here does it for you.**
+
+Then create a bucket (Cloudflare R2 or Backblaze B2) **kept private**, and an access key limited
+to that bucket. These are cloud resources and credentials that you create; nothing in this
+repository does. On the VM:
 
 ```bash
+sudo install -m 600 -o root -g root deploy/prod/backup.env.example /etc/coedit-backup.env
+openssl rand -base64 48 | tr -d '\n'      # the encryption key: put it in the file AND store a copy
+sudo nano /etc/coedit-backup.env           # keep every value in single quotes
 sudo mkdir -p /var/backups/coedit && sudo chmod 700 /var/backups/coedit
-sudo /opt/coedit/deploy/prod/scripts/backup.sh          # run it once by hand
+sudo bash -c 'set -a; . /etc/coedit-backup.env; set +a; /opt/coedit/deploy/prod/scripts/backup.sh'
 sudo install -m 644 -o root -g root deploy/prod/coedit-backup.cron /etc/cron.d/coedit-backup
 ```
 
-Check the next morning with `journalctl -t coedit-backup`. Nothing alerts you when a backup fails.
+**Copy `/etc/coedit-backup.env` (above all `BACKUP_ENCRYPTION_KEY`) off the machine too.** Without
+that key no backup can ever be opened. The first run must end with `offsite: uploaded …`.
+**Then do the rehearsal below before you rely on it.** Check each morning at first, with
+`journalctl -t coedit-backup`: **nothing alerts you when a backup fails.**
 
 ## Backups
 
-| Data | Covered by the nightly job? |
-|---|---|
-| Both databases (accounts, documents, sheets, canvases, encrypted keys, NexusCloud's records) | **Yes**, 14 days, in `/var/backups/coedit` |
-| **Uploaded files** (the `blobs` volume) | **No** |
-| `deploy/prod/.env` | **No**, keep your own copy off the VM |
-| Certificates (`caddy_data`) | No; Caddy can get new ones, within rate limits |
+| Data | Local dumps (14 days, on the VM) | Off-VM archive |
+|---|---|---|
+| Both databases (accounts, documents, sheets, canvases, consent records, encrypted keys, NexusCloud's records) | yes | **yes**, encrypted |
+| **Uploaded files** (the `blobs` volume) | no | **yes**, encrypted |
+| `deploy/prod/.env` | **no** | **no. Copy it off the machine yourself.** |
+| `/etc/coedit-backup.env` (the backup key and bucket credentials) | no | no: copy it yourself |
+| Certificates (`caddy_data`) | no | no; Caddy can get new ones, within rate limits |
 
-The dumps **stay on the same VM**, so losing the VM loses them. Copy them, and the uploads, off the
-VM on your own schedule. A dump holds password hashes and encrypted keys: protect the copies.
+How the nightly job works: it dumps both databases locally; then, with the `BACKUP_*` settings, it
+reads the list of uploads the database refers to, streams the uploads into **one archive encrypted
+with gpg (AES-256)** together with the dumps, checks that every listed upload is in it, uploads
+it, checks the stored size, and only then removes old archives. No unencrypted second copy of the
+uploads is written. A failure after the dumps leaves the dumps in place, removes nothing from the
+bucket and exits with an error. The key reaches gpg through a pipe: it is never an argument,
+never printed and not in gpg's environment. It is in the environment of the backup job itself, so
+root on the VM can read it.
 
-```bash
-# uploads: run with the API up; take it right after a database dump
-dc exec -T api tar -C /data/blobs -cf - . > "blobs-$(date -u +%Y%m%dT%H%M%SZ).tar"
-# restoring them (files are named by content, so adding them back overwrites nothing different)
-dc exec -T api tar -C /data/blobs -xf - < blobs-TIMESTAMP.tar
-# from your own computer
-rsync -a --rsync-path="sudo rsync" you@VM:/var/backups/coedit/ ./coedit-backups/
-```
+- **Retention** (`BACKUP_REMOTE_KEEP_DAYS` 7, `BACKUP_REMOTE_KEEP_MIN` 3): archives older than the
+  days are removed, but the newest few always stay. Only files named
+  `coedit-backup-<time>.tar.gpg` under your prefix are ever removed.
+- **Size and the free allowance:** every archive is a **full** copy. R2 and B2 each include 10 GB
+  free ([R2](https://developers.cloudflare.com/r2/pricing/),
+  [B2](https://www.backblaze.com/cloud-storage/pricing), read 2026-12-01). With about seven kept,
+  that is roughly **1.4 GB of data** before storage costs money. At the 4 GiB storage cap, seven
+  copies are about 30 GB. Watch the bucket, or shorten the retention.
+- **One upload only:** an archive over 4.9 GB is refused, with an error, because multipart upload
+  is not implemented (R2 accepts [5 GiB in one part](https://developers.cloudflare.com/r2/platform/limits/)).
+  Uploads are capped at 4 GiB in all, but doc and sheet history is not capped.
+- **Disk:** while it runs, the job needs free space of about the size of your data for the
+  encrypted archive, which it then deletes.
+- **Whoever takes over the VM can delete the backups**, since its key can write to the bucket. If
+  the bucket offers object lock or a retention rule that blocks deletion, consider it, longer than
+  the job's retention (the job will then report errors when it tries to remove old ones). Not
+  configured or tested here. Do not set a rule that deletes by age without keeping the newest few.
 
 ### Restoring
 
-`restore.sh` only ever writes into a **new** database. With `--swap-into` it then renames the live
-database to `<name>_before_<time>` and puts the restored one in its place. Rehearse without
-swapping, for example monthly:
+On a working VM with the key (`sudo -i`, then `set -a; . /etc/coedit-backup.env; set +a`; on a
+**new** VM, first put back your copies of `.env` and `/etc/coedit-backup.env`):
 
 ```bash
-sudo deploy/prod/scripts/restore.sh /var/backups/coedit/coedit-TIMESTAMP.dump coedit_rehearsal
-dc exec db psql -U coedit -d coedit_rehearsal -c "select count(*) from users"
-dc exec db dropdb -U coedit coedit_rehearsal
+cd /opt/coedit
+deploy/prod/scripts/restore.sh --list-offsite
+deploy/prod/scripts/restore.sh --fetch latest /var/backups/coedit/restored
 ```
 
-For real, stop everything that uses that database first (the script refuses otherwise):
+That downloads, decrypts and unpacks into a new directory: `db/*.dump` and `uploads/`. Nothing
+appears unless the whole archive was encrypted with your key and is unchanged. **The files there
+are not encrypted: delete the directory afterwards.** (With only local dumps, skip the fetch.)
+
+`restore.sh DUMP NEW_DB` writes only into a **new** database. With `--swap-into` it then renames
+the live database to `<name>_before_<time>` and puts the restored one in its place.
+
+**Rehearse** without swapping, at first setup and then for example monthly:
 
 ```bash
+deploy/prod/scripts/restore.sh /var/backups/coedit/restored/db/coedit-TIMESTAMP.dump coedit_rehearsal
+dc exec db psql -U coedit -d coedit_rehearsal -c "select count(*) from users"
+dc exec db dropdb -U coedit coedit_rehearsal
+rm -r /var/backups/coedit/restored
+```
+
+**For real**, stop everything that uses a database before swapping it (the script refuses
+otherwise). On a new VM, run first deployment steps 1 to 6 before this.
+
+```bash
+D=/var/backups/coedit/restored
 # Coedit
 dc stop caddy web sync api
-sudo deploy/prod/scripts/restore.sh /var/backups/coedit/coedit-TIMESTAMP.dump coedit_restore --swap-into coedit
-dc up -d --no-build --wait
-
+deploy/prod/scripts/restore.sh $D/db/coedit-TIMESTAMP.dump coedit_restore --swap-into coedit
 # NexusCloud
 dc stop nexus-beat nexus-worker nexus-api
-sudo deploy/prod/scripts/restore.sh /var/backups/coedit/nexuscloud-TIMESTAMP.dump nexus_restore --swap-into nexuscloud
+deploy/prod/scripts/restore.sh $D/db/nexuscloud-TIMESTAMP.dump nexus_restore --swap-into nexuscloud
+
 dc up -d --no-build --wait
+# uploaded files, once the API is up: adds what is missing, overwrites nothing
+deploy/prod/scripts/restore.sh --uploads $D/uploads
+rm -r $D
 ```
 
 Starting the API migrates a restored Coedit database to the running code's schema. Keep
 `ORPHAN_SWEEP_DELETE` false (the compose file fixes it): after a restore, NexusCloud's records are
 older than its stored objects, and a deleting sweep would remove the newer ones. When you are sure,
-drop the `_before_` database yourself; it takes disk space until then.
+drop the `_before_` database yourself; it takes disk space until then. A consent given after the
+restored backup was taken is gone with it: those users are asked again.
 
 ## Updating, and rolling back
 
@@ -293,7 +384,8 @@ git checkout <old commit>
 dc up -d --no-build --wait
 ```
 
-**If the update ran a migration, going back needs the database too.** Coedit's `0010` and `0011`
+**If the update ran a migration, going back needs the database too.** (`0013` adds the consent
+table; old code cannot start on a database at a revision it does not know.) Coedit's `0010` and `0011`
 add enum values that PostgreSQL cannot remove ([details](RUNNING_THE_SURVEY.md)), and no later
 migration should be assumed reversible. Check with
 `git diff --stat <old> <new> -- backend/alembic/versions`. Then:
@@ -318,10 +410,16 @@ copy). If the old images were pruned, `dc build` them again from the old commit.
 | `doclm` | Goes to `DOCLM_URL`, a model server you run. The code default, so development is unchanged. |
 | `off` | No button. |
 
-The editor shows "Fix mistakes sends this document's text to …" under the toolbar and in the panel.
-The API sends nothing unless the request names the same provider, so a page left open from before a
-change of setting gets "Reload the page" instead. After a change:
-`dc up -d --no-build api`. There is no operator-wide provider key.
+**Consent.** The notice shows under the toolbar and in the panel. The first time, a dialog asks;
+agreeing stores a row in `fix_consents` (user, provider, notice version, time). Here
+(`APP_ENV=production`) **the API sends nothing to a provider without a row for that user, that
+provider and the current notice version**. The notice text and its version live together in
+`backend/app/council/consent.py`: **change the text and you must raise the version** (a test fails
+otherwise), and everyone is asked again. Changing `FIX_BACKEND` to another provider also asks
+again. Old rows are kept as history. There is **no way to withdraw** in the app; deleting a user's
+rows in the database makes the dialog return. The request also has to name the provider whose
+notice was on screen, so an old page gets "Reload the page". There is no operator-wide provider
+key. After a change of setting: `dc up -d --no-build api`.
 
 docLM stays available behind the same interface. **It does not run on this VM as set up here:** the
 budget has no room set aside for it, its speed on 2 Ampere cores is unmeasured, the firewall opens
@@ -335,19 +433,20 @@ The founder survey and local council seats are otherwise off here.
 
 ## NexusCloud on this VM
 
-NexusCloud **runs, but nothing uses it yet.** Coedit's files stay on the `blobs` volume
-(`STORAGE_BACKEND=local`). To connect them, two things are missing:
+NexusCloud **runs, but nothing uses it, and the integration is not built.** Coedit's files stay on
+the `blobs` volume (`STORAGE_BACKEND=local`). **What the integration depends on:**
 
-1. **An address Coedit's client accepts.** It requires `https` and a public IP address. The
-   internal `http://nexus-api:7575` is refused unless `NEXUSCLOUD_ALLOW_PRIVATE=1`, which also
-   relaxes the checks on the upload and download links NexusCloud returns, and **must stay off on
-   a hosted deployment**. The other way is a public host name for NexusCloud, which is a new
-   exposed service that this setup does not provide.
-2. **A storage provider connection**, which needs real cloud credentials. Local storage is off in
-   NexusCloud's production mode.
-
-Both are decisions to take deliberately; neither was tested. [Test results](NEXUSCLOUD_CONTRACT.md)
-(against MinIO only) include a case that failed and the yearly expiry of API keys.
+| Dependency | State |
+|---|---|
+| An address Coedit's client accepts: `https` and a public IP. `http://nexus-api:7575` is refused unless `NEXUSCLOUD_ALLOW_PRIVATE=1`, which also relaxes the checks on the upload and download links NexusCloud returns and **must stay off** | Needs either a public host name for NexusCloud (DNS, certificate, Caddy route, a new exposed service) or a **narrower code setting** that trusts exactly one internal address |
+| A storage provider connection in NexusCloud, with **real cloud credentials** and a bucket (its local storage is off in production mode) | Not created |
+| NexusCloud's `nexus-hardening` work (API keys) | Pinned at `941e7c5`; **not merged** there |
+| An API key for Coedit with `storage:read`, `write` and `delete`, and a way to **renew it**: keys last a year at most and Coedit gives no warning | Manual |
+| The one storage-contract case that failed, and the limits recorded in the [test results](NEXUSCLOUD_CONTRACT.md) (against MinIO only) | Open |
+| Moving existing uploads: each version records its backend, so old ones stay local | No migration tool |
+| Backups: the off-VM job reads only local uploads. Files in NexusCloud need their own protection, with `NEXUS_ENCRYPTION_KEY` kept safe | Not covered |
+| Storage caps count NexusCloud files too, although they take no local disk | Review when connecting |
+| Real mail settings, if anyone is to reset a NexusCloud password | Placeholders |
 
 It has no web interface here and no public route. Production mode demands `https` addresses and mail
 settings: the compose file gives it `.invalid` names, so **its password-reset mail does not work**
@@ -378,11 +477,13 @@ native: no emulation or registry is needed.
 
 ## What has not been verified
 
-**Never run:** any image build (either architecture); any container of this stack, so no
+**Never run:** the consent dialog, the invite-code field and the disabled `/admin` in a browser;
+the off-VM backup against a real bucket (R2, B2 or other) or through `docker compose exec api`;
+any image build (either architecture); any container of this stack, so no
 healthcheck, memory limit, network separation, restart policy or start order has been seen working
 (including whether `up --wait` accepts the one-shot `nexus-migrate`);
 the Caddyfile (**not even `caddy validate`**), so certificates, redirects, `/sync` routing, the body
-size cap and the client address behind the rate limit are untested; NexusCloud in production mode
+size caps and the client address behind the rate limit are untested; NexusCloud in production mode
 with these settings; the backup and restore scripts through `docker compose exec`; the cron file.
 
 **Needs real cloud access:** Terraform `validate`, `plan` and `apply` for both providers; the real
@@ -391,9 +492,12 @@ firewall; whether an A1 instance is available in your region; idle reclaim; real
 speed on 2 vCPUs; Fix mistakes against any real provider (tests use fakes, so a current model may
 wrap or cut its reply differently).
 
-**What was checked:** `docker compose config`, with each required value removed in turn; backend and
+**What was checked:** `docker compose config`, with each required value removed in turn
+([test](../deploy/prod/tests/test_compose.py)); backend and
 web tests (the API against a throwaway Postgres); the database init, backup and restore scripts
 against a throwaway Postgres 16 on this machine's own copy of the tools
 ([test](../deploy/prod/tests/test_backup_restore.sh)); the smoke test against a stub server
-([test](../deploy/prod/tests/test_smoke_test.py)); a web production build with the deployment's
-settings; the lockfile check above. The Fix notice has not been looked at in a browser.
+([test](../deploy/prod/tests/test_smoke_test.py)); the off-VM archive, upload, retention and restore
+against a **mock** bucket on this machine with the local gpg, with request signing matching AWS's
+published examples ([test](../deploy/prod/tests/test_offsite.py)); a web production build with the deployment's
+settings; the lockfile check above. A web production build with the console off prerenders `/admin` as 404.
