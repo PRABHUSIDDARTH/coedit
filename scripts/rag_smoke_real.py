@@ -50,6 +50,7 @@ for _path in (BACKEND, SCRIPTS):
         sys.path.insert(0, str(_path))
 
 from rag_script_common import (  # after the path is set; it imports nothing else
+    APP_SETTINGS,
     PROVIDERS,
     CannotRun,
     Printer,
@@ -62,6 +63,7 @@ from rag_script_common import (  # after the path is set; it imports nothing els
 )
 
 __all__ = [
+    "APP_SETTINGS",
     "CannotRun",
     "Printer",
     "check_destination",

@@ -194,3 +194,37 @@ def test_the_apps_own_base_url_settings_must_be_unset(monkeypatch) -> None:
     monkeypatch.setattr(get_settings(), "google_base_url", "https://elsewhere.invalid")
     with pytest.raises(smoke.CannotRun, match="google_base_url"):
         smoke.check_settings()
+
+
+class Stopped(BaseException):
+    """Raised in place of the first thing each script does with a database."""
+
+
+def test_each_scripts_own_entry_point_pins_the_settings(script, monkeypatch) -> None:
+    """Through the real run function, up to the database: without the pin, COUNCIL_FAKE=1
+    would send to the provider and label the answers "demo", and REGISTRATION=closed would
+    stop the run."""
+    from rag_eval import run as eval3
+
+    for name, value in HOSTILE_SETTINGS.items():
+        monkeypatch.setenv(name, value)
+    seen: dict = {}
+
+    def stop(*_args):
+        seen.update(os.environ)
+        raise Stopped
+
+    async def stop_async(*_args):
+        stop()
+
+    monkeypatch.setattr(eval3, "prepare_database", stop)  # rag_eval_real
+    monkeypatch.setattr(smoke, "_create_database", stop_async)  # rag_smoke_real
+    arguments = [] if script is smoke else ["--yes", "--max-calls", "5"]
+    before = dict(os.environ)
+    try:
+        assert script.main(arguments) == 2  # the marker ends the run, as any error would
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
+    wrong = [name for name, value in script.APP_SETTINGS.items() if seen.get(name) != value]
+    assert seen and not wrong

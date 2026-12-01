@@ -3,6 +3,7 @@ Its evaluation steps are exercised here with a stub model and the fake embedder 
 made-up questions, against the test database."""
 
 import csv
+import dataclasses
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.council.adapters import get_adapter_factory
 from app.council.adapters.base import Completion, ProviderError
 from app.council.prices import Price
@@ -296,12 +298,16 @@ async def test_an_existing_output_file_is_not_overwritten(tmp_path, cases) -> No
     assert out.read_text() == "keep me" and not stub.calls
 
 
+@pytest.mark.parametrize("provider", ["anthropic", "openai", "google"])
 async def test_a_run_reports_counts_and_keeps_no_answer_text(
-    tmp_path, capfd, caplog, cases
+    tmp_path, capfd, caplog, cases, provider: str
 ) -> None:
     out = tmp_path / "r.csv"
     stub = Stub(behaves)
     setup = setup_for(tmp_path, "--yes", "--max-calls", "4", "--out", str(out))
+    setup = dataclasses.replace(setup, provider=provider)
+    stub.name = provider
+    stub.model = getattr(get_settings(), f"council_model_{provider}")
     before = await usage_rows()
     code, _ = await evaluate(setup, stub, cases)
     text = shown(capfd, caplog)
