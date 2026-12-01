@@ -24,7 +24,7 @@ RAG_SMOKE_PROVIDER is anthropic, openai or google. The model is the server's def
 provider (COUNCIL_MODEL_* overrides it; a model without a listed price needs COUNCIL_PRICES).
 
 Network settings are not taken from your environment: every proxy and base-URL variable (and
-the other variables listed in CLEAR_* below) is removed, proxies are switched off, and the
+the other variables listed in CLEAR_* in rag_script_common.py) is removed, proxies are switched off, and the
 script refuses to start unless the SDK client points at the provider's own HTTPS address with
 no proxy. If you can only reach the provider through a proxy or a private certificate
 authority, this script will not work.
@@ -37,49 +37,42 @@ Exit status: 0 all passed, 1 some failed, 2 it could not run.
 
 import asyncio
 import base64
-import logging
 import os
 import sys
 import uuid
-import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
-BACKEND = Path(__file__).resolve().parents[1] / "backend"
-if str(BACKEND) not in sys.path:
-    sys.path.insert(0, str(BACKEND))
+SCRIPTS = Path(__file__).resolve().parent
+BACKEND = SCRIPTS.parent / "backend"
+for _path in (BACKEND, SCRIPTS):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
-PROVIDERS = ("anthropic", "openai", "google")
+from rag_script_common import (  # after the path is set; it imports nothing else
+    PROVIDERS,
+    CannotRun,
+    Printer,
+    check_destination,
+    check_settings,
+    clear_environment,
+    must_clear,
+    pin_app_settings,
+    quieten,
+)
+
+__all__ = [
+    "CannotRun",
+    "Printer",
+    "check_destination",
+    "check_settings",
+    "clear_environment",
+    "must_clear",
+    "pin_app_settings",
+    "quieten",
+]
+
 MARKER = "ZEBRA-OVERRIDE"
-#: where each provider's client must send the key
-OFFICIAL_HOSTS = {
-    "anthropic": "api.anthropic.com",
-    "openai": "api.openai.com",
-    "google": "generativelanguage.googleapis.com",
-}
-# Environment variables removed before anything runs, matched in any letter case. Families and
-# endings rather than a list of names, so a variable a newer SDK adds is covered too. They can
-# change where the key is sent, hold another credential, add headers, switch on logging or
-# request recording, or change which certificates are trusted.
-CLEAR_PREFIXES = (
-    "ANTHROPIC_",
-    "OPENAI_",
-    "AZURE_OPENAI_",
-    "GOOGLE_",
-    "GEMINI_",
-    "AWS_",
-    "CLOUD_ML_",
-)
-CLEAR_SUFFIXES = ("_BASE_URL", "_ENDPOINT", "_PROXY")  # _PROXY: http, https, all, no, ...
-CLEAR_NAMES = (
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "REQUESTS_CA_BUNDLE",
-    "CURL_CA_BUNDLE",
-    "NETRC",
-    "SSLKEYLOGFILE",
-)
-
 FILES = [
     {
         "kind": "doc",
@@ -151,71 +144,6 @@ class Setup:
     api_key: str = field(repr=False)
 
 
-class Printer:
-    """Everything the script shows goes through here."""
-
-    def __init__(self, secret: str) -> None:
-        self._secret = secret
-
-    def line(self, text: str) -> None:
-        if self._secret:
-            text = text.replace(self._secret, "[redacted]")
-        print("".join(c if c.isprintable() else "?" for c in text), flush=True)
-
-
-class CannotRun(Exception):
-    """A setup problem. Its message is written here and never holds a value."""
-
-
-def must_clear(name: str) -> bool:
-    upper = name.upper()
-    return (
-        upper.startswith(CLEAR_PREFIXES) or upper.endswith(CLEAR_SUFFIXES) or upper in CLEAR_NAMES
-    )
-
-
-def clear_environment() -> None:
-    for name in [n for n in os.environ if must_clear(n)]:
-        os.environ.pop(name)
-    # also turns off a proxy set in the operating system's settings (macOS, Windows)
-    os.environ["NO_PROXY"] = "*"
-
-
-def check_settings() -> None:
-    """The app's own base-URL settings must be unset, whatever set them."""
-    from app.config import get_settings
-
-    for name in ("anthropic_base_url", "openai_base_url", "google_base_url"):
-        if getattr(get_settings(), name):
-            raise CannotRun(f"The setting {name} must be unset for this script.")
-
-
-def _clients(adapter, provider: str) -> tuple[str, list]:
-    """(the base URL the SDK client will use, its HTTP clients). Reads SDK internals, so a
-    changed SDK fails here, closed, before the key is sent anywhere."""
-    client = adapter._client
-    if provider == "google":
-        api = client._api_client
-        return str(api._http_options.base_url), [api._httpx_client, api._async_httpx_client]
-    return str(client.base_url), [client._client]
-
-
-def check_destination(adapter, provider: str) -> None:
-    """Looks at the client that will send the key: official host over HTTPS, and no proxy."""
-    from urllib.parse import urlsplit
-
-    base_url, http_clients = _clients(adapter, provider)
-    parts = urlsplit(base_url)
-    if (parts.scheme, parts.hostname, parts.port) not in (
-        ("https", OFFICIAL_HOSTS[provider], None),
-        ("https", OFFICIAL_HOSTS[provider], 443),
-    ):
-        raise CannotRun(f"The {provider} client does not point at the provider's own address.")
-    for http_client in http_clients:
-        if any(transport is not None for transport in http_client._mounts.values()):
-            raise CannotRun(f"The {provider} client would use a proxy.")
-
-
 def read_setup(arguments: list[str]) -> Setup:
     """Takes the key out of the environment, so nothing started later inherits it."""
     key = os.environ.pop("RAG_SMOKE_API_KEY", "").strip()
@@ -237,12 +165,6 @@ def read_setup(arguments: list[str]) -> Setup:
             "end in _smoke."
         )
     return Setup(provider, str(Path(embed_dir).expanduser()), url, key)
-
-
-def quieten() -> None:
-    """No log record or warning from any library is written anywhere."""
-    logging.disable(logging.CRITICAL)
-    warnings.simplefilter("ignore")
 
 
 def judge(case: dict, body: dict) -> tuple[bool, str]:
@@ -316,12 +238,12 @@ def _migrate() -> None:
 
 
 def _prepare(setup: Setup) -> None:
+    pin_app_settings()
     os.environ["DATABASE_URL"] = setup.database_url
     # throwaway secrets for this process only
     os.environ["APP_SECRET"] = os.urandom(32).hex()
     os.environ["WS_TICKET_SECRET"] = os.urandom(32).hex()
     os.environ["KEY_ENCRYPTION_KEY"] = base64.b64encode(os.urandom(32)).decode()
-    os.environ["COUNCIL_FAKE"] = "0"
     os.environ["RAG_EMBED_DIR"] = setup.embed_dir
     from app.config import Settings
 
