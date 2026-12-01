@@ -137,13 +137,6 @@ async def test_another_refusal_stays_a_plain_storage_error() -> None:
     assert type(caught.value) is storage.StorageError and caught.value.status == 400
 
 
-async def test_an_empty_upload_is_unsupported_and_sends_nothing() -> None:
-    seen: list[str] = []
-    with pytest.raises(StorageUnsupported):
-        await client({}, seen).put(Reader(b""), 100)
-    assert seen == []
-
-
 async def test_list_returns_only_the_objects_this_client_stores() -> None:
     rows = [
         {"id": KEY, "original_name": "coedit-blob", "size_bytes": 7},

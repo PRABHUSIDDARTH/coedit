@@ -190,12 +190,10 @@ async def test_put_get_delete_round_trip_and_request_shape(stub: Stub) -> None:
         await backend.get(stored.key)
 
 
-async def test_too_large_and_empty_uploads_never_reach_nexuscloud(stub: Stub) -> None:
+async def test_too_large_uploads_never_reach_nexuscloud(stub: Stub) -> None:
     backend = backend_for(stub)
     with pytest.raises(storage.TooLarge):
         await backend.put(Reader(b"x" * 11), max_bytes=10)
-    with pytest.raises(storage.StorageError):
-        await backend.put(Reader(b""), max_bytes=10)
     assert stub.requests == []
 
 

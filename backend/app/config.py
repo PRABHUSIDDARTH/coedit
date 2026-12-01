@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     blob_dir: str = "./data/blobs"
     max_upload_bytes: int = 50 * 1024 * 1024
     # Where new blob versions are written. "local" (default) is the volume above; "nexuscloud"
-    # uses a NexusCloud bearer token to get presigned URLs (see docs/ARCHITECTURE.md).
+    # uses a NexusCloud API key to get presigned URLs (see docs/NEXUSCLOUD_CONTRACT.md).
     storage_backend: Literal["local", "nexuscloud"] = "local"
     nexuscloud_base_url: str = ""
     nexuscloud_token: SecretStr = SecretStr("")

@@ -20,7 +20,7 @@ export STORAGE_CONTRACT_STACK=~/.local/state/nexus-integration/stack.env
 STACK="docker compose -f deploy/nexus-integration/docker-compose.yml --env-file $STORAGE_CONTRACT_STACK"
 
 $STACK up -d --build --wait
-(cd backend && uv run pytest tests/storage_contract -rA -s)
+(cd backend && uv run pytest tests/storage_contract -rA -s)   # 21 cases on two drivers, plus 4 key checks
 $STACK down -v                      # removes containers and data
 rm -r ~/.local/state/nexus-integration
 ```
@@ -31,7 +31,8 @@ the NexusCloud cases are skipped.
 
 Things the harness does that a real client would not:
 
-- Raises NexusCloud's access-token lifetime to 120 minutes, because it has no service token.
+- Makes an API key for each test user, with the user's own login token, and uses the key for
+  storage. NexusCloud needs API keys for this: its `nexus-hardening` branch or later.
 - Gives each test user its own made-up `X-Forwarded-For` address. NexusCloud limits sign-ups to
   10 a minute and, by default, trusts that header from `127.0.0.1`.
 - Points NexusCloud's unchanged `aws` provider at MinIO with `AWS_ENDPOINT_URL_S3`, which boto3

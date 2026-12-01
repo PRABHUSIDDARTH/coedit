@@ -16,6 +16,9 @@ get(key)                StorageMissing for a key this caller has no object for. 
 delete(key)             Deleting something already gone is not an error. A normal return means
                         the object is gone; if it may still exist, raise.
 list()                  Exactly this caller's stored objects.
+Empty objects           A backend whose service cannot hold one may keep it as a marker key. It
+                        round-trips as zero bytes, but is not listed, has no share link, and get()
+                        cannot report it missing after delete: the caller's records must.
 quota()                 `measured` says whether the figures come from the storage provider or are
                         the service's own estimate.
 share_link(key, ttl)    A URL anyone can fetch without credentials until `expires_at`, which is
@@ -65,6 +68,10 @@ class StorageQuota:
     free_bytes: int | None  # None: unknown
     limit_bytes: int | None  # None: unknown
     measured: bool
+
+    @property
+    def estimated(self) -> bool:
+        return not self.measured
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,10 @@
 """Contract driver for NexusCloud on the local scratch stack (deploy/nexus-integration).
 
-Each case gets a new NexusCloud user with one "aws" connection to its own new MinIO bucket. No
-cloud account is involved: the stack points NexusCloud's S3 client at MinIO. Test secrets are
-read from the stack's env file and never printed.
+Each case gets a new NexusCloud user with one "aws" connection to its own new MinIO bucket. The
+storage client uses a NexusCloud API key, made for that user; the login token is only used for
+what a key may not do (making the key, connecting buckets). No cloud account is involved: the
+stack points NexusCloud's S3 client at MinIO. Test secrets are read from the stack's env file and
+never printed. Needs a NexusCloud with API keys (branch nexus-hardening or later).
 """
 
 import asyncio
@@ -20,6 +22,7 @@ from app.services.nexuscloud import NexusCloudBackend
 
 API = "http://127.0.0.1:18575"
 MINIO = "http://127.0.0.1:18900"
+ALL_SCOPES = ("storage:read", "storage:write", "storage:delete")
 REPO = Path(__file__).resolve().parents[3]
 COMPOSE_FILE = REPO / "deploy" / "nexus-integration" / "docker-compose.yml"
 
@@ -52,6 +55,7 @@ class NexusCloudDriver:
         values = dict(line.split("=", 1) for line in env_file.read_text().split())
         self._minio = (values["MINIO_ROOT_USER"], values["MINIO_ROOT_PASSWORD"])
         self._tokens: list[str] = []
+        self._keys: list[str] = []
         self._buckets: list[str] = []
         self._connections: dict[str, str] = {}  # connection id -> bucket
         self._down = False
@@ -130,9 +134,25 @@ class NexusCloudDriver:
         self._connections[response.json()["id"]] = bucket
         return bucket
 
+    async def new_key(self, token: str, scopes=ALL_SCOPES, **settings) -> tuple[str, str]:
+        """(key id, key) for the user who holds `token`."""
+        body = {"name": "contract", "scopes": list(scopes), "expires_in_days": 1, **settings}
+        made = await self._call("POST", "/api/v1/api-keys", token, json=body)
+        assert made.status_code == 201, f"api key: {made.status_code}"
+        self._keys.append(made.json()["key"])
+        return made.json()["id"], made.json()["key"]
+
+    async def revoke_key(self, key_id: str) -> None:
+        response = await self._call("DELETE", f"/api/v1/api-keys/{key_id}", self.login_token)
+        assert response.status_code == 204, f"revoke: {response.status_code}"
+
+    def api_logs(self) -> str:
+        return self._compose("logs", "--no-log-prefix", "nc-api")
+
     async def start(self) -> None:
-        self._token = await self._new_user()
-        self._buckets = [await self._connect(self._token)]
+        self.login_token = await self._new_user()
+        self._buckets = [await self._connect(self.login_token)]
+        _, self._key = await self.new_key(self.login_token)
 
     async def close(self) -> None:
         if self._down:
@@ -148,18 +168,22 @@ class NexusCloudDriver:
         return NexusCloudBackend(API, token, allow_private=True, timeout=30.0)
 
     def adapter(self) -> NexusCloudBackend:
-        return self._backend(self._token)
+        return self._backend(self._key)
+
+    def adapter_with(self, key: str) -> NexusCloudBackend:
+        return self._backend(key)
 
     async def intruder(self) -> NexusCloudBackend:
         token = await self._new_user()
         await self._connect(token)
-        return self._backend(token)
+        _, key = await self.new_key(token)
+        return self._backend(key)
 
     def bad_credential(self) -> NexusCloudBackend:
-        return self._backend("not-a-valid-token")
+        return self._backend("nct_" + secrets.token_hex(32))  # well formed, never issued
 
     def secrets(self) -> list[str]:
-        return [*self._tokens, self._minio[1]]
+        return [*self._keys, *self._tokens, self._minio[1]]
 
     # --- share links ---------------------------------------------------------------------------
 
@@ -182,11 +206,11 @@ class NexusCloudDriver:
 
     async def fill_quota(self) -> None:
         """Reserve all but 1 MiB of the free plan, without sending those bytes."""
-        quota = (await self._call("GET", "/api/v1/quota/summary", self._token)).json()
+        quota = (await self._call("GET", "/api/v1/quota/summary", self._key)).json()
         response = await self._call(
             "POST",
             "/api/v1/files/upload-request",
-            self._token,
+            self._key,
             json={
                 "original_name": "reservation",
                 "size_bytes": quota["total_free_bytes"] - 1024 * 1024,
@@ -214,9 +238,9 @@ class NexusCloudDriver:
 
     async def break_preferred_provider(self, size: int) -> None:
         """Add a second connection, then delete the bucket the router would pick for `size`."""
-        self._buckets.append(await self._connect(self._token))
+        self._buckets.append(await self._connect(self.login_token))
         preview = await self._call(
-            "POST", "/api/v1/files/route-preview", self._token, json={"size_bytes": size}
+            "POST", "/api/v1/files/route-preview", self._key, json={"size_bytes": size}
         )
         broken = self._connections[preview.json()["selected_connection_id"]]
         await self._s3("remove", broken)

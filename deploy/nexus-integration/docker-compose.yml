@@ -26,8 +26,6 @@ x-nexuscloud: &nexuscloud
     AWS_ENDPOINT_URL_S3: http://127.0.0.1:18900
     AWS_EC2_METADATA_DISABLED: "true"
     LOCAL_STORAGE_ENABLED: "false"
-    # NexusCloud has no long-lived service credential; a test run outlives its 15-minute default.
-    ACCESS_TOKEN_TTL_MINUTES: "120"
 
 services:
   nc-db:
