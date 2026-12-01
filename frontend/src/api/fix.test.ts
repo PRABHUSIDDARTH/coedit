@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requestFixes } from "./fix";
+import { giveConsent, requestFixes } from "./fix";
 
 describe("requestFixes", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -21,5 +21,18 @@ describe("requestFixes", () => {
 
   it("never sends the fallback consent flag", async () => {
     expect(await sentBody("openai")).not.toHaveProperty("allow_fallback");
+  });
+});
+
+describe("giveConsent", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the provider and version of the notice that was shown", async () => {
+    const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetch);
+    await giveConsent({ provider: "anthropic", version: 3, text: "…" });
+    expect(fetch.mock.calls[0][0]).toBe("/api/fix/consent");
+    expect(fetch.mock.calls[0][1].method).toBe("POST");
+    expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual({ provider: "anthropic", notice_version: 3 });
   });
 });

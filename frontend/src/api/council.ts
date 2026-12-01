@@ -29,6 +29,12 @@ export interface Preset {
 /** Display name of a seat: a built-in provider's label, or the id the user gave a custom seat. */
 export const seatLabel = (id: string): string => PROVIDER_LABEL[id as Provider] ?? id;
 
+export interface FixNoticeInfo {
+  provider: string;
+  version: number;
+  text: string;
+}
+
 export interface CouncilConfig {
   providers: { provider: Provider; mode: ProviderMode; model: string }[];
   presets: Preset[];
@@ -41,6 +47,11 @@ export interface CouncilConfig {
   fix_available: boolean;
   /** The provider "Fix mistakes" sends text to, which the editor must say; null = docLM or off. */
   fix_provider: string | null;
+  /** The server's notice for that provider: show its text, and send its version with consent. */
+  fix_notice: FixNoticeInfo | null;
+  /** Production: nothing is sent without this user's stored consent to the current notice. */
+  fix_consent_required: boolean;
+  fix_consented: boolean;
   survey_default_n: number;
   survey_max_n: number;
 }

@@ -5,8 +5,8 @@ import type { FixItem } from "@/lib/fix";
 import { FixNotice, FixPanel, type FixState } from "./fix-panel";
 
 const nothing = () => {};
-const render = (state: FixState, notice = "", provider: string | null = null) =>
-  renderToStaticMarkup(createElement(FixPanel, { state, notice, provider, onAccept: nothing, onReject: nothing, onAcceptAll: nothing, onRetry: nothing, onClose: nothing }));
+const render = (state: FixState, notice = "", providerNotice: string | null = null) =>
+  renderToStaticMarkup(createElement(FixPanel, { state, notice, providerNotice, onAccept: nothing, onReject: nothing, onAcceptAll: nothing, onRetry: nothing, onClose: nothing }));
 const item = (id: string, over: Partial<FixItem> = {}): FixItem => ({ id, original: "recieve", replacement: "receive", reason: "spelling", position: { start: 0, end: 7 }, status: "ok", decision: "open", ...over });
 const ready = (items: FixItem[], over: Partial<Extract<FixState, { phase: "ready" }>> = {}): FixState => ({ phase: "ready", items, model: "docLM-v2", truncated: false, ...over });
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]*)/g)].map((m) => m[1].trim()).filter(Boolean);
@@ -72,22 +72,20 @@ describe("FixPanel", () => {
 
 describe("the notice that text goes to a provider", () => {
   const words = (html: string) => html.replaceAll("&#x27;", "'");
+  const sent = "Fix mistakes sends this document's text to Anthropic, using your API key.";
 
-  it("names the provider, what is sent and whose key pays", () => {
-    const html = words(renderToStaticMarkup(createElement(FixNotice, { provider: "anthropic" })));
-    expect(html).toContain("Fix mistakes sends this document's text to Anthropic");
-    expect(html).toContain("first 4,000 characters");
-    expect(html).toContain("your API key");
+  it("is the server's text, word for word", () => {
+    expect(words(renderToStaticMarkup(createElement(FixNotice, { text: sent })))).toContain(sent);
   });
 
   it("is not there when no provider is used", () => {
-    expect(renderToStaticMarkup(createElement(FixNotice, { provider: null }))).toBe("");
+    expect(renderToStaticMarkup(createElement(FixNotice, { text: null }))).toBe("");
     expect(render(ready([]), "", null)).not.toContain("sends this document");
   });
 
   it("is in the panel in every state, so also next to Try again and Check again", () => {
     for (const state of [{ phase: "loading" }, { phase: "error", message: "x" }, ready([])] as FixState[]) {
-      expect(words(render(state, "", "openai"))).toContain("sends this document's text to OpenAI");
+      expect(words(render(state, "", sent))).toContain(sent);
     }
   });
 

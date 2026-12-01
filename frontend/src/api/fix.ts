@@ -1,5 +1,6 @@
 /** "Fix mistakes": suggestions from docLM or a provider. The API applies nothing; the editor does. */
 import { api } from "@/api/client";
+import type { FixNoticeInfo } from "@/api/council";
 
 export interface FixChange {
   id: string;
@@ -21,6 +22,10 @@ export interface FixResult {
   /** The text was handed to a third-party provider. */
   data_left_system: boolean;
 }
+
+/** Records the signed-in user's consent to the notice that was on screen. */
+export const giveConsent = (notice: FixNoticeInfo): Promise<unknown> =>
+  api("/fix/consent", { method: "POST", body: { provider: notice.provider, notice_version: notice.version } });
 
 /** `noticedProvider`: the provider named by the notice on screen. The server sends nothing to a
  * provider unless this matches its setting, so an old page cannot send text without the notice. */

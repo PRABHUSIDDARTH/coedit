@@ -15,21 +15,15 @@ const DECIDED: Record<Exclude<Decision, "open">, string> = {
   skipped: "Skipped: the text has changed",
 };
 
-/** Shown before the first check (under the toolbar) and in the panel. It is a notice, not a
- * consent step: there is no consent screen yet. */
-export function FixNotice({ provider, className = "" }: { provider: string | null; className?: string }) {
-  if (!provider) return null;
-  return (
-    <p className={`break-words text-xs text-ink-2 ${className}`}>
-      Fix mistakes sends this document&apos;s text to {providerLabel(provider)}, using your API key. Only the first 4,000 characters are sent.
-    </p>
-  );
+/** The server's notice, shown under the toolbar and in the panel (fix-consent.tsx asks). */
+export function FixNotice({ text, className = "" }: { text: string | null; className?: string }) {
+  return text ? <p className={`break-words text-xs text-ink-2 ${className}`}>{text}</p> : null;
 }
 
 interface Props {
   state: FixState;
-  /** The provider the text goes to; null = a self-hosted model. */
-  provider: string | null;
+  /** The notice that text goes to a provider; null = a self-hosted model. */
+  providerNotice: string | null;
   notice: string;
   onAccept: (id: string) => void;
   onReject: (id: string) => void;
@@ -38,7 +32,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function FixPanel({ state, provider, notice, onAccept, onReject, onAcceptAll, onRetry, onClose }: Props) {
+export function FixPanel({ state, providerNotice, notice, onAccept, onReject, onAcceptAll, onRetry, onClose }: Props) {
   return (
     <aside aria-label="Fix mistakes" className="fixed inset-y-0 right-0 z-40 flex w-full min-w-0 flex-col border-l border-border bg-raised shadow-xl sm:w-96 xl:static xl:z-auto xl:shrink-0 xl:shadow-none">
       <div className="flex items-center gap-2 border-b border-border px-4 py-2">
@@ -46,7 +40,7 @@ export function FixPanel({ state, provider, notice, onAccept, onReject, onAccept
         <Button size="sm" variant="ghost" onClick={onClose} aria-label="Close Fix mistakes"><X /></Button>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        <FixNotice provider={provider} />
+        <FixNotice text={providerNotice} />
         {state.phase === "loading" && <p role="status" className="animate-pulse text-sm text-ink-2">Checking the document…</p>}
         {state.phase === "error" && (
           <>

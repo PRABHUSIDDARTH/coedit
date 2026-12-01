@@ -7,7 +7,7 @@ import { acceptAll, acceptOne, outcomeText, reject, staleReply, textMap, toItems
 import type { FixState } from "./fix-panel";
 
 /** State of the Fix mistakes panel for one editor. A late reply to an older request is ignored. */
-export function useFix(fileId: string, editor: Editor | null, provider: string | null) {
+export function useFix(fileId: string, editor: Editor | null, provider: string | null, onFailed?: () => void) {
   const [state, setState] = useState<FixState | null>(null); // null: the panel is closed
   const [notice, setNotice] = useState("");
   const latest = useRef(0);
@@ -24,6 +24,7 @@ export function useFix(fileId: string, editor: Editor | null, provider: string |
       const stale = staleReply(sent, textMap(editor.state.doc).text);
       setState(stale ? { phase: "error", message: stale } : { phase: "ready", items: toItems(result.changes, sent), model: result.model, truncated: result.truncated, sentTo: result.data_left_system ? result.backend : null });
     } catch (err) {
+      onFailed?.(); // the server's settings or notice may have changed since the page loaded
       if (request === latest.current) setState({ phase: "error", message: err instanceof Error ? err.message : "The check failed." });
     }
   };
