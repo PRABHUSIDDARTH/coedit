@@ -8,6 +8,7 @@ import { KIND_ICON, fileHref } from "@/components/app/file-tree";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { useCurrentWorkspace } from "@/hooks/use-workspace";
 import { useUi } from "@/stores/ui";
+import { ADMIN_PREVIEW } from "@/lib/admin";
 
 const KIND_LABEL = { doc: "Doc", sheet: "Sheet", blob: "File", canvas: "Canvas" } as const;
 
@@ -39,7 +40,7 @@ export function CommandPalette() {
           <CommandItem onSelect={() => go("/app")}><Home /> Home</CommandItem>
           <CommandItem onSelect={() => go("/app/council")}><Sparkles /> AI Council</CommandItem>
           <CommandItem onSelect={() => go("/app/settings")}><Settings /> Settings</CommandItem>
-          <CommandItem onSelect={() => go("/admin")}><LayoutDashboard /> Admin console (preview)</CommandItem>
+          {ADMIN_PREVIEW && <CommandItem onSelect={() => go("/admin")}><LayoutDashboard /> Admin console (preview)</CommandItem>}
         </CommandGroup>
         <CommandSeparator />
         <CommandGroup heading="Actions">

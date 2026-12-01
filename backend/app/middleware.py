@@ -1,13 +1,30 @@
 """ASGI middleware."""
 
 import json
+import re
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import get_settings
+from app.services.canvas import MAX_SCENE_BYTES
 
 # Room for multipart boundaries and the other form fields around a maximum-size file.
 _OVERHEAD = 1024 * 1024
+# the only routes that take more than an ordinary body; matched whole, so no look-alike gets it
+_UPLOAD = re.compile(r"/api/files/(upload|[^/]+/versions)")
+_SCENE = re.compile(r"/api/files/[^/]+/scene")
+
+
+def body_limit(method: str, path: str) -> tuple[int, str]:
+    """(the most bytes this request may send, what to say when it sends more)."""
+    settings = get_settings()
+    if method == "POST" and _UPLOAD.fullmatch(path):
+        mb = settings.max_upload_bytes // (1024 * 1024)
+        return settings.max_upload_bytes + _OVERHEAD, f"File is too large (limit {mb} MB)"
+    if method == "PUT" and _SCENE.fullmatch(path):
+        # a little over the scene limit, so that the route itself answers for a near miss
+        return MAX_SCENE_BYTES + 64 * 1024, "Canvas is too large"
+    return settings.max_json_body_bytes, "Request is too large"
 
 
 class _BodyTooLarge(Exception):
@@ -15,7 +32,7 @@ class _BodyTooLarge(Exception):
 
 
 class BodySizeLimitMiddleware:
-    """Reject request bodies larger than the upload limit before they are buffered.
+    """Reject request bodies larger than the route's limit before they are buffered.
 
     FastAPI spools a multipart body to disk before the endpoint runs, so the limit has to be
     enforced here: by Content-Length when present, and by counting bytes as they arrive.
@@ -29,35 +46,41 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = get_settings().max_upload_bytes + _OVERHEAD
+        limit, message = body_limit(scope["method"], scope["path"])
         declared = dict(scope["headers"]).get(b"content-length")
         if declared is not None and declared.isdigit() and int(declared) > limit:
             await self._discard(receive, cap=4 * limit)
-            await self._reject(send)
+            await self._reject(send, message)
             return
 
         received = 0
-        started = False
+        started = exceeded = False
 
         async def counting_receive() -> Message:
-            nonlocal received
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
+            nonlocal received, exceeded
+            event = await receive()
+            if event["type"] == "http.request":
+                received += len(event.get("body", b""))
                 if received > limit:
+                    exceeded = True
                     raise _BodyTooLarge
-            return message
+            return event
 
-        async def tracking_send(message: Message) -> None:
+        async def tracking_send(event: Message) -> None:
             nonlocal started
-            started = started or message["type"] == "http.response.start"
-            await send(message)
+            # FastAPI turns the error above into its own 400 "error parsing the body": drop
+            # that reply, and send the 413 below instead
+            if exceeded and not started:
+                return
+            started = started or event["type"] == "http.response.start"
+            await send(event)
 
         try:
             await self.app(scope, counting_receive, tracking_send)
         except _BodyTooLarge:
-            if not started:
-                await self._reject(send)
+            pass
+        if exceeded and not started:
+            await self._reject(send, message)
 
     @staticmethod
     async def _discard(receive: Receive, cap: int) -> None:
@@ -73,9 +96,8 @@ class BodySizeLimitMiddleware:
                 return
 
     @staticmethod
-    async def _reject(send: Send) -> None:
-        mb = get_settings().max_upload_bytes // (1024 * 1024)
-        body = json.dumps({"detail": f"File is too large (limit {mb} MB)"}).encode()
+    async def _reject(send: Send, message: str) -> None:
+        body = json.dumps({"detail": message}).encode()
         await send(
             {
                 "type": "http.response.start",

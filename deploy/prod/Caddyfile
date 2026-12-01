@@ -1,0 +1,79 @@
+# The only public listener: HTTPS for one host name. SITE_ADDRESS, CADDY_TRUSTED_PROXIES and
+# ACME_EMAIL come from the compose file (placeholder host: coedit.example.com). SITE_ADDRESS is
+# the host name, or http://host.name behind a tunnel (docs/DEPLOY.md, plan B). The *_UPSTREAM
+# variables exist so the routing can be tried outside Compose; in production leave them unset.
+{
+	email {$ACME_EMAIL}
+	# no HTTP/3: it needs UDP 443, and the firewall opens TCP 80 and 443 only
+	servers {
+		protocols h1 h2
+		# On a VM this names nobody, so the client address is the connection's own. Behind a
+		# tunnel it names the tunnel, whose CF-Connecting-IP then holds the visitor's address.
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES}
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# Request bodies, stopped at the door; the API enforces the same limits itself
+	# (app/middleware.py: keep them in step). The three matchers must not overlap: where two
+	# request_body rules apply, the smaller one wins.
+	@upload {
+		method POST
+		path_regexp ^/api/files/(upload|[^/]+/versions)$
+	}
+	@canvas {
+		method PUT
+		path_regexp ^/api/files/[^/]+/scene$
+	}
+	@ordinary {
+		not {
+			method POST
+			path_regexp ^/api/files/(upload|[^/]+/versions)$
+		}
+		not {
+			method PUT
+			path_regexp ^/api/files/[^/]+/scene$
+		}
+	}
+	request_body @upload {
+		max_size 51MiB
+	}
+	request_body @canvas {
+		max_size 5184KiB
+	}
+	request_body @ordinary {
+		max_size 2MiB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	# The admin console is a preview with no sign-in: off. The web image is built without it
+	# too; this is the second lock. (A bare "respond" would be ordered after "handle".)
+	@admin path /admin /admin/*
+	handle @admin {
+		respond 404
+	}
+
+	# the collaboration WebSocket; the browser is built to use wss://<host>/sync
+	@sync path /sync /sync/*
+	handle @sync {
+		uri strip_prefix /sync
+		reverse_proxy {$SYNC_UPSTREAM:sync:1234}
+	}
+
+	# everything else, /api included: the web app proxies /api to the API
+	handle {
+		reverse_proxy {$WEB_UPSTREAM:web:3000} {
+			# one address, worked out by Caddy, whatever the client sent: the API's per-address
+			# login and sign-up limits rely on this
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+}

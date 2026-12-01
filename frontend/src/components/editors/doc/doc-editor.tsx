@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
@@ -32,7 +33,9 @@ import { seatForUser } from "@/lib/seats";
 import { cn, timeAgo } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
 import { Comment, SlashCommand } from "./extensions";
-import { FixPanel } from "./fix-panel";
+import { FixConsentDialog } from "./fix-consent";
+import { FixNotice, FixPanel } from "./fix-panel";
+import { useFixConsent } from "./use-fix-consent";
 import { SlashMenu } from "./slash-menu";
 import { useFix } from "./use-fix";
 import "./editor.css";
@@ -94,8 +97,12 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     editorProps: { attributes: { class: "doc-prose", role: "textbox", "aria-multiline": "true", "aria-label": `${file.name}, document` } },
   }, [session]);
 
-  const fix = useFix(file.id, editor);
   const config = useCouncilConfig();
+  const fixProvider = config.data?.fix_provider ?? null;
+  const fixNotice = config.data?.fix_notice?.text ?? null;
+  const queries = useQueryClient();
+  const fix = useFix(file.id, editor, fixProvider, () => void queries.invalidateQueries({ queryKey: ["council-config"] }));
+  const consent = useFixConsent(config.data, () => void fix.check());
   const canFix = !!config.data?.fix_available && !session.readOnly;
 
   // TipTap's useEditorState stays null until the first transaction, so it must never gate rendering.
@@ -164,17 +171,19 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
           </>)}
           {session.readOnly && <span className="flex items-center gap-1.5 px-2 text-xs text-ink-2"><Eye className="size-3.5" aria-hidden /> View only</span>}
           <Button size="sm" variant="outline" onClick={askCouncil} className="ml-1"><Sparkles className="text-azure" /> Ask Council</Button>
-          {canFix && <Button size="sm" variant="outline" onClick={() => void fix.check()} disabled={!synced || fix.state?.phase === "loading"}><SpellCheck /> Fix mistakes</Button>}
+          {canFix && <Button size="sm" variant="outline" onClick={consent.start} disabled={!synced || fix.state?.phase === "loading"}><SpellCheck /> Fix mistakes</Button>}
           <Button size="sm" variant="ghost" onClick={() => downloadText(withExtension(file.name, ".md"), htmlToMarkdown(editor.getHTML()), "text/markdown")}><Download /> Export .md</Button>
           <span className="ml-auto flex items-center gap-1.5 pr-1 text-xs text-ink-3" role="status">
             <span aria-hidden className={cn("size-1.5 rounded-full", live && synced ? "bg-success" : "bg-warning")} />
             {live ? (synced ? "Live" : "Loading…") : status === "connecting" ? "Connecting…" : "Offline, changes will sync when you reconnect"}
           </span>
         </div>
+        {canFix && <FixNotice text={fixNotice} className="border-b border-border bg-raised px-3 py-1" />}
         <div className="min-h-0 flex-1 overflow-y-auto"><div className="page-x py-10"><EditorContent editor={editor} /></div></div>
       </div>
 
-      {canFix && fix.state && <FixPanel state={fix.state} notice={fix.notice} onAccept={fix.accept} onReject={fix.reject} onAcceptAll={fix.acceptAll} onRetry={() => void fix.check()} onClose={fix.close} />}
+      {canFix && fix.state && <FixPanel state={fix.state} providerNotice={fixNotice} notice={fix.notice} onAccept={fix.accept} onReject={fix.reject} onAcceptAll={fix.acceptAll} onRetry={consent.start} onClose={fix.close} />}
+      {canFix && config.data?.fix_notice && <FixConsentDialog open={consent.open} notice={config.data.fix_notice} busy={consent.busy} error={consent.error} onAgree={() => void consent.agree()} onCancel={consent.cancel} />}
 
       <aside aria-label="Comments" className={cn("hidden w-72 shrink-0 overflow-y-auto border-l border-border bg-raised p-4", !(canFix && fix.state) && "xl:block")}>
         <h2 className="mb-3 text-xs font-medium text-ink-3">Comments</h2>

@@ -81,16 +81,20 @@ def client_ip(request: Request) -> str:
 
 
 def enforce(request: Request, scope: str, email: str) -> None:
-    """Raise 429 with Retry-After if this IP or this email is over its limit. Call before hashing."""
+    """Raise 429 with Retry-After if this IP or this email is over its limit. Call before hashing.
+    An address over its limit is refused before the email is looked at: it can neither use up
+    that email's attempts nor make the limiter remember ever more emails."""
     s = get_settings()
     window = float(s.rate_limit_window_seconds)
-    waits = (
-        limiter.hit(f"{scope}:ip:{client_ip(request)}", s.rate_limit_ip_max, window),
-        limiter.hit(f"{scope}:email:{email.strip().lower()}", s.rate_limit_email_max, window),
+    ip_max = s.rate_limit_ip_max
+    if scope == "register" and s.rate_limit_register_ip_max is not None:
+        ip_max = s.rate_limit_register_ip_max
+    wait = limiter.hit(f"{scope}:ip:{client_ip(request)}", ip_max, window) or limiter.hit(
+        f"{scope}:email:{email.strip().lower()}", s.rate_limit_email_max, window
     )
-    if any(waits):
+    if wait:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Too many attempts. Try again later.",
-            headers={"Retry-After": str(max(waits))},
+            headers={"Retry-After": str(wait)},
         )

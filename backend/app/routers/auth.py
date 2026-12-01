@@ -1,8 +1,10 @@
+import hmac
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -25,6 +27,13 @@ class RegisterIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=256)
     display_name: str = Field(min_length=1, max_length=80)
+    invite_code: SecretStr | None = Field(default=None, max_length=200)
+
+
+class AuthConfigOut(BaseModel):
+    #: "open" = anyone; "invite" = an invite code field is useful; "closed" = no codes are set
+    #: (listed addresses can still register)
+    registration: Literal["open", "invite", "closed"]
 
 
 class LoginIn(BaseModel):
@@ -53,9 +62,34 @@ def _set_session_cookie(response: Response, user: User) -> None:
     )
 
 
+def _may_register(email: str, code: SecretStr | None) -> bool:
+    settings = get_settings()
+    if settings.registration == "open" or email.lower() in settings.allowed_addresses:
+        return True
+    given = (code.get_secret_value().strip() if code else "").encode()
+    # every code is compared, in constant time
+    matches = [hmac.compare_digest(given, known.encode()) for known in settings.invite_codes]
+    return any(matches)
+
+
+@router.get("/config", response_model=AuthConfigOut)
+async def auth_config() -> AuthConfigOut:
+    """What the sign-up page needs to know; public."""
+    settings = get_settings()
+    if settings.registration == "open":
+        return AuthConfigOut(registration="open")
+    return AuthConfigOut(registration="invite" if settings.invite_codes else "closed")
+
+
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 async def register(body: RegisterIn, request: Request, response: Response, db: DbSession) -> User:
     enforce(request, "register", body.email)
+    # before anything is looked up, so a refusal says nothing about which addresses exist
+    if not _may_register(body.email, body.invite_code):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Registration is closed. You need a valid invite code or an invited address.",
+        )
     user = User(
         email=body.email.lower(),
         password_hash=await hash_password(body.password),

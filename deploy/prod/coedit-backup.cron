@@ -1,0 +1,8 @@
+# Nightly backup. Install (docs/DEPLOY.md): copy to /etc/cron.d/coedit-backup, owned by root,
+# mode 644, after checking the paths. Times are UTC on a cloud image.
+# /etc/coedit-backup.env (root, mode 600; see backup.env.example) holds the off-VM settings.
+# BACKUP_OFFSITE=required is set here as well: without that file the local dumps are still made,
+# and the job then fails, so a missing off-VM copy is never silent.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+17 2 * * * root { if [ -r /etc/coedit-backup.env ]; then set -a; . /etc/coedit-backup.env; set +a; fi; BACKUP_OFFSITE=required BACKUP_DIR=/var/backups/coedit KEEP_DAYS=14 /opt/coedit/deploy/prod/scripts/backup.sh; } 2>&1 | logger -t coedit-backup

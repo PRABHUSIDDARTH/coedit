@@ -1,0 +1,4 @@
+project_id         = "REPLACE-project-id"
+billing_account_id = "REPLACE-billing-account-id"
+ssh_source_cidr    = "203.0.113.10/32" # REPLACE with your public address, /32
+budget_units       = 80                # REPLACE: what you accept to pay per month

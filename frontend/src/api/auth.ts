@@ -15,7 +15,10 @@ export interface Credentials {
 
 export interface Registration extends Credentials {
   display_name: string;
+  invite_code?: string;
 }
+
+export type RegistrationMode = "open" | "invite" | "closed";
 
 export const ME_KEY = ["me"] as const;
 
@@ -32,6 +35,16 @@ export function useMe() {
       }
     },
     retry: false,
+    staleTime: 60_000,
+  });
+}
+
+/** Public: whether sign-up needs an invitation. */
+export function useAuthConfig(enabled: boolean) {
+  return useQuery({
+    queryKey: ["auth-config"],
+    queryFn: () => api<{ registration: RegistrationMode }>("/auth/config"),
+    enabled,
     staleTime: 60_000,
   });
 }
