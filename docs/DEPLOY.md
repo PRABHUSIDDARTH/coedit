@@ -42,7 +42,7 @@ and restarted. Containers get no extra swap.
 
 ## What is exposed, and what is not
 
-**Reachable from the internet:** TCP 80 (certificate checks and a redirect to HTTPS) and TCP 443.
+**Reachable from the internet:** TCP 80 (certificate checks and a redirect to HTTPS) and TCP 443, over IPv4.
 Behind 443: the web app, `/api/*` (through the web app to the API) and `/sync` (the collaboration
 WebSocket, which needs a 60-second ticket from the API and re-checks membership in the database).
 The admin console, a preview on sample data with **no sign-in**, is **off**: the web image is
@@ -474,6 +474,95 @@ What was checked, without building:
 
 The first `dc build` on the A1 VM is therefore the first real test. Building on the VM itself is
 native: no emulation or registry is needed.
+
+## Plan B: a home PC behind a Cloudflare Tunnel
+
+The same compose file on your own computer, reached through a
+[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/):
+`cloudflared` dials **out** to Cloudflare, so the router needs no port forwarding and the home
+address is not published in DNS. **Nothing here has been run.** The tunnel commands are from
+general knowledge of `cloudflared`: check them against Cloudflare's current documentation.
+
+### Risks. Read them before choosing this
+
+| Risk | What it means | What reduces it |
+|---|---|---|
+| **Home network exposure** | The tunnel hides your address; **it does not protect the application.** Anyone on the internet reaches Coedit on your PC. Containers with outbound access (`api`, the NexusCloud services) can reach **services running on the PC itself and other devices on your home network**: router, NAS, cameras, anything listening on all interfaces. A flaw in the app or a dependency becomes a foothold at home, on a computer that may hold your files, keys and other projects. | A **separate machine**, or at least a dedicated VM, on its own network segment or VLAN. Otherwise: firewall rules on the host that stop the `coedit-prod` networks from reaching the host and private address ranges (in Docker's `DOCKER-USER` chain, and the host's `INPUT` chain for the host itself; **none are provided or tested**), and no unauthenticated services listening on all interfaces. Never add `ports:`. |
+| **Uptime** | The site is down whenever the PC sleeps, reboots, updates or hangs, your ISP drops, or `cloudflared` stops. No second machine takes over, and there is no guarantee from anyone. A heavy job of your own competes for memory and CPU (the stack may use up to 6.5 GB). | Turn off sleep; start Docker and `cloudflared` at boot; monitor from outside; tell users it is best effort. |
+| **Power** | An outage takes the site down and can cut off writes in progress. Postgres is built to recover, but not from a failing disk or one that falsely reports data as written. After power returns the PC may stay off. | A UPS with clean shutdown; the firmware setting that powers on after an outage; off-VM backups (they matter **more** here); the restore rehearsal. |
+| **Theft, damage, shared use** | Users' data sits on a PC at home. Anyone who can use Docker on it, or is root, can read everything, `.env` included. A clean-up command for other work (`docker system prune`, `docker volume prune`) can remove images, or volumes of a stopped stack. | Disk encryption; no other users; no volume pruning on this machine. |
+| **Third parties** | Cloudflare ends the TLS connection, so **it can read all traffic**: passwords, session cookies, documents. Your ISP's terms may forbid running a public server, and Cloudflare's free plan has its own terms. | Say so in the privacy notice; read both sets of terms. |
+
+### Setting it up
+
+The compose project is `coedit-prod`, apart from a development stack (`coedit`) on the same PC.
+**Never combine the two compose files**, and take care which directory a `docker compose`
+command runs in. The root `docker-compose.yml`, `make up` and `make down` belong to development.
+
+Follow [First deployment](#first-deployment) steps 4 to 8, skipping steps 1 to 3 (no cloud
+firewall, VM or A record). Use a separate clone with its own freshly generated `.env`. In it:
+
+```bash
+PUBLISH_ADDR=127.0.0.1                      # nothing is published to your network
+SITE_ADDRESS=http://coedit.example.com      # your host name; Caddy serves plain HTTP, no certificate
+CADDY_TRUSTED_PROXIES=172.28.11.1/32        # the gateway of the "edge" network (EDGE_SUBNET)
+# SITE_DOMAIN stays the bare host name: the browser still uses https:// and wss://
+```
+
+- Ports **80 and 443 on 127.0.0.1** must be free. If Compose reports that an address pool
+  overlaps, change `EDGE_SUBNET` (and the trusted address to its `.1`) or `FRONT_SUBNET`.
+- The images build natively on an x86 PC.
+
+Then the tunnel, with a Cloudflare account and a domain on it (**you create these**; they involve
+credentials this repository never handles). Install `cloudflared` from Cloudflare's instructions:
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create coedit
+cloudflared tunnel route dns coedit coedit.example.com
+```
+
+`/etc/cloudflared/config.yml` (keep the credentials file private):
+
+```yaml
+tunnel: <tunnel id>
+credentials-file: /etc/cloudflared/<tunnel id>.json
+ingress:
+  - hostname: coedit.example.com
+    service: http://127.0.0.1:80
+  - service: http_status:404        # nothing else on this PC is reachable through the tunnel
+```
+
+```bash
+sudo cloudflared service install
+```
+
+- **Add no other ingress rule** to this tunnel (no SSH, no other local service).
+- In Cloudflare, turn on **Always Use HTTPS**, and add no caching rule for this host.
+- Cloudflare's free plan limits a request body to
+  [100 MB](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/),
+  above the 51 MiB limit here.
+
+### Check these before anyone uses it
+
+1. **Visitor addresses.** Caddy takes the address from
+   [`CF-Connecting-IP`](https://developers.cloudflare.com/fundamentals/reference/http-headers/),
+   only from `CADDY_TRUSTED_PROXIES`. **If that address is wrong, every visitor looks like one**:
+   ten sign-up attempts would then block sign-up for everyone, and thirty sign-ins would block
+   sign-in. Test it: from one network make 31 failed sign-ins with different addresses until you
+   get "Too many attempts", then sign in from another network (a phone). It must work. Which
+   address Caddy sees depends on how Docker forwards loopback ports; this was **not verified**.
+   A program running on the PC itself can connect to 127.0.0.1 and claim any visitor address.
+2. **Nothing else is open.** `ss -ltn` on the PC shows 80 and 443 on `127.0.0.1` only. From
+   another device on your network, ports 80 and 443 of the PC do not answer. From outside, check
+   that your **home public address** has no open port and the router forwards nothing.
+3. `python3 deploy/prod/smoke_test.py https://coedit.example.com`, from another network. Its
+   closed-port check then tests **Cloudflare's** servers, not your home: check 2 is the one that
+   covers your PC.
+
+Backups and restore work as on the VM. Adjust the paths in the cron file. Moving to a VM later
+is a restore there, then pointing the host name at it. **To take the site offline at once:**
+`sudo systemctl stop cloudflared`.
 
 ## What has not been verified
 

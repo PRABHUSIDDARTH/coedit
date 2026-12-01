@@ -69,6 +69,23 @@ class ProductionCompose(unittest.TestCase):
         }
         self.assertEqual(published, {"caddy": ["443", "80"]})
 
+    def test_on_a_vm_the_ports_are_public_https_and_no_proxy_is_trusted(self) -> None:
+        caddy = self.services()["caddy"]
+        self.assertEqual([p.get("host_ip") for p in caddy["ports"]], ["0.0.0.0", "0.0.0.0"])  # noqa: S104
+        env = caddy["environment"]
+        self.assertEqual(env["SITE_ADDRESS"], "coedit.example.com")
+        self.assertEqual(env["CADDY_TRUSTED_PROXIES"], "192.0.2.1/32")  # nobody's address
+
+    def test_behind_a_tunnel_nothing_is_published_beyond_loopback(self) -> None:
+        caddy = self.services(
+            PUBLISH_ADDR="127.0.0.1",
+            SITE_ADDRESS="http://coedit.example.com",
+            CADDY_TRUSTED_PROXIES="172.28.11.1/32",
+        )["caddy"]
+        self.assertEqual([p["host_ip"] for p in caddy["ports"]], ["127.0.0.1", "127.0.0.1"])
+        self.assertEqual(caddy["environment"]["SITE_ADDRESS"], "http://coedit.example.com")
+        self.assertEqual(caddy["environment"]["CADDY_TRUSTED_PROXIES"], "172.28.11.1/32")
+
     def test_the_safety_settings_of_a_public_host(self) -> None:
         services = self.services()
         api = services["api"]["environment"]

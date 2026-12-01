@@ -1,17 +1,20 @@
-# The only public listener: HTTPS for one host name. SITE_DOMAIN and ACME_EMAIL come from
-# deploy/prod/.env (placeholder: coedit.example.com). The *_UPSTREAM variables exist so the
-# routing can be tried outside Compose; in production leave them unset.
+# The only public listener: HTTPS for one host name. SITE_ADDRESS, CADDY_TRUSTED_PROXIES and
+# ACME_EMAIL come from the compose file (placeholder host: coedit.example.com). SITE_ADDRESS is
+# the host name, or http://host.name behind a tunnel (docs/DEPLOY.md, plan B). The *_UPSTREAM
+# variables exist so the routing can be tried outside Compose; in production leave them unset.
 {
 	email {$ACME_EMAIL}
 	# no HTTP/3: it needs UDP 443, and the firewall opens TCP 80 and 443 only
 	servers {
 		protocols h1 h2
+		# On a VM this names nobody, so the client address is the connection's own. Behind a
+		# tunnel it names the tunnel, whose CF-Connecting-IP then holds the visitor's address.
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES}
+		client_ip_headers CF-Connecting-IP
 	}
 }
 
-{$SITE_DOMAIN} {
-	# Caddy discards a client-sent X-Forwarded-For (no trusted_proxies here), which is what the
-	# API's per-address login limit relies on.
+{$SITE_ADDRESS} {
 	encode zstd gzip
 
 	# Request bodies, stopped at the door; the API enforces the same limits itself
@@ -67,6 +70,10 @@
 
 	# everything else, /api included: the web app proxies /api to the API
 	handle {
-		reverse_proxy {$WEB_UPSTREAM:web:3000}
+		reverse_proxy {$WEB_UPSTREAM:web:3000} {
+			# one address, worked out by Caddy, whatever the client sent: the API's per-address
+			# login and sign-up limits rely on this
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 }

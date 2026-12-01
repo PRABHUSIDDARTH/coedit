@@ -46,10 +46,15 @@ services:
     <<: *defaults
     image: caddy:2.11.9-alpine
     ports:
-      - "80:80"
-      - "443:443"  # TCP only: the firewall opens no UDP, and the Caddyfile turns HTTP/3 off
+      # 0.0.0.0 on a VM. Behind a tunnel on a home machine: PUBLISH_ADDR=127.0.0.1 (DEPLOY.md, plan B)
+      - "${PUBLISH_ADDR:-0.0.0.0}:80:80"
+      - "${PUBLISH_ADDR:-0.0.0.0}:443:443"  # TCP only: the firewall opens no UDP, and the Caddyfile turns HTTP/3 off
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?SITE_DOMAIN is not set (the host name, without https://)}
+      # the host name = HTTPS with a certificate; http://host.name = plain HTTP behind a tunnel
+      SITE_ADDRESS: ${SITE_ADDRESS:-${SITE_DOMAIN}}
+      # whose CF-Connecting-IP is believed. The default is a documentation address: nobody.
+      CADDY_TRUSTED_PROXIES: ${CADDY_TRUSTED_PROXIES:-192.0.2.1/32}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is not set}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -285,7 +290,11 @@ services:
       nexus-migrate: { condition: service_completed_successfully }
 
 networks:
-  edge: {}            # caddy only: published ports and certificate issuance
+  edge:               # caddy only: published ports and certificate issuance
+    ipam:
+      config:
+        # fixed, so that its gateway (the tunnel, as caddy sees it) can be named
+        - subnet: ${EDGE_SUBNET:-172.28.11.0/24}
   egress: {}          # outbound calls; nothing on it publishes a port
   front:
     internal: true
