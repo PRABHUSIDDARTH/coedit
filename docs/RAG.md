@@ -166,8 +166,11 @@ CLS-token pooling, 512 tokens, and the card's instruction added to questions onl
 - **Licence: MIT**, by the repository's licence tag and the card, which says "The released
   models can be used for commercial purposes free of charge." The model repository has no
   LICENSE file; the card links to the FlagEmbedding project's MIT licence.
-- **Training data:** the card links to a released BGE training dataset and does not list its
-  sources here. **Its terms were not checked.**
+- **Training data: unknown whether it includes MS MARCO**, so do not read the licence above as
+  clearing the data question raised for MiniLM below. The BGE paper (C-Pack, arXiv 2309.07597)
+  says the English data was released together with its C-MTP data; no list of the English
+  sources was found in the paper's text, the model card, the release page it links or a web
+  search. The data's terms were not checked. **Get advice before commercial use.**
 
 **Compared and not used: `sentence-transformers/all-MiniLM-L6-v2`** (`1110a243`), Apache-2.0 by
 its card's metadata, no LICENSE file. Its card lists MS MARCO among the training data, which
@@ -236,7 +239,8 @@ How to read it:
 - The citation figure measures the script (it quotes the sentence nearest to the question), not
   how a model would cite.
 - Each handbook page is its own file here (to give 30 or more chunks), so file names carry the
-  section and page, and chunks are short. Real documents may retrieve differently.
+  section and page, and chunks are short. Each workspace also has nine filler pages
+  ("Background notes") that no question is about. Real documents may retrieve differently.
 - Nothing was retuned after the run. Intervals treat questions as independent; they share three
   workspaces, so they are likely too narrow.
 - Eval 2's figures are for other questions and workspaces: do not compare them one to one.
