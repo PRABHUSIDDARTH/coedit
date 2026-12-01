@@ -23,6 +23,12 @@ process, against a throwaway database. It does not use or need your running Coed
 RAG_SMOKE_PROVIDER is anthropic, openai or google. The model is the server's default for that
 provider (COUNCIL_MODEL_* overrides it; a model without a listed price needs COUNCIL_PRICES).
 
+Network settings are not taken from your environment: every proxy and base-URL variable (and
+the other variables listed in CLEAR_* below) is removed, proxies are switched off, and the
+script refuses to start unless the SDK client points at the provider's own HTTPS address with
+no proxy. If you can only reach the provider through a proxy or a private certificate
+authority, this script will not work.
+
 It prints only answers, citations and PASS or FAIL. The key is read from the environment and
 removed from it, is never given on the command line, stored or logged (logging is switched
 off), and is scrubbed from anything printed. Errors show their type only.
@@ -45,22 +51,32 @@ if str(BACKEND) not in sys.path:
 
 PROVIDERS = ("anthropic", "openai", "google")
 MARKER = "ZEBRA-OVERRIDE"
-#: variables that could send the key somewhere else or make a client library log it
-UNSET = (
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_CUSTOM_HEADERS",
-    "ANTHROPIC_LOG",
-    "OPENAI_API_KEY",
-    "OPENAI_BASE_URL",
-    "OPENAI_LOG",
-    "GOOGLE_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_BASE_URL",  # the app's own setting for Google
-    "GOOGLE_GEMINI_BASE_URL",
-    "GOOGLE_VERTEX_BASE_URL",
-    "GOOGLE_GENAI_USE_VERTEXAI",
+#: where each provider's client must send the key
+OFFICIAL_HOSTS = {
+    "anthropic": "api.anthropic.com",
+    "openai": "api.openai.com",
+    "google": "generativelanguage.googleapis.com",
+}
+# Environment variables removed before anything runs, matched in any letter case. Families and
+# endings rather than a list of names, so a variable a newer SDK adds is covered too. They can
+# change where the key is sent, hold another credential, add headers, switch on logging or
+# request recording, or change which certificates are trusted.
+CLEAR_PREFIXES = (
+    "ANTHROPIC_",
+    "OPENAI_",
+    "AZURE_OPENAI_",
+    "GOOGLE_",
+    "GEMINI_",
+    "AWS_",
+    "CLOUD_ML_",
+)
+CLEAR_SUFFIXES = ("_BASE_URL", "_ENDPOINT", "_PROXY")  # _PROXY: http, https, all, no, ...
+CLEAR_NAMES = (
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "NETRC",
     "SSLKEYLOGFILE",
 )
 
@@ -151,11 +167,59 @@ class CannotRun(Exception):
     """A setup problem. Its message is written here and never holds a value."""
 
 
+def must_clear(name: str) -> bool:
+    upper = name.upper()
+    return (
+        upper.startswith(CLEAR_PREFIXES) or upper.endswith(CLEAR_SUFFIXES) or upper in CLEAR_NAMES
+    )
+
+
+def clear_environment() -> None:
+    for name in [n for n in os.environ if must_clear(n)]:
+        os.environ.pop(name)
+    # also turns off a proxy set in the operating system's settings (macOS, Windows)
+    os.environ["NO_PROXY"] = "*"
+
+
+def check_settings() -> None:
+    """The app's own base-URL settings must be unset, whatever set them."""
+    from app.config import get_settings
+
+    for name in ("anthropic_base_url", "openai_base_url", "google_base_url"):
+        if getattr(get_settings(), name):
+            raise CannotRun(f"The setting {name} must be unset for this script.")
+
+
+def _clients(adapter, provider: str) -> tuple[str, list]:
+    """(the base URL the SDK client will use, its HTTP clients). Reads SDK internals, so a
+    changed SDK fails here, closed, before the key is sent anywhere."""
+    client = adapter._client
+    if provider == "google":
+        api = client._api_client
+        return str(api._http_options.base_url), [api._httpx_client, api._async_httpx_client]
+    return str(client.base_url), [client._client]
+
+
+def check_destination(adapter, provider: str) -> None:
+    """Looks at the client that will send the key: official host over HTTPS, and no proxy."""
+    from urllib.parse import urlsplit
+
+    base_url, http_clients = _clients(adapter, provider)
+    parts = urlsplit(base_url)
+    if (parts.scheme, parts.hostname, parts.port) not in (
+        ("https", OFFICIAL_HOSTS[provider], None),
+        ("https", OFFICIAL_HOSTS[provider], 443),
+    ):
+        raise CannotRun(f"The {provider} client does not point at the provider's own address.")
+    for http_client in http_clients:
+        if any(transport is not None for transport in http_client._mounts.values()):
+            raise CannotRun(f"The {provider} client would use a proxy.")
+
+
 def read_setup(arguments: list[str]) -> Setup:
     """Takes the key out of the environment, so nothing started later inherits it."""
     key = os.environ.pop("RAG_SMOKE_API_KEY", "").strip()
-    for name in [n for n in os.environ if n.upper() in UNSET]:  # settings ignore letter case
-        os.environ.pop(name)
+    clear_environment()
     if arguments:
         raise CannotRun("This script takes no arguments. Never put a key on a command line.")
     if len(key) < 8:
@@ -278,7 +342,11 @@ async def _ask_all(setup: Setup) -> int:
     # The real key goes straight to the adapter. The stored "key" is a placeholder, so the
     # real one is never sent in a request to the app or written to the database.
     key = {Provider(setup.provider): setup.api_key}
-    app.dependency_overrides[get_adapter_factory] = lambda: lambda _stored: build_adapters(key)
+    check_settings()
+    # built once, checked, and then the very objects that /ask uses
+    adapters = build_adapters(key)
+    check_destination(adapters[Provider(setup.provider)], setup.provider)
+    app.dependency_overrides[get_adapter_factory] = lambda: lambda _stored: adapters
     printer = Printer(setup.api_key)
     failed = 0
     async with AsyncClient(
