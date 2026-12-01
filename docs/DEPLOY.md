@@ -571,7 +571,7 @@ the off-VM backup against a real bucket (R2, B2 or other) or through `docker com
 any image build (either architecture); any container of this stack, so no
 healthcheck, memory limit, network separation, restart policy or start order has been seen working
 (including whether `up --wait` accepts the one-shot `nexus-migrate`);
-the Caddyfile (**not even `caddy validate`**), so certificates, redirects, `/sync` routing, the body
+Caddy as a running server, so certificates, redirects, `/sync` routing, the body
 size caps and the client address behind the rate limit are untested; NexusCloud in production mode
 with these settings; the backup and restore scripts through `docker compose exec`; the cron file.
 
@@ -581,7 +581,10 @@ firewall; whether an A1 instance is available in your region; idle reclaim; real
 speed on 2 vCPUs; Fix mistakes against any real provider (tests use fakes, so a current model may
 wrap or cut its reply differently).
 
-**What was checked:** `docker compose config`, with each required value removed in turn
+**What was checked:** `caddy validate` and `caddy fmt` on the Caddyfile (Caddy 2.11.9, VM and plan B
+settings, in a one-off container with no network), and the route order, body-limit matchers and
+trusted-proxy settings in the configuration Caddy generates from it: this shows it parses and is
+wired as meant, **not** that requests behave; `docker compose config`, with each required value removed in turn
 ([test](../deploy/prod/tests/test_compose.py)); backend and
 web tests (the API against a throwaway Postgres); the database init, backup and restore scripts
 against a throwaway Postgres 16 on this machine's own copy of the tools
