@@ -1,9 +1,8 @@
 """Ask a REAL model five fixed questions through "Ask workspace", with your own provider key.
 
 This calls a paid provider: five questions, each expected to reach the model (up to five
-paid calls). It
-runs the real route, indexer, permissions and embedding model in this process, against a
-throwaway database. It does not use or need your running Coedit.
+paid calls). It runs the real route, indexer, permissions and embedding model in this
+process, against a throwaway database. It does not use or need your running Coedit.
 
 1. A throwaway Postgres (not your Coedit one), removed again afterwards:
      export SMOKE_DB_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_hex(16))')

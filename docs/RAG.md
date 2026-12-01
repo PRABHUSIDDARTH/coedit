@@ -194,6 +194,11 @@ The cost of refusing more, family A fitted on all calibration questions:
 | recall@6 | 63/63 (100%) | 69% |
 | MRR@20 | 0.858 | |
 
+**A deviation not listed in PROTOCOL.md** (which still says "None yet" and is now a frozen
+file): its second secondary measure, all eval documents in one workspace, was added after the
+protocol's first commit, in `ca59000` together with the eval questions. That was before any
+calibration, and it was used for no decision.
+
 **Comparisons declared before calibration, used for no choice** (gate only):
 
 | Same 103 questions | Answerable wrongly refused | Unanswerable refused |
