@@ -46,6 +46,10 @@ Embedding is always local. This switch covers "Ask workspace" only, not the coun
 - **Off in `deploy/prod`.** Its Compose file passes only the variables it lists and mounts no
   model directory; none of the `RAG_*` settings is among them, so `/ask` answers 503 there and
   the panel is hidden. Turning it on there also needs the model in the image or on a volume.
+  **The migrations still run there:** the API runs `alembic upgrade head` when it starts, so
+  `0014` to `0017` create the RAG tables, the column on `workspaces` and the trigger on `files`
+  in production whether or not search is on. The rollback in [DEPLOY.md](DEPLOY.md) (restore
+  the dump taken before the update) applies; its text names only `0013`.
 
 ## Cost control
 
@@ -216,6 +220,13 @@ current one.
 
 bge is kept. The difference is 8 questions of 66, and it was slightly behind on the two
 retrieval figures. The calibration workspaces have only 5 or 6 chunks.
+
+**Commit ids:** eval 3 ran before this branch was rebased onto PR #27: frozen at `f9a5cc6`
+(rebased as `62642e6`), results at `33e7a99` (rebased as `be13b40`). That tree did not contain
+PR #27, including its changes to `ratelimit.py`, `middleware.py` and `config.py`, which the
+`/ask` route uses. The 17 frozen files are unchanged since the run and still match
+`FROZEN.sha256`; the eval has not been rerun on the rebased code. The old ids are on the local
+branch `rag-mvp-pre-rebase`.
 
 ### Eval run (once): 132 questions, 3 new workspaces of 32 chunks each
 
