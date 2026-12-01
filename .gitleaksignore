@@ -9,3 +9,7 @@ d4cdaacfffa14460f438e5804da75176187c9813:backend/tests/conftest.py:generic-api-k
 # for a mock bucket and configure no deployment.
 f7807ab5df30cc4c03e3f1a9ab83d3ceeb190675:deploy/prod/tests/test_backup_restore.sh:generic-api-key:134
 f7807ab5df30cc4c03e3f1a9ab83d3ceeb190675:deploy/prod/tests/test_backup_restore.sh:generic-api-key:159
+
+# Not a secret: the published SHA-256 of the public tokenizer.json of the embedding model, pinned
+# in the code that checks the download. Flagged because its key contains "token".
+0ce1bbffbc665d9bb6b23670ea4556f295423816:backend/app/rag/onnx_embedder.py:generic-api-key:14
