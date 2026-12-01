@@ -265,3 +265,21 @@ async def test_a_question_of_only_stop_words_or_symbols_does_not_break(secrets) 
     owner = secrets.a.users["owner"]["id"]
     for question in ("the of and", "!!! ??? '\"", "a:* | !b & (c", "x" * 2000):
         await ask(owner, secrets.a.workspace_id, question)
+
+
+async def test_very_small_vector_components_do_not_break_the_similarity(secrets) -> None:
+    """Real embeddings have components near zero: their product in 4-byte floats underflows,
+    which Postgres reports as an error."""
+
+    class Tiny(FakeEmbedder):
+        id = "fake-tiny"
+
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, 1e-30] for _ in texts]
+
+    owner = uuid.UUID(secrets.a.users["owner"]["id"])
+    workspace = uuid.UUID(secrets.a.workspace_id)
+    async with SessionLocal() as db:
+        await refresh_workspace(db, workspace, Tiny())
+        hits = await retrieve(db, owner, workspace, "secret", [1.0, 1e-30], Tiny(), 5)
+    assert hits and all(abs(h.similarity - 1.0) < 1e-6 for h in hits)

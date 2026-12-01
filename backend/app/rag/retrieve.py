@@ -34,7 +34,8 @@ WITH q AS (
 ), {_READABLE},
 scored AS (
     SELECT c.id, c.file_id, r.name AS file_name, c.ordinal, c.kind, c.locator, c.content,
-           (SELECT sum(a * b) FROM unnest(c.embedding, CAST(:vector AS real[])) AS t(a, b))
+           (SELECT sum(CAST(a AS float8) * CAST(b AS float8))
+              FROM unnest(c.embedding, CAST(:vector AS real[])) AS t(a, b))
                AS similarity,
            coalesce(ts_rank_cd(c.tsv, q.tsq), 0) AS lexical
     FROM rag_chunks c
