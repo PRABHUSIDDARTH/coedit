@@ -35,7 +35,7 @@ from app.models import (
     User,
 )
 from app.routers.folders import folder_in_workspace
-from app.services import crypto
+from app.services import crypto, quota
 
 router = APIRouter(prefix="/api", tags=["council"])
 
@@ -360,6 +360,7 @@ async def start_run(
 ) -> RunOut:
     await require_role(db, user, workspace_id, Role.owner)
     await folder_in_workspace(db, body.output_folder_id, workspace_id)
+    await quota.require_room(db, user.id)  # before any model is paid for
     if body.stage_seat is not None and body.survey is None:
         raise _bad("A stage seat is only for a run with a founder survey.")
     survey = _survey_row(body.survey) if body.survey else None

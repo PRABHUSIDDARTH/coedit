@@ -34,6 +34,7 @@ def build_database_url(env: Mapping[str, str | None]) -> str:
 
 #: an exact model name: no wildcard, slash or space, so a file path cannot be one either
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_ADDRESS = re.compile(r"[^@\s*]+@[^@\s*]+\.[^@\s*]+")
 #: what serve_doclm.py answers with when the adapter is off; never a docLM answer
 DOCLM_BASE_NAME = "phi4-mini-base"
 
@@ -43,7 +44,10 @@ def split_names(value: str) -> list[str]:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
+    # hide_input_in_errors: a refused setting may be a secret, and the error reaches the log
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"), extra="ignore", hide_input_in_errors=True
+    )
 
     # Full URL, or leave empty and set the POSTGRES_* parts below (no password default).
     database_url: str = ""
@@ -69,11 +73,27 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = Field(default=900, ge=1)
     rate_limit_ip_max: int = Field(default=30, ge=0)
     rate_limit_email_max: int = Field(default=8, ge=0)
+    # Sign-ups per client address per window; empty = the same as rate_limit_ip_max.
+    rate_limit_register_ip_max: int | None = Field(default=None, ge=0)
+    # Who may create an account. "open" = anyone (development). "closed" = only with one of the
+    # invite codes, or with an e-mail address on the allowlist. deploy/prod defaults to "closed".
+    registration: Literal["open", "closed"] = "open"
+    # Comma-separated secrets, at least 16 characters each. A code works until it is removed.
+    registration_invite_codes: SecretStr = SecretStr("")
+    # Comma-separated exact addresses. NOTE: addresses are not verified, so whoever knows a
+    # listed address can register it first. Invite codes do not have that weakness.
+    registration_allowlist: str = ""
     # Comma-separated CIDRs of proxies whose X-Forwarded-For may be believed (the last entry is the
     # client). Empty = never trust the header. See app/ratelimit.py for what this does and does not protect.
     rate_limit_trusted_proxies: str = ""
     blob_dir: str = "./data/blobs"
     max_upload_bytes: int = 50 * 1024 * 1024
+    # Any other request body. Uploads have the limit above and canvas saves their own.
+    max_json_body_bytes: int = Field(default=2 * 1024 * 1024, ge=1024)
+    # Storage caps in bytes; 0 = no cap. The total is sized for a 20 GB disk, which must also
+    # hold the system, the images, the databases and the staged backup (docs/DEPLOY.md).
+    storage_user_quota_bytes: int = Field(default=500 * 1024 * 1024, ge=0)
+    storage_total_quota_bytes: int = Field(default=4 * 1024 * 1024 * 1024, ge=0)
     # Where new blob versions are written. "local" (default) is the volume above; "nexuscloud"
     # uses a NexusCloud API key to get presigned URLs (see docs/NEXUSCLOUD_CONTRACT.md).
     storage_backend: Literal["local", "nexuscloud"] = "local"
@@ -150,6 +170,30 @@ class Settings(BaseSettings):
             ipaddress.ip_network(part, strict=False)  # ValueError -> startup fails loudly
         return value
 
+    @field_validator("registration_invite_codes")
+    @classmethod
+    def _invite_codes_are_long(cls, value: SecretStr) -> SecretStr:
+        if any(len(code) < 16 for code in split_names(value.get_secret_value())):
+            raise ValueError("REGISTRATION_INVITE_CODES: each code needs at least 16 characters")
+        return value
+
+    @field_validator("registration_allowlist")
+    @classmethod
+    def _allowlist_holds_addresses(cls, value: str) -> str:
+        if any(not _ADDRESS.fullmatch(entry) for entry in split_names(value)):
+            raise ValueError(
+                "REGISTRATION_ALLOWLIST: give exact e-mail addresses (no domains or wildcards)"
+            )
+        return value
+
+    @property
+    def invite_codes(self) -> list[str]:
+        return split_names(self.registration_invite_codes.get_secret_value())
+
+    @property
+    def allowed_addresses(self) -> set[str]:
+        return {entry.lower() for entry in split_names(self.registration_allowlist)}
+
     @field_validator("doclm_extra_models")
     @classmethod
     def _extra_models_are_exact_names(cls, value: str) -> str:
@@ -196,6 +240,8 @@ class Settings(BaseSettings):
         "council_model_google",
         "doclm_fallback",
         "fix_backend",
+        "registration",
+        "rate_limit_register_ip_max",
         mode="before",
     )
     @classmethod

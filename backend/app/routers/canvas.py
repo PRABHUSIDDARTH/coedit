@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from app.deps import CurrentUser, DbSession
 from app.models import CanvasScene, File, FileKind, Role
 from app.routers.files import load_file
+from app.services import quota
 from app.services.canvas import MAX_SCENE_BYTES, SceneError, validate_scene
 
 router = APIRouter(prefix="/api", tags=["canvas"])
@@ -77,7 +78,7 @@ async def save_scene(
 ) -> SavedOut | JSONResponse:
     """Body: `{"base_revision": int, "scene": {...}}`. `base_revision` must equal the stored
     revision (0 for a canvas never saved), otherwise 409 with the current revision."""
-    await _canvas(db, user, file_id, Role.editor)
+    file = await _canvas(db, user, file_id, Role.editor)
     raw = await _read_body(request)
     try:
         body = json.loads(raw)
@@ -107,6 +108,8 @@ async def save_scene(
             {"detail": "This canvas changed since you opened it", "revision": current},
             status_code=status.HTTP_409_CONFLICT,
         )
+    # only growth needs room, and it is charged to whoever created the canvas
+    await quota.reserve(db, file.created_by, size - (row.size_bytes if row else 0))
     if row is None:
         row = CanvasScene(
             file_id=file_id, scene=scene, revision=1, size_bytes=size, updated_by=user.id

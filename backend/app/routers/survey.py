@@ -27,6 +27,7 @@ from app.routers.council import (
     run_summary,
     split_stage_seat,
 )
+from app.services import quota
 
 router = APIRouter(prefix="/api/workspaces/{workspace_id}/council/runs", tags=["survey"])
 RESUMABLE = (RunStatus.failed, RunStatus.cancelled)
@@ -191,6 +192,7 @@ async def rerun_survey_stages(
     everything already made from it are kept. Otherwise everything after the survey runs again
     as in a first run, and files that are not replaced stay, marked as from an earlier plan."""
     run, survey = await _load(db, user, workspace_id, run_id)
+    await quota.require_room(db, run.created_by)
     if not _completed(survey):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -239,6 +241,7 @@ async def resume_survey(
     """Continue a failed or cancelled survey run: stored answers are kept, only the remaining
     personas are asked, and the later stages run again. The run's caps and spend carry over."""
     run, _ = await _load(db, user, workspace_id, run_id)
+    await quota.require_room(db, run.created_by)
     require_survey_available()
     adapters = await council_adapters(
         db, user, body.seats, run.synth_provider, factory, seat_factory

@@ -18,7 +18,7 @@ from app.models import File, FileKind, FileVersion, Role, User
 from app.routers.files import load_file
 from app.routers.folders import folder_in_workspace
 from app.routers.workspaces import FileOut
-from app.services import storage
+from app.services import quota, storage
 
 router = APIRouter(prefix="/api/files", tags=["blobs"])
 
@@ -38,6 +38,14 @@ def display_name(filename: str | None) -> str:
     """Reduce a client-supplied filename to a safe label. It is never used as a path."""
     name = _CONTROL.sub("", filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
     return "upload" if name in ("", ".", "..") else name[:200]
+
+
+def _size(upload: UploadFile) -> int:
+    if upload.size is not None:
+        return upload.size
+    end = upload.file.seek(0, 2)  # unknown size must not mean "no size"
+    upload.file.seek(0)
+    return end
 
 
 async def _store(upload: UploadFile) -> storage.Stored:
@@ -99,6 +107,8 @@ async def upload_file(
 ) -> File:
     await require_role(db, user, workspace_id, Role.editor)
     await folder_in_workspace(db, folder_id, workspace_id)
+    # before anything is written: a refused upload must leave nothing on disk
+    await quota.reserve(db, user.id, _size(file))
     stored = await _store(file)
     row = File(
         id=uuid.uuid4(),
@@ -127,6 +137,7 @@ async def upload_version(
     row = await load_file(db, user, file_id, Role.editor)
     if row.kind is not FileKind.blob:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only uploaded files have versions")
+    await quota.reserve(db, user.id, _size(file))
     stored = await _store(file)
     try:
         version = await add_version(
