@@ -20,16 +20,17 @@ import re
 import time
 import uuid
 from dataclasses import replace
+from datetime import datetime
 from typing import Annotated, Literal, Protocol
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.council import doclm, fix, pipeline
+from app.council import consent, doclm, fix, pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
 from app.council.adapters.base import Completion, LLMAdapter
 from app.deps import CurrentUser, DbSession
@@ -44,7 +45,6 @@ UNAVAILABLE = "docLM unavailable. Nothing was sent to any other provider."
 DOCLM = "docLM"  # the "backend" of an answer from DOCLM_URL; otherwise a provider's name
 #: a provider's thinking tokens count against its output limit, so docLM's 512 is too few
 PROVIDER_MAX_TOKENS = 4_096
-LABELS = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google"}
 #: one code fence around the WHOLE reply, which some providers add although told not to
 _FENCED = re.compile(r"\s*```(?:json)?[ \t]*\n(.*)\n[ \t]*```\s*", re.DOTALL)
 
@@ -133,6 +133,24 @@ def get_doclm_transport() -> httpx.AsyncBaseTransport | None:
     return None
 
 
+CONSENT_REQUIRED = "consent_required"
+
+
+def _no_consent(provider: str) -> "FixError":
+    return FixError(
+        status.HTTP_409_CONFLICT,
+        f"Nothing was sent. Sending text to {consent.LABELS[provider]} needs your consent to the "
+        f"current notice first.",
+        CONSENT_REQUIRED,
+    )
+
+
+async def _check_consent(db: AsyncSession, user: User, provider: str) -> None:
+    """In production, call this before anything that could send text to `provider`."""
+    if get_settings().consent_required and not await consent.has_consent(db, user.id, provider):
+        raise _no_consent(provider)
+
+
 def _unavailable(
     message: str = UNAVAILABLE, code: str = "doclm_unavailable", sent_to: str | None = None
 ) -> FixError:
@@ -203,7 +221,7 @@ class _ProviderBackend:
         except Exception as exc:  # noqa: BLE001 - never repeat the provider's own message
             raise _unavailable(
                 f"The check failed: {pipeline.safe_error(exc)}. "
-                f"The text had been sent to {LABELS[self._name]}.",
+                f"The text had been sent to {consent.LABELS[self._name]}.",
                 "provider_failed",
                 self._name,
             ) from None
@@ -220,6 +238,7 @@ class _ProviderFallback:
         self._seen = seen
 
     async def complete(self, system: str, user: str, max_tokens: int) -> Completion:
+        await _check_consent(self._db, self._user, self._name)
         adapter = await _own_adapter(self._name, self._db, self._user, self._factory)
         if adapter is None:
             raise _unavailable(
@@ -237,6 +256,39 @@ class _ProviderFallback:
                 "fallback_failed",
                 self._name,
             ) from None
+
+
+class ConsentIn(BaseModel):
+    #: both as the notice on screen gave them, so that nobody agrees to text they were not shown
+    provider: str = Field(max_length=40)
+    notice_version: StrictInt
+
+
+class ConsentOut(BaseModel):
+    provider: str
+    notice_version: int
+    consented_at: datetime
+
+
+@router.post("/fix/consent", response_model=ConsentOut)
+async def give_consent(body: ConsentIn, user: CurrentUser, db: DbSession) -> ConsentOut:
+    """The caller's own consent, and nobody else's."""
+    settings = get_settings()
+    destinations = {settings.fix_provider}
+    if settings.fix_backend == "doclm" and settings.doclm_fallback != "none":
+        destinations.add(settings.doclm_fallback)
+    if body.provider not in destinations or body.notice_version != consent.NOTICE_VERSION:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The notice has changed. Reload the page, read it and try again.",
+        )
+    row = await consent.record(db, user.id, body.provider)
+    await db.commit()
+    return ConsentOut(
+        provider=row.provider,
+        notice_version=row.notice_version,
+        consented_at=row.consented_at,
+    )
 
 
 @router.post("/files/{file_id}/fix", response_model=FixOut)
@@ -312,10 +364,12 @@ async def _fix(
     if provider is not None and body.noticed_provider != provider:
         raise FixError(
             status.HTTP_409_CONFLICT,
-            f"Nothing was sent. Fix mistakes now sends the text to {LABELS[provider]}. "
+            f"Nothing was sent. Fix mistakes now sends the text to {consent.LABELS[provider]}. "
             f"Reload the page to see the notice, then try again.",
             "notice_out_of_date",
         )
+    if provider is not None:
+        await _check_consent(db, user, provider)
     wait = limiter.hit(f"fix:user:{user.id}", fix.RATE_LIMIT, fix.RATE_WINDOW_SECONDS)
     if wait:
         raise HTTPException(
@@ -333,7 +387,7 @@ async def _fix(
         if adapter is None:
             raise FixError(
                 status.HTTP_409_CONFLICT,
-                f"Nothing was sent. Fix mistakes uses {LABELS[provider]} with your own API key: "
+                f"Nothing was sent. Fix mistakes uses {consent.LABELS[provider]} with your own API key: "
                 f"save one in Settings.",
                 "provider_no_key",
             )

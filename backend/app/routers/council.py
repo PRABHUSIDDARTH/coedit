@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.council import netguard, pipeline
+from app.council import consent, netguard, pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
 from app.council.adapters.base import LLMAdapter
 from app.council.adapters.openai_compat import OpenAICompatAdapter
@@ -189,6 +189,12 @@ class PresetInfo(BaseModel):
     needs_key: bool
 
 
+class FixNoticeOut(BaseModel):
+    provider: str
+    version: int
+    text: str
+
+
 class ConfigOut(BaseModel):
     providers: list[ProviderInfo]
     presets: list[PresetInfo]
@@ -199,6 +205,9 @@ class ConfigOut(BaseModel):
     fix_available: bool  # "Fix mistakes" in documents has a backend (FIX_BACKEND)
     #: the provider "Fix mistakes" sends text to, which the editor must say; None = docLM or off
     fix_provider: str | None
+    fix_notice: FixNoticeOut | None  # what to show for that provider (council/consent.py)
+    fix_consent_required: bool  # production: nothing is sent without a stored consent
+    fix_consented: bool  # this user has agreed to the current notice
     survey_default_n: int
     survey_max_n: int
 
@@ -213,6 +222,7 @@ async def council_config(user: CurrentUser, db: DbSession) -> ConfigOut:
         Provider.openai: settings.council_model_openai,
         Provider.google: settings.council_model_google,
     }
+    fix_to = settings.fix_provider
     return ConfigOut(
         providers=[
             ProviderInfo(
@@ -234,6 +244,15 @@ async def council_config(user: CurrentUser, db: DbSession) -> ConfigOut:
         survey_available=bool(settings.doclm_url.strip()),
         fix_available=settings.fix_available,
         fix_provider=settings.fix_provider,
+        fix_notice=FixNoticeOut(
+            provider=fix_to,
+            version=consent.NOTICE_VERSION,
+            text=consent.notice_text(fix_to),
+        )
+        if fix_to
+        else None,
+        fix_consent_required=settings.consent_required and fix_to is not None,
+        fix_consented=bool(fix_to) and await consent.has_consent(db, user.id, fix_to),
         survey_default_n=personas.DEFAULT_N,
         survey_max_n=personas.MAX_N,
     )

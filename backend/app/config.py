@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     ws_ticket_secret: str = Field(min_length=32)
     key_encryption_key: str = Field(min_length=40)  # base64 of 32 bytes
     web_origin: str = "http://localhost:5173"
+    # "production" (fixed in deploy/prod): Fix mistakes sends text to a provider only with a
+    # stored record of the user's consent to the current notice (council/consent.py).
+    app_env: Literal["development", "production"] = "development"
     # Where the browser reaches the sync server; a path is resolved against the page origin
     # (the web container proxies /sync to the sidecar).
     sync_public_url: str = "/sync"
@@ -206,6 +209,10 @@ class Settings(BaseSettings):
         return value
 
     @property
+    def consent_required(self) -> bool:
+        return self.app_env == "production"
+
+    @property
     def fix_provider(self) -> str | None:
         """The provider "Fix mistakes" sends text to; None with docLM or with the feature off."""
         return None if self.fix_backend in ("doclm", "off") else self.fix_backend
@@ -241,6 +248,7 @@ class Settings(BaseSettings):
         "doclm_fallback",
         "fix_backend",
         "registration",
+        "app_env",
         "rate_limit_register_ip_max",
         mode="before",
     )

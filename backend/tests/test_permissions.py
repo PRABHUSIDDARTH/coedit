@@ -66,6 +66,8 @@ EXEMPT = {
     # The caller's own provider keys; no workspace involved. Covered by tests/test_council.py.
     ("PUT", "/api/settings/keys/{provider}"),
     ("DELETE", "/api/settings/keys/{provider}"),
+    # The caller's own consent record; no workspace involved. Covered by tests/test_fix_consent.py.
+    ("POST", "/api/fix/consent"),
 }
 
 READS = [

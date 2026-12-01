@@ -30,6 +30,7 @@ __all__ = [
     "File",
     "FileKind",
     "FileVersion",
+    "FixConsent",
     "Folder",
     "Membership",
     "Provider",
@@ -234,6 +235,24 @@ class ProviderKey(Base):
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
     last4: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
+
+
+class FixConsent(Base):
+    """A user's agreement, to one version of the notice, that Fix mistakes may send document text
+    to one provider. Rows are only added (see council/consent.py)."""
+
+    __tablename__ = "fix_consents"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "provider", "notice_version", name="uq_fix_consents_user_provider_version"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    provider: Mapped[str] = mapped_column(Text)
+    notice_version: Mapped[int]
+    consented_at: Mapped[datetime] = _created_at()
 
 
 class CouncilRun(Base):
