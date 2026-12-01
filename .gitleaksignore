@@ -1,0 +1,6 @@
+# Three made-up test values in old commits that gitleaks reports as "generic-api-key". They are
+# test secrets that never configure a real deployment. Each line is one exact finding
+# (commit:file:rule:line); nothing else is ignored.
+3fa91c5574fbeed57a080896d3457e89d5aa687f:sync/test/helpers.ts:generic-api-key:11
+d4cdaacfffa14460f438e5804da75176187c9813:backend/tests/conftest.py:generic-api-key:15
+3fa91c5574fbeed57a080896d3457e89d5aa687f:sync/test/health.test.ts:generic-api-key:7

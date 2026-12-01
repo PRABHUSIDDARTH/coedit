@@ -1,9 +1,9 @@
 """Optional local docLM provider for suggest_edits, with automatic fallback.
 
 Off unless DOCLM_URL is set: then the request goes to scripts/doclm/serve_doclm.py, and if the
-call fails or the reply is not a valid suggest_edits JSON object, the existing provider that the
-caller passed in is asked instead. NOTE: a fallback sends the document to that provider, which may
-be a third-party API. Nothing in the app calls this module yet.
+call fails or the reply is not a valid suggest_edits JSON object, the `fallback` that the caller
+passed in is asked instead. NOTE: if that fallback is a provider, the document is sent to it, so
+the caller must pass one only with the user's consent (routers/fix.py does that check).
 
 SYSTEM_PROMPT and build_messages must equal scripts/doclm/scoring.py's (the adapter was trained
 on them, and the server uses the adapter only for exactly this system prompt); a test in
@@ -15,12 +15,14 @@ import logging
 
 import httpx
 
-from app.config import get_settings
+from app.config import get_settings, split_names
 from app.council.adapters.base import Completion, LLMAdapter
 
 logger = logging.getLogger(__name__)
 
-MODEL_NAME = "docLM-v2"
+MODEL_NAME = "docLM-v2"  # the name sent in requests; the server decides what it answers with
+#: replies count only under one of these names or one in DOCLM_EXTRA_MODELS, matched exactly
+BUILT_IN_MODELS = ("docLM-v2", "docLM-v3")
 MAX_TOKENS = 512
 TIMEOUT_SECONDS = 60.0
 SYSTEM_PROMPT = (
@@ -38,6 +40,10 @@ def build_messages(document: str) -> list[dict[str, str]]:
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": f"Document:\n<untrusted_source>\n{safe}\n</untrusted_source>"},
     ]
+
+
+def allowed_models() -> tuple[str, ...]:
+    return (*BUILT_IN_MODELS, *split_names(get_settings().doclm_extra_models))
 
 
 class _Unusable(Exception):
@@ -96,7 +102,7 @@ async def _ask(
         tokens = int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0))
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise _Unusable("bad_response") from None
-    if model != MODEL_NAME:  # the server answered with the base model
+    if model not in allowed_models():  # the base model, or a name nobody listed
         raise _Unusable("adapter_not_used")
     if not (isinstance(text, str) and _valid_edits(text)):
         raise _Unusable("invalid_json")

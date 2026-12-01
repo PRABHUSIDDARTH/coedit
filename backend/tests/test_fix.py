@@ -100,12 +100,14 @@ def url(world: World, file_id: str | None = None) -> str:
     return f"/api/files/{file_id or world.file_id}/fix"
 
 
-async def ask(world: World, text: str = TEXT, who: str = "editor") -> httpx.Response:
-    return await getattr(world, who).post(url(world), json={"text": text})
+async def ask(
+    world: World, text: str = TEXT, who: str = "editor", **extra: object
+) -> httpx.Response:
+    return await getattr(world, who).post(url(world), json={"text": text, **extra})
 
 
-async def ok(world: World, text: str = TEXT) -> dict:
-    resp = await ask(world, text)
+async def ok(world: World, text: str = TEXT, **extra: object) -> dict:
+    resp = await ask(world, text, **extra)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -141,6 +143,8 @@ async def test_suggestions_come_back_with_positions_and_the_model(world: World, 
         ],
         "model": "docLM-v2",
         "truncated": False,
+        "backend": "docLM",
+        "data_left_system": False,
     }
     (body,) = server.bodies
     assert body["task"] == "suggest_edits" and body["messages"] == doclm.build_messages(TEXT)
@@ -148,13 +152,20 @@ async def test_suggestions_come_back_with_positions_and_the_model(world: World, 
 
 async def test_no_changes_is_a_normal_answer(world: World, server) -> None:
     server.content = '{"changes": []}'
-    assert await ok(world) == {"changes": [], "model": "docLM-v2", "truncated": False}
+    assert await ok(world) == {
+        "changes": [],
+        "model": "docLM-v2",
+        "truncated": False,
+        "backend": "docLM",
+        "data_left_system": False,
+    }
 
 
 @pytest.mark.parametrize("text", ["", "   \n "])
 async def test_an_empty_document_asks_no_model(world: World, server, text: str) -> None:
     got = await ok(world, text)
     assert got["changes"] == [] and got["model"] is None and server.bodies == []
+    assert got["backend"] is None and got["data_left_system"] is False
 
 
 async def test_a_change_that_changes_nothing_is_dropped(world: World, server) -> None:
@@ -276,11 +287,13 @@ async def test_a_chosen_fallback_uses_only_the_callers_own_key(
 ) -> None:
     monkeypatch.setattr(get_settings(), "doclm_fallback", "openai")
     server.error = httpx.ConnectError("refused")
-    without = await ask(world)
+    without = await ask(world, allow_fallback=True)
     assert without.status_code == 503 and "no saved key" in without.json()["detail"]
+    assert without.json()["code"] == "fallback_no_key"
+    assert without.json()["data_left_system"] is False
     assert other.calls == []
     await world.editor.put("/api/settings/keys/openai", json={"api_key": FAKE_KEY})
-    got = await ok(world)
+    got = await ok(world, allow_fallback=True)
     assert got["model"] == "third-party-model" and len(got["changes"]) == 1
     assert other.keys_seen[-1] == {Provider.openai: FAKE_KEY}
     assert other.calls == [
@@ -295,14 +308,132 @@ async def test_a_fallback_never_uses_demo_seats_and_its_reply_is_checked(
     server.error = httpx.ConnectError("refused")
     await world.editor.put("/api/settings/keys/openai", json={"api_key": FAKE_KEY})
     monkeypatch.setattr(get_settings(), "council_fake", True)
-    assert (await ask(world)).status_code == 503 and other.calls == []
+    assert (await ask(world, allow_fallback=True)).status_code == 503 and other.calls == []
     monkeypatch.setattr(get_settings(), "council_fake", False)
     other.content = "no json here"
-    assert (await ask(world)).status_code == 502
+    unusable = await ask(world, allow_fallback=True)
+    assert unusable.status_code == 502
+    # the text did leave, although the reply was no use
+    assert unusable.json()["code"] == "bad_reply"
+    assert (unusable.json()["data_left_system"], unusable.json()["backend"]) == (True, "openai")
     other.error = ProviderError("openai", 401)
-    resp = await ask(world)
+    resp = await ask(world, allow_fallback=True)
     assert resp.status_code == 503 and "HTTP 401" in resp.json()["detail"]
+    assert resp.json()["code"] == "fallback_failed"
+    assert (resp.json()["data_left_system"], resp.json()["backend"]) == (True, "openai")
     assert FAKE_KEY not in resp.text
+
+
+# --- consent: the text goes to a provider only when this request says so ---------------------
+
+
+def break_doclm(server: DocLM, how: str) -> None:
+    if how == "down":
+        server.error = httpx.ConnectError("refused")
+    elif how == "timeout":
+        server.error = httpx.ReadTimeout("slow")
+    elif how == "bad-json":
+        server.content = "no json here"
+    else:
+        server.model = {"base-model": "phi4-mini-base", "unlisted-name": "docLM-v9"}[how]
+
+
+FAILURES = ["down", "timeout", "bad-json", "base-model", "unlisted-name"]
+NOTHING_SENT = {"data_left_system": False, "backend": None}
+
+
+async def saved_key(world: World) -> None:
+    resp = await world.editor.put("/api/settings/keys/openai", json={"api_key": FAKE_KEY})
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("how", FAILURES)
+@pytest.mark.parametrize("flag", [{}, {"allow_fallback": False}], ids=["no-flag", "false"])
+async def test_without_the_flag_a_configured_fallback_gets_nothing(
+    world: World, server, other: Other, monkeypatch: pytest.MonkeyPatch, how: str, flag: dict
+) -> None:
+    monkeypatch.setattr(get_settings(), "doclm_fallback", "openai")
+    await saved_key(world)
+    break_doclm(server, how)
+    resp = await ask(world, **flag)
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body == {"detail": body["detail"], "code": "fallback_consent_required", **NOTHING_SENT}
+    # a plain string: the editor shows it as it is
+    assert "Nothing was sent to any other provider" in body["detail"]
+    assert "openai" in body["detail"] and "consent" in body["detail"]
+    assert other.calls == [] and other.keys_seen == []  # the key is not even read
+
+
+@pytest.mark.parametrize("how", FAILURES)
+async def test_with_the_flag_and_a_fallback_the_provider_is_asked_once_and_it_says_so(
+    world: World, server, other: Other, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    monkeypatch.setattr(get_settings(), "doclm_fallback", "openai")
+    await saved_key(world)
+    break_doclm(server, how)
+    got = await ok(world, allow_fallback=True)
+    assert (got["backend"], got["model"], got["data_left_system"]) == (
+        "openai",
+        "third-party-model",
+        True,
+    )
+    assert len(other.calls) == 1
+    again = await ask(world)  # consent is not remembered
+    assert again.json()["code"] == "fallback_consent_required" and len(other.calls) == 1
+
+
+@pytest.mark.parametrize("how", FAILURES)
+async def test_with_the_flag_and_fallback_none_nothing_is_sent(
+    world: World, server, other: Other, how: str
+) -> None:
+    await saved_key(world)
+    break_doclm(server, how)
+    resp = await ask(world, allow_fallback=True)
+    assert resp.status_code == 503
+    assert resp.json() == {
+        "detail": "docLM unavailable. Nothing was sent to any other provider.",
+        "code": "doclm_unavailable",
+        **NOTHING_SENT,
+    }
+    assert other.calls == [] and other.keys_seen == []
+
+
+@pytest.mark.parametrize("flag", [False, True])
+async def test_a_working_docLM_never_asks_the_fallback(
+    world: World, server, other: Other, monkeypatch: pytest.MonkeyPatch, flag: bool
+) -> None:
+    monkeypatch.setattr(get_settings(), "doclm_fallback", "openai")
+    await saved_key(world)
+    got = await ok(world, allow_fallback=flag)
+    assert (got["backend"], got["data_left_system"]) == ("docLM", False)
+    assert other.calls == [] and other.keys_seen == []
+
+
+@pytest.mark.parametrize("value", ["true", "yes", 1, None])
+async def test_only_a_real_boolean_counts_as_consent(
+    world: World, server, other: Other, monkeypatch: pytest.MonkeyPatch, value: object
+) -> None:
+    monkeypatch.setattr(get_settings(), "doclm_fallback", "openai")
+    await saved_key(world)
+    break_doclm(server, "down")
+    assert (await ask(world, allow_fallback=value)).status_code == 422
+    assert other.calls == [] and server.bodies == []
+
+
+async def test_an_unusable_docLM_reply_that_passed_the_shape_check_goes_nowhere(
+    world: World, server, other: Other, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "doclm_fallback", "openai")
+    server.content = edits(change("a" * (fix.MAX_ORIGINAL + 1), "b"))
+    resp = await ask(world, allow_fallback=True)
+    assert resp.status_code == 502
+    assert (resp.json()["code"], resp.json()["data_left_system"], resp.json()["backend"]) == (
+        "bad_reply",
+        False,
+        "docLM",
+    )
+    assert other.calls == []
 
 
 # --- who may ask ----------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import ipaddress
+import re
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Literal
@@ -29,6 +30,16 @@ def build_database_url(env: Mapping[str, str | None]) -> str:
     port = get("POSTGRES_PORT", "DB_PORT", default="5433")
     db = get("POSTGRES_DB", default="coedit")
     return f"postgresql+asyncpg://{user}:{quote(password, safe='')}@{host}:{port}/{db}"
+
+
+#: an exact model name: no wildcard, slash or space, so a file path cannot be one either
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+#: what serve_doclm.py answers with when the adapter is off; never a docLM answer
+DOCLM_BASE_NAME = "phi4-mini-base"
+
+
+def split_names(value: str) -> list[str]:
+    return [part.strip() for part in value.split(",") if part.strip()]
 
 
 class Settings(BaseSettings):
@@ -95,8 +106,13 @@ class Settings(BaseSettings):
     # Base URL of scripts/doclm/serve_doclm.py, e.g. http://127.0.0.1:8009. Empty = docLM is off.
     # Operator setting only (never user input), so it does not pass the seat SSRF guard.
     doclm_url: str = ""
+    # Model names Fix accepts from DOCLM_URL besides docLM-v2 and docLM-v3, comma-separated
+    # and exact, e.g. "docLM-v3-Q8_0" (llama-server --alias). A name proves nothing about the
+    # weights behind it: add only builds that have passed a gate.
+    doclm_extra_models: str = ""
     # "Fix mistakes" when docLM fails: "none" (an error; the document goes nowhere else) or a
-    # provider, which is then sent the document using the requesting user's own saved key.
+    # provider. A provider is sent the document, with the requesting user's own saved key, only
+    # for a request that carries allow_fallback: true.
     doclm_fallback: Literal["none", "anthropic", "openai", "google"] = "none"
     # Founder survey: persona calls in flight at once. The local server generates one at a time,
     # so more mostly queues them.
@@ -127,6 +143,17 @@ class Settings(BaseSettings):
     def _trusted_proxies_are_cidrs(cls, value: str) -> str:
         for part in (p.strip() for p in value.split(",") if p.strip()):
             ipaddress.ip_network(part, strict=False)  # ValueError -> startup fails loudly
+        return value
+
+    @field_validator("doclm_extra_models")
+    @classmethod
+    def _extra_models_are_exact_names(cls, value: str) -> str:
+        for name in split_names(value):
+            if not _MODEL_NAME.fullmatch(name) or name.lower() == DOCLM_BASE_NAME:
+                raise ValueError(
+                    f"DOCLM_EXTRA_MODELS: {name!r} is not allowed. Give exact model names "
+                    f"(letters, digits, '.', '_', '-'; no wildcards or paths), never the base model"
+                )
         return value
 
     @property

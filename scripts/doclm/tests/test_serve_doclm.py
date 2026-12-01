@@ -2,6 +2,7 @@
 
 import contextlib
 import http.client
+import io
 import ipaddress
 import json
 import sys
@@ -15,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import serve_doclm as S
 from scoring import SYSTEM_PROMPTS
+
+ARGS = ["--model-path", "m", "--adapter", "a"]
 
 
 def messages(task="suggest_edits", system=None):
@@ -243,6 +246,68 @@ class Refused(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class AdapterName(unittest.TestCase):
+    def test_the_default_is_unchanged(self):
+        self.assertEqual(S.build_parser().parse_args(ARGS).adapter_name, "docLM-v2")
+
+    def test_the_option_sets_it(self):
+        got = S.build_parser().parse_args([*ARGS, "--adapter-name", "docLM-v3"])
+        self.assertEqual(got.adapter_name, "docLM-v3")
+
+    def test_bad_names_are_refused(self):
+        for name in ("", "phi4-mini-base", "Phi4-Mini-Base", "docLM-*", "a/b", "two words", "x" * 65):
+            with self.assertRaises(ValueError, msg=name):
+                S.check_adapter_name(name, Path("/runs/some/adapter"))
+
+    def test_a_version_in_the_adapter_path_must_agree_with_the_name(self):
+        for name, path in (
+            ("docLM-v2", "/runs/v3-lora/adapter"),  # v3 under the default name
+            ("docLM-v3", "/runs/v2-lora/adapter"),
+            ("docLM-v2", "/models/docLM-v3-merged"),
+            ("docLM-v2", "/runs/v1c-lora/adapter"),
+        ):
+            with self.assertRaisesRegex(ValueError, "--adapter-name", msg=path):
+                S.check_adapter_name(name, Path(path))
+        for name, path in (
+            ("docLM-v2", "/runs/v2-lora/adapter"),
+            ("docLM-v3", "/runs/v3-lora/adapter"),
+            ("docLM-v3-Q8_0", "/models/docLM-v3-merged"),
+            ("docLM-v2", "/runs/latest/adapter"),  # no version in the path: nothing to compare
+            ("my-model", "/runs/v3-lora/adapter"),  # no version in the name
+        ):
+            S.check_adapter_name(name, Path(path))
+
+    def test_main_refuses_to_start_with_a_mislabelling_name(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            code = S.main(["--model-path", "/nowhere", "--adapter", "/runs/v3-lora/adapter"])
+        self.assertEqual(code, 2)
+        self.assertIn("NOT started", err.getvalue())
+
+    def test_health_and_replies_carry_the_configured_name(self):
+        handler = S.make_handler(FakeEngine(), adapter_name="docLM-v3")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            got = {}
+            for method, path, body in (
+                ("GET", "/health", None),
+                ("POST", "/v1/chat/completions", {"messages": messages()}),
+                ("POST", "/v1/chat/completions", {"messages": messages("summarize")}),
+            ):
+                conn = http.client.HTTPConnection(*server.server_address, timeout=10)
+                conn.request(method, path, body=None if body is None else json.dumps(body))
+                reply = json.loads(conn.getresponse().read())
+                conn.close()
+                got.setdefault(path, []).append(reply)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(got["/health"][0]["adapter_model"], "docLM-v3")
+        self.assertEqual(
+            [r["model"] for r in got["/v1/chat/completions"]], ["docLM-v3", "phi4-mini-base"]
+        )
 
 
 if __name__ == "__main__":

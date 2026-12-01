@@ -1,67 +1,67 @@
 # Tasks before any public beta (Fix mistakes and docLM)
 
-A task list, not code: **nothing here is built.** Written 2026-11-30 from the code on `docllm-v3`. File lists are the likely ones, not promises. Effort is a **rough estimate** in working days for one developer who knows the code, without review or deployment time.
+Written 2026-11-30 from the code on `docllm-v3`; statuses updated the same day for the work on `docllm-beta`. **No task that needs a screen change is finished.** "Done in code" means tests pass on that branch, not that anything is deployed. File lists under "Still to do" are the likely ones, not promises. Effort is a **rough estimate** in working days for one developer who knows the code, without review or deployment time.
 
 Tasks a to f cover Fix and its inference service; g is a founder-survey display gap. It is **not a full launch checklist** for Coedit. Serving options are compared in [doclm/CPU_SERVING.md](doclm/CPU_SERVING.md#deployment-options-for-a-public-beta).
 
-| Task | Rough effort | Needed |
-|---|---|---|
-| a. Model allow-list in Fix's reply check | 0.5 to 1 day | before serving anything not named `docLM-v2` |
-| b. Consent before the fallback | 2 to 3 days | before any beta with `DOCLM_FALLBACK` set |
-| c. Which model answered, and where | 1 day (with b) | before any beta |
-| d. Short selections | 3 to 5 days | for the CPU option |
-| e. Protect the inference service | 3 to 5 days | before the service is reachable by anything but one trusted machine |
-| f. A fourth frozen eval set | 4 to 7 days, much of it label review | before any further model decision |
-| g. Show "partial" wherever a survey run's status appears | 0.5 to 1 day | before any beta that includes the survey |
+| Task | Status on `docllm-beta` | Rough effort for the whole task | Needed |
+|---|---|---|---|
+| a. Model allow-list in Fix's reply check | **Done in code** | 0.5 to 1 day | before serving anything not named `docLM-v2` |
+| b. Consent before the fallback | **Server done; no consent button** | 2 to 3 days | before any beta with `DOCLM_FALLBACK` set |
+| c. Which model answered, and where | **API done; screen not changed** | 1 day (with b) | before any beta |
+| d. Short selections | Not started | 3 to 5 days | for the CPU option |
+| e. Protect the inference service | **Partly: proxy built and tried on loopback. Coedit cannot use it yet** | 3 to 5 days | before the service is reachable by anything but one trusted machine |
+| f. A fourth frozen eval set | Not started | 4 to 7 days, much of it label review | before any further model decision |
+| g. Show "partial" wherever a survey run's status appears | **API done; screens not changed** | 0.5 to 1 day | before any beta that includes the survey |
 
 ## a. Accept a model allow-list in Fix's reply check
 
-**Today:** `backend/app/council/doclm.py` has one `MODEL_NAME = "docLM-v2"`. A reply with any other `model` counts as a failure (`adapter_not_used`), which also **triggers the fallback**. `scripts/doclm/serve_doclm.py` hardcodes the same name (`ADAPTER_NAME`) whatever folder `--adapter` points to, so **loading v3 there would label it v2**.
+**Done in code:**
+- Fix accepts `docLM-v2`, `docLM-v3` and the exact names in `DOCLM_EXTRA_MODELS`. Wildcards, paths and the base model's name stop the app at startup. The survey still accepts only the base model.
+- `serve_doclm.py` reports `--adapter-name` (default `docLM-v2`). It refuses to start when a version in the adapter's last two folder names disagrees with it.
+- llama-server `--alias` is documented in [CPU_SERVING.md](doclm/CPU_SERVING.md#model-names).
+- Coedit's own Fix request was tried against llama-server (`docLM-v3-Q8_0`): a short invented text was accepted and parsed.
 
-**Do:**
-- Accept exactly the names on an allow-list, starting with `docLM-v2` and `docLM-v3`. Keep rejecting everything else, `phi4-mini-base` above all.
-- Make the name `serve_doclm.py` reports a startup option. Today's default stays.
-- Run llama-server with `--alias`. Tested on 2026-11-30 on loopback: with `--alias docLM-v3-Q8_0` the reply's `model` is that string whatever name the request sends.
-- **Decide the CPU names first.** An alias of `docLM-v3` would hide that the file is quantized, and the allow-list as requested would reject `docLM-v3-Q8_0`. Suggested: add the exact quantized name to the list. Only list builds that have passed a gate; Q4_K_M has not.
-- The name is **only what the operator configured**. It does not prove which weights are loaded, and llama-server runs merged weights with the adapter always on. Record the model file's SHA-256 with the deployment.
-- Then send Coedit's real request body to llama-server and check the reply parses. That body has `temperature: 0` and no `top_k` or stop string, and **has not been tested against llama-server**.
-
-**Files:** `backend/app/council/doclm.py`, `backend/app/config.py` and `.env.example` (if the list is configurable), `scripts/doclm/serve_doclm.py`.
-
-**Tests:** `backend/tests/test_doclm.py` (each listed name accepted; base name, unlisted name and a file path rejected), `test_fix.py`, `test_fix_matching.py` (log line), `scripts/doclm/tests/test_serve_doclm.py` (name option). Check that `test_survey_runner.py` still rejects an adapter reply for every listed name.
+**Limits and still to do:**
+- A name is **only what the operator configured**; the folder check compares names, not weights. Record the model file's SHA-256 with any deployment.
+- Only list builds that have passed a gate. Q4_K_M has not.
+- The running v2 server and app containers are from before this change.
 
 ## b. Explicit consent for each request before the fallback
 
-**Today:** with `DOCLM_FALLBACK` set to a provider, `routers/fix.py` sends the text there **automatically** after any docLM failure (down, timeout, wrong model name, invalid JSON), using the user's saved key. Nothing asks first.
+**Done (server):**
+- `FixIn.allow_fallback`, a real boolean, default false. The provider is called only if `DOCLM_FALLBACK` names one **and** the request carries it. Without it the user's key is not even read.
+- Consent covers one request; nothing is stored.
+- Error replies from the model step carry `code` (`fallback_consent_required`, `fallback_no_key`, `fallback_failed`, `doclm_unavailable`, `bad_reply`), `data_left_system` and `backend`. `detail` is still a string, which the current panel shows.
+- The log line records `consent=` and `left_system=`.
 
-**Do:**
-- **The server enforces it.** `FixIn` gets a field such as `allow_external`, default false. The provider is called only if the setting names one **and** this request carries consent. A setting alone never sends text.
-- Without consent, a docLM failure returns an error with a machine-readable code and the provider's name. The panel then shows a notice **before anything is sent**: the text (up to the first 4,000 characters) will leave this system and go to that provider, using the user's own key and possibly costing them money. The user presses a button, and only that request carries consent.
-- Consent is not remembered: not in settings, storage or the next request, including "Check again" and "Try again".
-- Log that consent was given, with the existing ids and counts and no text.
-- Do not offer the button to a user without a saved key for that provider.
+**The editor sends no flag, so from the app the fallback never runs.** An operator who relied on the automatic fallback now gets errors.
 
-**Files:** `backend/app/routers/fix.py`, `backend/app/routers/council.py` (config, if the provider name is shown in advance), `frontend/src/api/fix.ts` and `client.ts` (error code), `components/editors/doc/use-fix.ts`, `fix-panel.tsx`.
+**Still to do:**
+- The panel's notice, **before anything is sent** (up to the first 4,000 characters will go to that provider, using the user's own key, possibly at their cost), and a button whose request alone carries consent. Not on "Check again" or "Try again".
+- Do not offer it to a user without a saved key. **The consent-required reply does not say whether there is one**, and names the provider only inside `detail`: the panel will need both as fields.
 
-**Tests:** in `test_fix.py`, with a recording adapter: **without consent the provider is never called**, for each failure reason; with consent, exactly once; consent does nothing when the setting is `none` or when docLM succeeds; the log line records it. Frontend: `fix-panel.test.ts` shows the notice naming the provider; a test that the first request and every retry send no consent. Check by hand in a browser.
+**Files:** `backend/app/routers/fix.py`, `routers/council.py`, `frontend/src/api/fix.ts` and `client.ts` (error code), `components/editors/doc/use-fix.ts`, `fix-panel.tsx`.
 
-**Effect on the CPU or GPU options:** "provider only" would then ask on every check.
+**Tests:** frontend: `fix-panel.test.ts` shows the notice naming the provider; the first request and every retry send no consent. Check by hand in a browser.
 
 ## c. Show which model answered
 
-**Today, partly there:** the API returns `model`, and `fix-panel.tsx` shows "Suggested by {model}. Check each one…" (tested in `fix-panel.test.ts`). It is the raw string. For a fallback it is a provider's model id, and **nothing says the text left the system** or which provider got it.
+**Done (API):** replies carry `backend` (`docLM` or the provider's name) and `data_left_system`, next to `model`. Both describe the fallback provider only: **the `DOCLM_URL` server counts as part of the system wherever it runs**, so a hosted one is not reported as data leaving.
 
-**Do:**
-- Add to the reply where the answer came from: this system's docLM, or a named provider.
-- Show a readable label, for example "docLM-v2 (this server)" or "claude-sonnet-5-5 from Anthropic (your text was sent there)".
-- Keep it plain text and limit its length.
-- Show it also when there are no suggestions (today the line appears whenever `model` is set; keep that).
+**Today on screen, unchanged:** `fix-panel.tsx` shows "Suggested by {model}. Check each one…" with the raw string, and does not say when the text went to a provider.
 
-**Files:** `backend/app/routers/fix.py` (`FixOut`), `frontend/src/api/fix.ts`, `use-fix.ts`, `fix-panel.tsx`.
+**Still to do:**
+- A readable label, for example "docLM-v2 (this server)" or "claude-sonnet-5-5 from Anthropic (your text was sent there)". Plain text, limited length, shown also when there are no suggestions.
+- Decide how to describe a `DOCLM_URL` that is a hosted service.
 
-**Tests:** `test_fix.py` (source for local and fallback replies), `fix-panel.test.ts` (both labels, a very long name).
+**Files:** `frontend/src/api/fix.ts`, `use-fix.ts`, `fix-panel.tsx`.
+
+**Tests:** `fix-panel.test.ts` (both labels, a very long name).
 
 ## d. Short-selection support for CPU
+
+**Also found on 2026-11-30:** a reply is capped at 512 tokens, and a cut-off reply is invalid JSON, so **a text with many errors gets no suggestions at all** (an invented 500-word text with 33 planted errors, [CPU_SERVING.md](doclm/CPU_SERVING.md#the-inference-proxy)). Shorter requests make this rarer; also decide what the user is told.
 
 **Today:** `use-fix.ts` sends the whole document (`textMap(editor.state.doc).text`); the API checks the first 4,000 characters (`fix.MAX_CHARS`).
 
@@ -78,7 +78,9 @@ Tasks a to f cover Fix and its inference service; g is a founder-survey display 
 
 ## e. Protect the inference service
 
-**What exists:**
+**Done:** [deploy/inference/](../deploy/inference/README.md), an nginx proxy: bearer token on the chat route, open health check, 64 KB body cap, per-address rate limit, IP allow-list, no other route, its own Compose project. Smoke-tested on one machine's loopback in front of llama-server on CPU ([results](doclm/CPU_SERVING.md#the-inference-proxy)). It is applied to no running stack.
+
+**What each server does on its own** (the proxy adds to this only where it stands in front):
 
 | Protection | `serve_doclm.py` | llama-server |
 |---|---|---|
@@ -92,17 +94,15 @@ Tasks a to f cover Fix and its inference service; g is a founder-survey display 
 | Health check | `/health`: status and model names | `/health`: `{"status":"ok"}`, **open without the key** |
 | TLS | no | `--ssl-key-file`, `--ssl-cert-file` (build support not checked) |
 
-**Do:**
-- **Bearer token on both ends.** The server compares it in constant time. The backend gets a `DOCLM_API_KEY` secret and sends it from `doclm.py` and `survey/runner.py`, which today send no `Authorization` header. It must never appear in logs, errors or the config endpoint.
-- IP allow-list, request-body cap, `max_tokens` cap, timeouts, a bounded queue and a rate limit. For `serve_doclm.py` add them in the program; for llama-server put a reverse proxy or firewall in front. The API's own limit (10 checks a minute per user, in memory, per process) does not protect the service.
-- A health check that shows readiness and nothing private, used by monitoring. Fix itself does not check health today.
+**Still to do:**
+- **The backend sends no token, so Coedit cannot use the proxy.** Add a `DOCLM_API_KEY` secret, sent from `doclm.py` and `survey/runner.py`, never in logs, errors or the config endpoint (check `logging_redact.py`). Tests: the header is sent when set and absent when not.
 - TLS or a private network between the app and the service.
-- `serve_doclm.py` refuses non-private listen addresses, so on a hosted platform it needs a proxy beside it, or a deliberate change to that rule.
-- Do not edit `serve_hf.py` (project rule): wrap or override what is needed in `serve_doclm.py`.
-
-**Files:** `scripts/doclm/serve_doclm.py` or a new proxy configuration; `backend/app/config.py`, `council/doclm.py`, `council/survey/runner.py`, `logging_redact.py` (check the key is covered), `.env.example`, compose or deployment files.
-
-**Tests:** `test_serve_doclm.py` (no, wrong and right token; refused address; oversized and missing `Content-Length`; large `max_tokens`; rate and queue limits; health), backend tests that the header is sent when set and absent when not, and that the key never appears in logs. For a proxy, a script that runs the same cases against it. Try it from a second machine.
+- A `max_tokens` cap and a bounded queue: neither is in the proxy.
+- A rate limit that suits one caller: the Coedit API is **one address**, so all its users share the proxy's per-address limit.
+- A constant-time token comparison, if wanted: nginx's is not.
+- `serve_doclm.py` behind the proxy, and its own protections, are untested or unbuilt. It refuses non-private listen addresses, so a hosted platform needs the proxy beside it. Do not edit `serve_hf.py` (project rule).
+- A health check used by monitoring. Fix itself does not check health.
+- Try it from a second machine.
 
 ## f. A fourth frozen eval set, before any further model decision
 
@@ -128,15 +128,17 @@ Tasks a to f cover Fix and its inference service; g is a founder-survey display 
 
 **What already shows it** (from the code; not checked in a browser): the run's own view replaces "Done" with "Partial: failed at …" (`run-view.tsx`), the run report says so, and the re-run button reads "Resume from …". A run missing only `PRD.md` was **not** counted as partial until a fix on 2026-11-30.
 
+**Done (API):** `list_runs` now fills `partial`, `failed_stage` and `resume_stages` for survey runs; the stored status is unchanged. Until then the list said `partial: false` for every run.
+
 **What still says "done":**
-- the **Earlier runs** list: `list_runs` returns the stored status without working out "partial", and `app/app/council/page.tsx` prints it;
+- the **Earlier runs** list on screen: `app/app/council/page.tsx` prints `status` and does not read `partial`;
 - the survey card's heading, from `phaseText(run.status)` in `survey-view.tsx` and `lib/survey.ts`;
 - the stage ticks in `run-view.tsx`, which mark every stage done when the status is `done`;
 - the database row itself.
 
-**Do:** show "Partial" in the list row, the survey heading and the stage ticks. Add `partial` to `list_runs` (`RunOut` already has the field; the list does not fill it). Changing the stored status instead is not a small change: `failed` would offer "Resume run", meant for unfinished surveys, and a new status needs a migration.
+**Do:** show "Partial" in the list row, the survey heading and the stage ticks. Changing the stored status instead is not a small change: `failed` would offer "Resume run", meant for unfinished surveys, and a new status needs a migration.
 
-**Files:** `backend/app/routers/council.py`, `frontend/src/app/app/council/page.tsx`, `components/council/survey-view.tsx`, `run-view.tsx`, `lib/survey.ts`. The screen changes are frontend presentation files.
+**Files:** `frontend/src/app/app/council/page.tsx`, `components/council/survey-view.tsx`, `run-view.tsx`, `lib/survey.ts`. The screen changes are frontend presentation files.
 
-**Tests:** `backend/tests/test_partial_runs.py` with a case for the list; `frontend/src/lib/survey.test.ts`; `run-view.test.ts`. Check by hand in a browser.
+**Tests:** `frontend/src/lib/survey.test.ts`; `run-view.test.ts`. Check by hand in a browser.
 

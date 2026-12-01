@@ -135,6 +135,65 @@ The same invented, repetitive document: 636 prompt tokens, 180 generated, 3 runs
 
 Server peak memory in these runs: 4,561 MiB. It was not recorded over a long Q8_0 run; the Q4_K_M server grew from 4,410 to 6,690 MiB over 150 documents.
 
+## Model names
+
+Fix accepts a reply only if its `model` is exactly `docLM-v2`, `docLM-v3` or a name in `DOCLM_EXTRA_MODELS` (comma-separated, no wildcards or paths). Anything else, including the base model's name, counts as a failed docLM call.
+
+- **llama-server:** by default it answers with the model file's path (`models/docLM-v3-Q8_0.gguf`), whatever the request says, so Fix refuses it. Start it with `--alias`, using a name that says what is loaded, **quantization included**, and add that name to the setting:
+
+  ```bash
+  build/bin/llama-server -m models/docLM-v3-Q8_0.gguf --alias docLM-v3-Q8_0 ...
+  # in Coedit's .env
+  DOCLM_EXTRA_MODELS=docLM-v3-Q8_0
+  ```
+
+  Do not alias a quantized file to `docLM-v3` (it would hide the quantization) or to `docLM-v2`. Tested on 2026-11-30: with `--alias docLM-v3-Q8_0` the reply carried that name whatever the request sent.
+- **`serve_doclm.py`:** it reports `--adapter-name`, default `docLM-v2`. **Serving v3 needs `--adapter-name docLM-v3`.** It refuses to start when a version in the last two folder names of `--adapter` disagrees with the name (for example `v3-lora/adapter` under the default). A folder with no version in its name is not checked.
+
+A name is **only what the operator configured**. It does not show which weights are loaded: record the model file's SHA-256 with the deployment, and list only builds that have passed a gate. Q4_K_M has not.
+
+## The inference proxy
+
+`deploy/inference/` is an nginx proxy (token on the chat route, open health check, size cap, per-address rate limit, IP allow-list, only those two routes). Commands and limits: [its README](../../deploy/inference/README.md). **Coedit's backend sends no token, so Coedit cannot use it yet.**
+
+Smoke test on 2026-11-30, on the development PC, loopback only: proxy on 8011, llama-server with `docLM-v3-Q8_0` on 8010, **CPU only** (the build has no GPU support), `-t 8`, no core pinning, other load not controlled. The v2 GPU server stayed up and was not used. Both were stopped afterwards.
+
+```bash
+python3 deploy/inference/make_token.py <folder outside the repository>
+build/bin/llama-server -m models/docLM-v3-Q8_0.gguf --alias docLM-v3-Q8_0 \
+    --api-key-file <folder>/token --host 127.0.0.1 --port 8010 -c 4096 -np 1 -t 8 --jinja --no-webui
+INFERENCE_SECRETS_DIR=<folder> docker compose -f deploy/inference/docker-compose.inference.yml up -d
+python3 deploy/inference/smoke_test.py --token-file <folder>/token --model docLM-v3-Q8_0
+```
+
+| Check through the proxy | Result |
+|---|---|
+| `/health` without a token | 200, `{"status":"ok"}` |
+| Chat with no token; wrong token; the right token upper-cased, with one character added or removed, or under `Basic` | 401, all six |
+| Chat with the right token | 200, reply named `docLM-v3-Q8_0` |
+| Body over 64 KB, with `Content-Length` and chunked (right token) | 413, both |
+| `/`, `/props`, `/slots`, `/metrics`, `/v1/models`, `/tokenize`, `/completion`, `/_token` (right token) | 404, all |
+| `POST /health` | 403 |
+| From `127.0.0.2`, which `allow.conf` does not list: health, and chat with the right token | 403, both |
+| 30 wrong-token chat requests back to back (0.01 s) | 6 answered 401, 24 answered 429 |
+| The right token straight after | 429; `/health` still 200 |
+
+All 20 checks passed. The same test against llama-server alone, with no proxy and no key, failed 15 checks; there `/props`, `/slots` and `/v1/models` answered 200.
+
+Also checked:
+- llama-server itself, called without the token, answered 401 (`--api-key-file`).
+- Without `token.map`, Docker refuses to create the proxy.
+- The token appeared in 0 lines of the proxy's log, llama-server's log and `docker inspect` of the proxy.
+
+**Coedit's own Fix request** (the backend's `suggest_edits` code, token added by the test) through the proxy:
+- with `docLM-v3-Q8_0` not in `DOCLM_EXTRA_MODELS`: refused (`adapter_not_used`);
+- listed, a 31-word invented text: accepted, reply parsed, 2 changes; 128 prompt and 75 reply tokens, 5.7 s;
+- listed, an invented 500-word text with errors in most sentences: **refused three times as invalid JSON** (41.7 to 45.3 s).
+
+**Why those were refused**, checked by calling llama-server directly (not through the proxy): a 500-word text with 33 planted errors stopped at Fix's **512-token reply limit** (46.0 s), which cuts the JSON off. A 500-word invented text with 2 planted errors finished with 75 reply tokens, valid, in 10.4 s (3 runs). So a text with many errors gets **no suggestions at all**. This is Fix's limit, not the proxy's or the quantization's; the same 512 applies on GPU, where this text was not tried. These timings are not comparable with the pinned runs [above](#latency-for-a-500-word-document-q8_0).
+
+llama-server's peak resident memory over these requests: 4,707 MiB.
+
 ## Deployment options for a public beta
 
 None has been built or tested end to end. Today the editor sends **the whole document** and the API checks the first 4,000 characters; Fix gives the model **60 seconds**.
@@ -147,15 +206,15 @@ None has been built or tested end to end. Today the editor sends **the whole doc
 - A machine that can spare 4 to 8 good cores, the 4.08 GB model file, and memory to plan at 8 GB or more (long-run use of Q8_0 not measured). Hosting prices were not looked up.
 - **A frontend change** so the editor can send a selection and place suggestions inside it, plus a matching limit in the API. Only lowering the API's 4,000-character limit needs no frontend change, but then Fix checks the start of the document, not the user's selection.
 - **A model decision.** The tested CPU file is v3. Using it means deploying v3, which is the owner's decision. Using v2 means converting it and gating it on a set **other than eval3**.
-- **Model name.** Tested: llama-server answers with `models/docLM-v3-Q8_0.gguf` in `model`, whatever the request says. Fix accepts only `docLM-v2`, so as configured here **it would reject every reply**, and with a fallback configured, send each document to that provider. llama-server's `--alias` sets the name (tested later on 2026-11-30: with `--alias docLM-v3-Q8_0` the reply carried that name whatever the request sent), but calling v3 `docLM-v2` would mislabel it, so the name check has to change with the model.
+- **Model name:** llama-server must be started with `--alias`, and that name listed in `DOCLM_EXTRA_MODELS`: see [Model names](#model-names). Without it every reply is refused.
 - **The founder survey cannot use this server:** it needs the untuned base and a `base_model` field in `/health`, and llama-server returns only `{"status":"ok"}` (the merged weights also have the adapter always on).
-- The measurements ran llama-server on loopback with no authentication. It has an `--api-key` option (tested later: chat without the key gets 401; `/health` stays open), but no allow-list, body cap or rate limit was found in its options.
+- The measurements ran llama-server on loopback with no authentication. It has an `--api-key` option (tested later: chat without the key gets 401; `/health` stays open), but no allow-list, body cap or rate limit was found in its options. The [inference proxy](#the-inference-proxy) adds them; the backend cannot send its token yet.
 
 **Loses:** checking a whole document in one go; speed; concurrency. With one slot (`-np 1`), requests wait in line: at about 27 s each, a third request in line would pass the 60 s limit. Parallel slots were not measured.
 
 ### Option B: `DOCLM_FALLBACK` to a provider
 
-**How it works in the code:** the provider is called only **after** the docLM call fails. With `DOCLM_URL` empty, Fix returns 409 and never reaches the fallback, so running "provider only" means setting `DOCLM_URL` to an address that fails. That is a workaround: every check logs a warning, a server that hangs makes the user wait 60 s first, and the app reports the survey as available although it cannot run. `DOCLM_FALLBACK` can be `anthropic`, `openai` or `google`.
+**How it works in the code:** the provider is called only **after** the docLM call fails, and only for a request that carries `"allow_fallback": true`. **The editor does not send that flag yet, so this option does not work from the app** until a consent button exists ([BETA_TASKS.md](../BETA_TASKS.md), task b). With `DOCLM_URL` empty, Fix returns 409 and never reaches the fallback, so running "provider only" means setting `DOCLM_URL` to an address that fails. That is a workaround: every check logs a warning, a server that hangs makes the user wait 60 s first, and the app reports the survey as available although it cannot run. `DOCLM_FALLBACK` can be `anthropic`, `openai` or `google`.
 
 **Costs money, paid by each user:** the fallback uses **the requesting user's own saved key and no other**. A user without a saved key for that provider gets an error. Paying for your users with one operator key needs new code. The operator pays nothing to the provider.
 
@@ -186,7 +245,7 @@ A GPU service that starts when requests arrive and stops (scales to zero) when i
 
 | Measure | How | Why it decides |
 |---|---|---|
-| **Cold start** | From scaled-to-zero: request to first reply, split into machine start, container start and model load. At least 20 cold starts at different times; report median and worst | Fix waits **60 s**. A cold start beyond it means an error, or with a fallback set, text sent to a provider (until consent exists, task b) |
+| **Cold start** | From scaled-to-zero: request to first reply, split into machine start, container start and model load. At least 20 cold starts at different times; report median and worst | Fix waits **60 s**. A cold start beyond it means an error or, for a request that allows a configured fallback, the text sent to that provider |
 | **p50 latency** (and p95) | At least 100 warm requests, at about 100 and 500 words, timed from the Coedit API's location so network time counts. Also p50 with the share of cold requests that expected traffic would cause | Whether it beats CPU's 19 to 36 s at 500 words |
 | **Cost per 1,000 checks** | From the host's billed amounts, including cold-start time, idle time before shutdown, any minimum instances, storage and network. At two or three traffic patterns, from one check now and then to steady use | Compare with a CPU machine and with option B. Sparse traffic may mostly pay for starts and idle time |
 | Scale-down delay | How long it stays warm, and the cost of lengthening it | Trades cost against cold starts |

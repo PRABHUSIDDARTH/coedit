@@ -26,3 +26,8 @@ data/
 
 # the runtime data/ rule above must not hide source code
 !frontend/src/lib/data/
+
+# the inference proxy's token files (deploy/inference/make_token.py writes outside the repo; this
+# is the guard if someone copies them in)
+deploy/inference/secrets/
+token.map

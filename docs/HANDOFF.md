@@ -1,4 +1,28 @@
-# Handoff: docLM v3 and the draft pull request
+# Handoff: core beta, docLM v3 and the draft pull request
+
+## Core beta, branch `docllm-beta` (2026-11-30)
+
+Cut from `docllm-feature` at `6bcb174`, worktree `~/coedit-beta`, pushed. `docllm-feature`, `docllm-v3` and `main` were not touched, so the prepared pull request's head is unchanged. **No pull request exists for `docllm-beta`.** Task status: [BETA_TASKS.md](BETA_TASKS.md).
+
+| Commit | What |
+|---|---|
+| `114051d` | Fix accepts an exact list of model names (`DOCLM_EXTRA_MODELS`); `serve_doclm.py --adapter-name` |
+| `6561dc3` | the fallback needs `allow_fallback: true`; replies say `backend` and `data_left_system` |
+| `dabe3c9` | the runs list fills `partial` |
+| `a273944` | [deploy/inference/](../deploy/inference/README.md): token-checking proxy and smoke test |
+| `334346d` | CI workflow, `.gitleaksignore`, and a fix for a sync-test race on a new database |
+| after these | documents only (this file among them) |
+
+- **CI has run on GitHub:** [run 46444640553](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46444640553) on `334346d`, all six jobs passed (923 backend, 22 sync, 203 frontend tests). [Run 46445846272](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46445846272) on `b42f048` passed too. **Its `launch-site` job found no `launch-site/` and did nothing**; that build ran only locally, on a merge with `main`. The `pull_request` trigger has never run. No check is required for merging.
+- **`main` gets no workflow** until this branch, or the workflow, is merged.
+- **Behaviour change in this branch's code:** even with `DOCLM_FALLBACK` set, the app would not fall back at all, because the editor sends no consent flag.
+- **Nothing is deployed:** your four containers were not rebuilt or recreated, the v2 server on 8009 was not restarted, and the proxy is not running. They have none of these changes.
+- **The proxy is not usable by Coedit yet:** the backend sends no token.
+- **Found about Fix:** a text with many errors can hit the 512-token reply limit and get no suggestions ([CPU_SERVING.md](doclm/CPU_SERVING.md#the-inference-proxy)).
+- No frontend file changed. The only change outside the backend, scripts, deployment, CI and documents is the test helper `sync/test/helpers.ts`.
+- The token made for the smoke test was deleted afterwards; make a new one with `make_token.py`.
+
+The sections below were written for `docllm-feature` and `docllm-v3` and still describe those branches.
 
 **State (2026-11-30): v3 is trained and evaluated. Verdict under the pre-registered rule: ADOPT. v3 is not served: the app and the model server still use v2. On CPU, Q4_K_M failed its gate (NO-GO); a later diagnostic passed Q8_0 on the same checks.**
 
@@ -72,7 +96,7 @@ The "B1–B4" steps of an earlier kickoff were not found in the transcripts or b
 
 ## Gates
 
-Plain `make test` and `make lint` pass, in this worktree too (867 backend, 22 sync and 203 frontend tests on 2026-11-30). There are no CI workflow files yet. `make test` runs `docker compose up -d db` and the Compose project name is fixed, so from a second checkout it acts on the same database container; with the database already running, use `make -o db test`. Backend tests ignore app settings in `.env` (e82979a). An earlier version of this file blamed two settings for 7 failing tests; only `COUNCIL_ALLOW_LOCAL_PROVIDERS` caused them.
+On `docllm-beta`: 923 backend, 22 sync and 203 frontend tests and `make lint` pass (2026-11-30), locally and on GitHub; run the docLM script tests separately (386 ran, 1 skipped). On `docllm-feature`: 867, 22 and 203, and it has no CI workflow files. `make test` runs `docker compose up -d db` and the Compose project name is fixed, so from a second checkout it acts on the same database container; with the database already running, use `make -o db test`. Backend tests ignore app settings in `.env` (e82979a). An earlier version of this file blamed two settings for 7 failing tests; only `COUNCIL_ALLOW_LOCAL_PROVIDERS` caused them.
 
 ## About the data
 
