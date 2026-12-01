@@ -20,7 +20,7 @@ question gets that 503. Then a workspace **owner must switch on hosted answers**
 workspace (below). In Docker the directory must also be mounted into the `api` container; the
 Compose file does not do this yet.
 
-**Migrations `0013` to `0016` run when the API next starts** (like all migrations here). They add
+**Migrations `0014` to `0017` run when the API next starts** (like all migrations here). They add
 the tables `rag_files`, `rag_chunks` and `rag_usage`, a trigger on `files`, and the column
 `workspaces.rag_hosted_answers`. None adds an enum value; each was downgraded and upgraded again
 on a test database. Back up first as usual ([RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md)).
@@ -56,26 +56,23 @@ Embedding is always local. This switch covers "Ask workspace" only, not the coun
   per-question or daily money cap.
 - 10 questions per user per minute (in memory, per API process), as before.
 
-### Rebasing the migrations
+### Migration ids
 
 | File | `revision` | `down_revision` | What it adds |
 |---|---|---|---|
-| `0013_rag.py` | `0013` | `0012` | `rag_files`, `rag_chunks`, trigger on `files` |
-| `0014_rag_usage.py` | `0014` | `0013` | `rag_usage` |
-| `0015_rag_truncated.py` | `0015` | `0014` | `rag_files.truncated` |
-| `0016_rag_hosted_optin.py` | `0016` | `0015` | `workspaces.rag_hosted_answers` |
+| `0014_rag.py` | `0014` | `0013` | `rag_files`, `rag_chunks`, trigger on `files` |
+| `0015_rag_usage.py` | `0015` | `0014` | `rag_usage` |
+| `0016_rag_truncated.py` | `0016` | `0015` | `rag_files.truncated` |
+| `0017_rag_hosted_optin.py` | `0017` | `0016` | `workspaces.rag_hosted_answers` |
 
-**Collision:** branch `deploy-vm` (at `dc84e4f`) has `0013_fix_consents.py` with `revision =
-"0013"`, `down_revision = "0012"` (it creates `fix_consents`). `origin/main` and the other
-branches have nothing above `0012`. Nothing is renumbered yet.
+They follow `0013_fix_consents.py` (from PR #27), and `0017` is the only head.
+`tests/test_migration_chain.py` fails on a duplicate id, a branch or a second head.
 
-The four are one chain with a single link to the outside: the first one's `down_revision`.
-If `deploy-vm` lands first, give these four new ids (for example `0014` to `0017`), point the
-first at `deploy-vm`'s id, and rename the files and `Revision ID:` headers to match. Only these
-four files and this table name the ids; no application code does. `tests/test_migration_chain.py`
-fails on a duplicate id, a branch or a second head. A database that already ran one side's
-`0013` records only the id, so check any such database before upgrading it: Alembic would
-treat the other `0013` as applied.
+These were `0013` to `0016` before this branch was rebased onto PR #27. **A database that ran
+the old ids cannot be upgraded safely:** it records only an id, so one stamped `0013` to `0016`
+by the old files would be read as being at a different point, and `fix_consents` or a RAG table
+would be skipped or created twice. Check any such database by its tables, not its id. (No such
+database is known: the old files were run on throwaway test databases.)
 
 ## Who can see what
 
