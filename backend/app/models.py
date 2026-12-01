@@ -88,6 +88,8 @@ class Workspace(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     name: Mapped[str] = mapped_column(Text)
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    #: may workspace text be sent to a hosted model for "Ask workspace"? Owner's choice.
+    rag_hosted_answers: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = _created_at()
 
 

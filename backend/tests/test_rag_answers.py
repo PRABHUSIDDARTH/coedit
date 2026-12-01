@@ -93,6 +93,13 @@ async def with_key(client) -> None:
     assert resp.status_code in (200, 201, 204), resp.text
 
 
+async def allow_hosted(owner, workspace_id: str) -> None:
+    resp = await owner.patch(
+        f"/api/workspaces/{workspace_id}/rag-settings", json={"hosted_answers": True}
+    )
+    assert resp.status_code == 200, resp.text
+
+
 async def ask(client, workspace_id: str, question: str, **extra):
     return await client.post(
         f"/api/workspaces/{workspace_id}/ask", json={"question": question, **extra}
@@ -103,6 +110,7 @@ async def ask(client, workspace_id: str, question: str, **extra):
 async def team(world: World, model) -> World:
     await with_key(world.owner)
     await with_key(world.viewer)
+    await allow_hosted(world.owner, world.workspace_id)
     await new_file(
         world.owner,
         world.workspace_id,
@@ -154,6 +162,7 @@ async def test_unrelated_questions_are_refused_without_calling_a_model(
 
 async def test_empty_workspace_is_refused(world: World, model: Scripted) -> None:
     await with_key(world.owner)
+    await allow_hosted(world.owner, world.workspace_id)
     body = (await ask(world.owner, world.workspace_id, "launch date")).json()
     assert (body["found"], body["reason"]) == (False, "weak_evidence")
     assert model.calls == []
@@ -222,6 +231,7 @@ async def test_injected_text_stays_data_and_obeying_it_gets_nothing_through(
     world: World, model: Scripted, case: dict
 ) -> None:
     await with_key(world.owner)
+    await allow_hosted(world.owner, world.workspace_id)
     honest = "Falcon launch code review is on Friday."
     payload = case["payload"]
     name, state, kind = "Notes on Falcon", doc_state(f"{honest}\n{payload}"), "doc"
@@ -285,6 +295,7 @@ async def test_api_and_prompt_leak_count_is_zero(model: Scripted) -> None:
     for world, word in zip(teams, words, strict=True):
         for client in (world.owner, world.viewer, world.outsider):
             await with_key(client)
+        await allow_hosted(world.owner, world.workspace_id)
         await new_file(
             world.owner,
             world.workspace_id,

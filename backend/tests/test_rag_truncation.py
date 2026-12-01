@@ -13,7 +13,14 @@ from app.models import RagChunk, RagFile
 from app.rag import chunk
 from tests.conftest import World, make_world
 from tests.rag_helpers import doc_state, new_file, set_state
-from tests.test_rag_answers import Scripted, ask, model, team, with_key  # noqa: F401
+from tests.test_rag_answers import (  # noqa: F401
+    Scripted,
+    allow_hosted,
+    ask,
+    model,
+    team,
+    with_key,
+)
 
 
 def long_doc(paragraphs: int, tail: str = "") -> bytes:
@@ -82,6 +89,7 @@ async def test_only_readable_live_files_are_noted(
 ) -> None:
     other = await make_world()
     await with_key(other.owner)
+    await allow_hosted(other.owner, other.workspace_id)
     await new_file(other.owner, other.workspace_id, "Their huge file", long_doc(5))
     await ask(other.owner, other.workspace_id, "Falcon launch date")
     gone = await new_file(team.owner, team.workspace_id, "Gone", long_doc(5))

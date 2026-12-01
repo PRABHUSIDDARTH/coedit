@@ -19,6 +19,7 @@ MUTATING: list[tuple[str, str, dict | None, str]] = [
         "owner",
     ),
     ("PATCH", "/api/workspaces/{workspace_id}/members/{user_id}", {"role": "editor"}, "owner"),
+    ("PATCH", "/api/workspaces/{workspace_id}/rag-settings", {"hosted_answers": True}, "owner"),
     ("DELETE", "/api/workspaces/{workspace_id}/members/{user_id}", None, "owner"),
     (
         "PUT",

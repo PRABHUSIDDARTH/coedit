@@ -8,7 +8,8 @@ from functools import lru_cache
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StrictBool, StringConstraints
+from sqlalchemy import select
 
 from app.config import get_settings
 from app.council import pipeline
@@ -16,7 +17,7 @@ from app.council.adapters import AdapterFactory, get_adapter_factory, provider_m
 from app.council.adapters.base import LLMAdapter
 from app.council.prices import UnknownModelPrice
 from app.deps import CurrentUser, DbSession, require_role
-from app.models import Provider, Role
+from app.models import Provider, Role, Workspace
 from app.rag import answer as rag
 from app.rag import usage
 from app.rag.embed import Embedder
@@ -30,6 +31,7 @@ from app.routers.council import (
     _validated_seats,
     get_seat_factory,
 )
+from app.routers.workspaces import WorkspaceOut, workspace_out
 
 router = APIRouter(prefix="/api", tags=["rag"])
 log = logging.getLogger(__name__)
@@ -141,6 +143,34 @@ async def _adapter(
     )
 
 
+class RagSettingsIn(BaseModel):
+    hosted_answers: StrictBool
+
+
+@router.patch("/workspaces/{workspace_id}/rag-settings", response_model=WorkspaceOut)
+async def set_rag_settings(
+    workspace_id: uuid.UUID, body: RagSettingsIn, user: CurrentUser, db: DbSession
+) -> WorkspaceOut:
+    role = await require_role(db, user, workspace_id, Role.owner)
+    workspace = await db.get_one(Workspace, workspace_id)
+    workspace.rag_hosted_answers = body.hosted_answers
+    await db.commit()
+    return workspace_out(workspace, role)
+
+
+async def _require_hosted_allowed(db: DbSession, workspace_id: uuid.UUID) -> None:
+    """Read from the database each time: the owner may change it while a question runs."""
+    allowed = await db.scalar(
+        select(Workspace.rag_hosted_answers).where(Workspace.id == workspace_id)
+    )
+    if not allowed:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Answers from a hosted model are off for this workspace. A workspace owner can "
+            "turn them on in Settings.",
+        )
+
+
 @router.post("/workspaces/{workspace_id}/ask", response_model=AskOut)
 async def ask(
     workspace_id: uuid.UUID,
@@ -165,6 +195,8 @@ async def ask(
             status.HTTP_503_SERVICE_UNAVAILABLE, "Workspace search is not configured."
         )
     provider, adapter, demo = await _adapter(db, user, workspace_id, body, factory, seat_factory)
+    if not demo:  # a demo answer is made here and sends nothing out
+        await _require_hosted_allowed(db, workspace_id)
     try:
         price = pipeline.seat_price(adapter)  # as in the council: no price, no call
     except UnknownModelPrice:
@@ -187,6 +219,8 @@ async def ask(
     hits = await retrieve(db, user_id, workspace_id, body.question, vector, embedder, rag.TOP_K)
     if rag.weak_evidence(hits, embedder.min_similarity):
         return await _with_notes(db, user_id, workspace_id, _refusal("weak_evidence"))
+    if not demo:  # again, just before anything is sent: indexing can take a while
+        await _require_hosted_allowed(db, workspace_id)
     await db.commit()  # no transaction is held while the model works
 
     try:
@@ -217,6 +251,8 @@ async def ask(
     # Access may have changed while the model worked. The answer may draw on any source it
     # was sent, so all of them must still be readable, not only the cited ones.
     await require_role(db, user, workspace_id, Role.viewer)
+    if not demo:
+        await _require_hosted_allowed(db, workspace_id)
     if not await all_readable(db, user_id, workspace_id, [h.chunk_id for h in hits]):
         return await _with_notes(db, user_id, workspace_id, _refusal("access_changed"))
     parsed = rag.parse_reply(completion.text, hits)

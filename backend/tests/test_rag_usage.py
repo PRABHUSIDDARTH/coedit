@@ -15,7 +15,7 @@ from app.council.adapters.base import ProviderError
 from app.db import SessionLocal
 from app.models import RagUsage
 from tests.conftest import World
-from tests.test_rag_answers import Scripted, ask, model, team  # noqa: F401
+from tests.test_rag_answers import Scripted, allow_hosted, ask, model, team  # noqa: F401
 
 
 async def rows(user_id: str) -> list[RagUsage]:
@@ -94,10 +94,8 @@ async def test_the_cap_is_per_user_across_workspaces(team: World, model: Scripte
     cap(1)
     other = await team.owner.post("/api/workspaces", json={"name": "Second"})
     assert (await ask(team.owner, team.workspace_id, "Falcon launch date")).status_code == 200
-    assert (await ask(team.owner, other.json()["id"], "Falcon launch date")).status_code in (
-        409,
-        429,
-    )
+    await allow_hosted(team.owner, other.json()["id"])
+    assert (await ask(team.owner, other.json()["id"], "Falcon launch date")).status_code == 429
     assert len(await rows(team.users["owner"]["id"])) == 1
     assert (await ask(team.viewer, team.workspace_id, "Falcon launch date")).status_code == 200
 
