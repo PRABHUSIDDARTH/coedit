@@ -15,6 +15,7 @@ from pathlib import Path
 import asyncpg
 import pytest
 
+from app.config import get_settings
 from app.council import prompts
 from app.council.adapters import get_adapter_factory
 from app.council.adapters.base import Completion, ProviderError
@@ -430,3 +431,10 @@ async def test_a_file_deleted_while_it_is_being_indexed_does_not_break_the_quest
     assert resp.status_code == 200, resp.text
     assert resp.json()["found"] and "April" not in resp.text
     assert all("April" not in user for _, user in model.calls)
+
+
+async def test_the_config_says_whether_workspace_search_is_on(world: World, monkeypatch) -> None:
+    """The panel is shown only when it is."""
+    assert (await world.viewer.get("/api/council/config")).json()["rag_available"] is False
+    monkeypatch.setattr(get_settings(), "rag_embed_dir", "/somewhere/model")
+    assert (await world.viewer.get("/api/council/config")).json()["rag_available"] is True

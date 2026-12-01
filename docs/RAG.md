@@ -11,8 +11,10 @@ python3 scripts/rag/fetch_embedding_model.py ~/coedit-rag-models/all-MiniLM-L6-v
 # then set RAG_EMBED_DIR to that directory for the API
 ```
 
-Without `RAG_EMBED_DIR`, or with files whose hashes differ, `/ask` answers 503. The panel is
-still shown and displays that error. In Docker the directory must also be mounted into the
+Without `RAG_EMBED_DIR` the "Ask workspace" button is hidden and `/ask` answers 503. If the
+setting points at missing files or files whose hashes differ, the button is shown and every
+question gets that 503. The panel is on every signed-in page and starts on your **first**
+workspace, not the one you are viewing: pick another in its list. In Docker the directory must also be mounted into the
 `api` container; the Compose file does not do this yet.
 
 **Migration `0013` runs when the API next starts** (like all migrations here). It creates two
@@ -31,6 +33,8 @@ workspace you are not a member of.
   The workspace that counts is the file's, not the copy on the chunk.
 - The route also requires membership (404 otherwise), and checks it and every chunk sent to the
   model **again after the model replies**. If anything changed, nothing from the reply is shown.
+  Re-indexing gives chunks new ids, so a refusal (`access_changed`) can also happen when another
+  question re-indexes an edited file while yours is being answered, with no change of access.
 - A database trigger removes a file's chunks when it is soft-deleted; a hard delete cascades.
 - The panel keeps its history in memory only. Answers already on screen stay there after access
   is removed, until the page is left or the next question is refused with an error.
@@ -62,7 +66,8 @@ measured beyond a few dozen chunks.
 The caller's own saved provider key is used, through the council's adapters; docLM is not used.
 Without a key the request is refused: canned "demo" seats answer only with `COUNCIL_FAKE=1`, and
 are labelled. Owners may name an OpenAI-compatible seat in the API (`seat`); the panel cannot.
-10 questions per user per minute. **No token or cost cap applies and spend is not recorded**: each
+10 questions per user per minute. **Unlike the council, a model with no listed price is not refused, no token
+or cost cap applies and spend is not recorded**: each
 question is one call with at most 6 chunks and 700 output tokens.
 
 Two kinds of refusal come before and after the model:
@@ -134,6 +139,8 @@ How to read it:
 - **The threshold is badly calibrated: it refuses about one answerable question in four**, though
   retrieval had the right chunk in the top 6 for all of them. The calibration set was too small.
   It has not been retuned, because tuning on these questions would make them useless as a test.
+  A possible cause, not tested: the gate looks only at the best cosine similarity and ignores the
+  full-text score retrieval already computes.
   Next step: a larger calibration set, then a **new** frozen test set.
 - The threshold alone let 6 of 18 near-topic unanswerable questions through. Refusing those
   depends on the model, which was not measured.

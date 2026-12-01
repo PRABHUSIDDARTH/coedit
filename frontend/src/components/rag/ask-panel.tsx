@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useCouncilConfig } from "@/api/council";
 import { askWorkspace, MAX_QUESTION, type AskResult } from "@/api/rag";
 import { useWorkspaces } from "@/api/workspaces";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ interface Turn {
  * not outlive the page for another account or after access is removed.
  */
 export function AskPanel() {
+  const config = useCouncilConfig();
   const workspaces = useWorkspaces();
   const [chosen, setChosen] = useState("");
   const [question, setQuestion] = useState("");
@@ -26,7 +28,7 @@ export function AskPanel() {
   const [busy, setBusy] = useState(false);
   const list = workspaces.data ?? [];
   const workspaceId = list.some((w) => w.id === chosen) ? chosen : (list[0]?.id ?? "");
-  if (!workspaceId) return null;
+  if (!config.data?.rag_available || !workspaceId) return null;
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
