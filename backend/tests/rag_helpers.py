@@ -20,6 +20,9 @@ class FakeEmbedder:
     min_similarity = 0.2
     _DIM = 256
 
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed([text])[0]
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         out = []
         for text in texts:

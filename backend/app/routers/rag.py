@@ -206,7 +206,7 @@ async def ask(
             "COUNCIL_PRICES or choose another provider.",
         ) from None
     await refresh_workspace(db, workspace_id, embedder)
-    (vector,) = await asyncio.to_thread(embedder.embed, [body.question])
+    vector = await asyncio.to_thread(embedder.embed_query, body.question)
     hits = await retrieve(db, user_id, workspace_id, body.question, vector, embedder, rag.TOP_K)
     if rag.weak_evidence(hits, embedder.min_similarity):
         return await _with_notes(db, user_id, workspace_id, _refusal("weak_evidence"))

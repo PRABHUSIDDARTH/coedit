@@ -10,5 +10,9 @@ class Embedder(Protocol):
     min_similarity: float
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        """One L2-normalised vector per text. CPU-bound and blocking: call it in a thread."""
+        """One L2-normalised vector per passage. CPU-bound and blocking: call it in a thread."""
+        ...
+
+    def embed_query(self, text: str) -> list[float]:
+        """The vector of a question: some models want it prefixed with an instruction."""
         ...

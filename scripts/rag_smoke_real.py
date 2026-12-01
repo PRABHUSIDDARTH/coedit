@@ -288,7 +288,7 @@ def gate_scores(embedder) -> list[float]:
     vectors = embedder.embed(texts)
     return [
         max(sum(a * b for a, b in zip(q, v, strict=True)) for v in vectors)
-        for q in embedder.embed([case["q"] for case in CASES])
+        for q in (embedder.embed_query(case["q"]) for case in CASES)
     ]
 
 
