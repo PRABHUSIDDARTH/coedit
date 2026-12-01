@@ -4,11 +4,17 @@
 
 **Back up the database before starting the API from this code: migrations `0010` and `0011` are one-way.**
 
-Run every command from the repository root, on the `main` branch. Follow the order: **the database backup comes before anything that starts the API.**
+Run every command from the repository root, on an up-to-date `main`. A local `main` from before the merge stops at migration `0009` and must be updated first:
+
+```bash
+git fetch origin && git switch main && git merge --ff-only origin/main
+```
+
+Follow the order: **the database backup comes before anything that starts the API.**
 
 ## 0. Why the order matters
 
-The `api` container runs `alembic upgrade head` **every time it starts**. This branch adds migrations `0010`, `0011` and `0012`. The first two add values to PostgreSQL enum types, and **PostgreSQL cannot remove enum values**, so they cannot be fully undone: the only way back is to restore a backup. (`0012` only adds three columns and can be downgraded on its own; that does not undo the other two.)
+The `api` container runs `alembic upgrade head` **every time it starts**. The code on `main` includes migrations `0010`, `0011` and `0012`. The first two add values to PostgreSQL enum types, and **PostgreSQL cannot remove enum values**, so they cannot be fully undone: the only way back is to restore a backup. (`0012` only adds three columns and can be downgraded on its own; that does not undo the other two.)
 
 Until step 2 is finished, do **not** run `docker compose up`, `docker compose up -d api`, `make up`, `make dev`, `make migrate` or `make seed`. (`make db` is safe: it starts only the database. `make test` is safe too: it uses its own test databases.)
 
@@ -82,7 +88,11 @@ Read this now. Keep a copy of this page: the older code does not contain it.
 
    This deletes everything written since the backup.
 
-3. Rebuild the old code: `docker compose up --build -d`. Return to this branch only when you want to migrate again: `git switch main`.
+3. Rebuild the old code: `docker compose up --build -d`. Return to `main` only when you want to migrate again. A local `main` from before the merge stops at migration `0009` and must be updated first:
+
+   ```bash
+   git fetch origin && git switch main && git merge --ff-only origin/main
+   ```
 
 Never run `docker compose down -v` on this project: it deletes the volumes with your data.
 
