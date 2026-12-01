@@ -144,9 +144,9 @@ The weights and training data are not in this repository. By default the server 
 
 ## Ask the workspace (MVP, no real model tested)
 
-A chat panel answers questions from a workspace's documents, sheets and comments with citations, or says "not found in this workspace". Retrieval only reads files the asking user can read, enforced in the SQL query. It is off unless `RAG_EMBED_DIR` points at the local CPU embedding model, and answers from a hosted model are **off for each workspace until its owner turns them on**. There is a daily question cap per user. It has been tested with scripted and fake models only, and **its refusal threshold currently refuses about half of answerable eval questions**. Setup, limits, eval numbers and what was not tested: [docs/RAG.md](docs/RAG.md).
+A chat panel answers questions from a workspace's documents, sheets and comments with citations, or says "not found in this workspace". Retrieval only reads files the asking user can read, enforced in the SQL query. It is off unless `RAG_EMBED_DIR` points at the local CPU embedding model, and answers from a hosted model are **off for each workspace until its owner turns them on**. There is a daily question cap per user. The model decides whether the retrieved text answers a question, and may abstain; **this has only been tested with scripted and fake models**. Setup, limits, eval numbers and what was not tested: [docs/RAG.md](docs/RAG.md).
 
-- New direct dependencies: `pycrdt`, `onnxruntime`, `tokenizers`, `numpy`. The model weights (all-MiniLM-L6-v2, Apache-2.0; see the training-data note in docs/RAG.md) are downloaded separately and not committed.
+- New direct dependencies: `pycrdt`, `onnxruntime`, `tokenizers`, `numpy`. The model weights (bge-small-en-v1.5, MIT per its model card; see docs/RAG.md) are downloaded separately and not committed.
 
 ## Honest status
 

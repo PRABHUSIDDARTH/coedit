@@ -7,9 +7,12 @@ run with it** (see [What was not tested](#what-was-not-tested)).
 ## Turning it on
 
 ```bash
-python3 scripts/rag/fetch_embedding_model.py ~/coedit-rag-models/all-MiniLM-L6-v2
+python3 scripts/rag/fetch_embedding_model.py ~/coedit-rag-models/bge-small-en-v1.5
 # then set RAG_EMBED_DIR to that directory for the API
 ```
+
+The model changed from `all-MiniLM-L6-v2` to `bge-small-en-v1.5`: a directory with the old files
+fails the hash check (503). Files are re-indexed with the new model at their next question.
 
 Without `RAG_EMBED_DIR` the "Ask workspace" button is hidden and `/ask` answers 503. If the
 setting points at missing files or files whose hashes differ, the button is shown and every
@@ -35,13 +38,16 @@ Embedding is always local. This switch covers "Ask workspace" only, not the coun
 ## Cost control
 
 - **Daily cap:** `RAG_DAILY_QUESTIONS` per user (default 50, at least 1), across workspaces, per
-  UTC day. A question counts once the server accepts it for processing, **including** one then
-  refused for weak evidence or whose model call fails. Requests refused for setup reasons (no
-  key, hosted answers off, no price, search not configured, per-minute limit) do not count.
-  Concurrent questions cannot pass the cap together (a per-user database lock).
+  UTC day. **Only a question that reaches a model counts**, including one the model abstains on,
+  whose reply is refused, or whose call fails. A refusal before any model call (weak evidence, no
+  key, hosted answers off, also when switched off while indexing, no price, search not
+  configured, per-minute limit) does not count. A user at the cap still gets weak-evidence
+  refusals, and 429 for a question that would reach a model. Indexing and retrieval therefore
+  run before the cap is checked; only the per-minute limit bounds them. Concurrent questions
+  cannot pass the cap together (a per-user database lock).
 - **Output:** `RAG_MAX_OUTPUT_TOKENS` (default 700, 100 to 2000) is passed to the provider. It
   relies on the provider honouring it.
-- **Usage:** one `rag_usage` row per counted question: user, workspace, provider, model, tokens,
+- **Usage:** one `rag_usage` row per question that reached a model: user, workspace, provider, model, tokens,
   cost, and the safe error text if the call failed. **No question or answer text.** Cost uses the
   council's price table, and as in the council **a model without a price is not called**. Council
   spend is stored per council run (`council_steps`), whose rows need a run and a one-way enum,
@@ -124,12 +130,17 @@ Without a key the request is refused: canned "demo" seats answer only with `COUN
 are labelled. Owners may name an OpenAI-compatible seat in the API (`seat`); the panel cannot.
 Each question is at most one call with at most 6 chunks.
 
-Two kinds of refusal come before and after the model:
-1. If no retrieved chunk reaches cosine similarity **0.43**, no model is called. **This refuses
-   many answerable questions** (see [Eval](#eval)).
-2. The reply is refused unless it is JSON that cites sources it was given, with quotes found in
-   them (case and spacing ignored, 8 characters or the whole chunk), and has no link that the
-   cited chunks lack.
+**The model decides whether the retrieved text answers the question.** Three things can refuse:
+1. **A low floor, before any model call:** if none of the 6 retrieved chunks reaches cosine
+   similarity **0.52** (a value that only means something for this embedding model), nothing is
+   sent. It is meant to skip clearly irrelevant retrieval, not to judge answerability.
+2. **The model abstains:** the system prompt says the sources may well not answer the question,
+   that deciding is its job, and to reply `{"found": false}` if they are merely on the topic,
+   cover only part of it, or would need a guess. **How often a real model does so has not been
+   measured.**
+3. **The citation check, still mandatory:** the reply is refused unless it is JSON that cites
+   sources it was given, with quotes found in them (case and spacing ignored, 8 characters or
+   the whole chunk), and has no link that the cited chunks lack.
 
 ### Untrusted text (OWASP LLM01 prompt injection, LLM08 vector and embedding weaknesses)
 
@@ -149,15 +160,20 @@ check looks for common URL prefixes, not bare domain names.
 
 ## Embedding model and licences
 
-`sentence-transformers/all-MiniLM-L6-v2`, revision `1110a243`, ONNX file, CPU only, 384
-dimensions, inputs cut at 256 word pieces. English.
+**In use: `BAAI/bge-small-en-v1.5`**, revision `5c38ec7c`, ONNX file, CPU only, 384 dimensions,
+CLS-token pooling, 512 tokens, and the card's instruction added to questions only. English.
 
-- **Licence: Apache-2.0**, as declared in the model card's metadata at that revision. The
-  repository has no separate LICENSE file.
-- **Training data:** the card lists several datasets, MS MARCO among them. Microsoft's MS MARCO
-  page says those datasets are "intended for non-commercial research purposes only". That is a
-  term on the data, not a licence term on the published weights; **get advice before commercial
-  use**. The other listed datasets' terms were not checked.
+- **Licence: MIT**, by the repository's licence tag and the card, which says "The released
+  models can be used for commercial purposes free of charge." The model repository has no
+  LICENSE file; the card links to the FlagEmbedding project's MIT licence.
+- **Training data:** the card links to a released BGE training dataset and does not list its
+  sources here. **Its terms were not checked.**
+
+**Compared and not used: `sentence-transformers/all-MiniLM-L6-v2`** (`1110a243`), Apache-2.0 by
+its card's metadata, no LICENSE file. Its card lists MS MARCO among the training data, which
+Microsoft's page limits to non-commercial research. The app does not load it; its settings
+remain in `onnx_embedder.py` so that the comparison can be rerun.
+
 - The weights are not in the repository. The fetch script and the loader check pinned SHA-256
   hashes.
 - New direct dependencies: `pycrdt` (MIT; reads the Yjs state), `onnxruntime` (MIT),
@@ -165,85 +181,65 @@ dimensions, inputs cut at 256 word pieces. English.
 
 ## Eval
 
-`backend/rag_eval/`. The rules for choosing the refuse/answer threshold are in
-[PROTOCOL.md](../backend/rag_eval/PROTOCOL.md), committed before any new question was written.
-**Criterion:** fewest wrongly refused answerable questions, subject to refusing at least 85% of
-unanswerable ones. Order of commits: protocol, eval questions with their hash, calibration set,
-calibration result, freeze (`FROZEN.sha256`), one run. Everything is synthetic and **written by
-the same author as the code**; no question repeats one from the first eval (checked).
+`backend/rag_eval/`. Everything is synthetic and **written by the same author as the code**.
+This is eval 3, of the design above. [PROTOCOL.md](../backend/rag_eval/PROTOCOL.md) was
+committed before any new question. Order of commits: protocol, eval questions with their hash,
+comparison and floor on calibration, freeze (`FROZEN.sha256`), one run. No question repeats one
+from eval 1, eval 2 or the calibration set (checked). Deviations:
+[DEVIATIONS.md](../backend/rag_eval/DEVIATIONS.md).
 
-### Calibration: 153 questions (87 answerable, 66 unanswerable), 6 workspaces, 35 chunks
+### Floor and model, on the calibration set only (153 questions: 87 answerable, 66 not)
 
-Four rule families: **A** cosine only; **B** cosine plus weighted `ts_rank_cd`; **C** cosine
-plus weighted word coverage; **D** cosine or coverage. Each workspace held out in turn:
+**Criterion, written first:** the highest floor that wrongly refuses at most 5% of answerable
+questions (4 of 87). Better model: fewer unanswerable questions reach the model; a tie keeps the
+current one.
 
-| Held out | Wrongly refused answerable | Unanswerable refused |
+| | all-MiniLM-L6-v2 | **bge-small-en-v1.5** |
 |---|---|---|
-| **A** | 51/87 | **56/66 (84.8%)** |
-| B | 46/87 | 53/66 (80.3%) |
-| C | 50/87 | 53/66 (80.3%) |
-| D | 52/87 | 55/66 (83.3%) |
+| Floor | 0.19 | **0.52** |
+| Answerable wrongly refused | 4/87 | 4/87 |
+| **Unanswerable reaching the model** | 44/66 | **36/66** |
+| Wrong refusals, floor chosen with each workspace held out | 4/87 | 4/87 |
+| recall@1 / MRR (reported, used for no choice) | 71/87, 0.897 | 70/87, 0.890 |
 
-**No family reached 85% held out**, so the protocol's fallback applied: the most unanswerable
-refused. That is **cosine only, threshold 0.43** (fitted on all: 52/87 wrong, 57/66 refused).
-**The full-text score does not take part in the gate.** B had fewer wrong refusals but also
-refused fewer unanswerable questions, so the two rows are not like for like; fitted on all data
-(optimistic), B's fewest wrong refusals were 42 against A's 47 at 80% refusal, and equal (52) at
-85%. These data do not show a useful gain from it.
+bge is kept. The difference is 8 questions of 66, and it was slightly behind on the two
+retrieval figures. The calibration workspaces have only 5 or 6 chunks.
 
-The cost of refusing more, family A fitted on all calibration questions:
+### Eval run (once): 132 questions, 3 new workspaces of 32 chunks each
 
-| Unanswerable refused at least | 60% | 70% | 80% | 85% | 90% | 95% |
-|---|---|---|---|---|---|---|
-| Fewest answerable wrongly refused, of 87 | 27 | 37 | 47 | 52 | 56 | 60 |
-
-### Eval run (once): 103 questions, 4 other workspaces, 35 chunks (10, 9, 8, 8)
-
-| Through `/ask`, rule 0.43, **scripted answerer, not a model** | Result | 95% interval |
+| Through `/ask`, floor 0.52, **scripted answerer that never abstains** | Result | 95% interval |
 |---|---|---|
-| **Answerable wrongly refused** | **31/63 (49%)** | 37 to 61% |
-| Unanswerable refused, all (target was 85%) | **32/40 (80%)** | 65 to 90% |
-| near the topics | 16/24 (67%) | 47 to 82% |
-| unrelated | 16/16 (100%) | 81 to 100% |
-| Citation accuracy, of 32 answered | 27/32 (84%) | 68 to 93% |
-| Leaks | 0 in 412 retrieval checks | |
+| **Answerable wrongly refused** (below floor 0, citation check 0) | **0/84** | 0 to 4.4% |
+| **Unanswerable that reach the model**, all | **30/48 (62%)** | 48 to 75% |
+| near the topics | **27/30 (90%)** | 74 to 97% |
+| unrelated | 3/18 (17%) | 6 to 39% |
+| Answerable sent with the right chunk | 82/84 (98%) | 92 to 99% |
+| Citation accuracy of the script, of 84 answered | 61/84 (73%) | 62 to 81% |
+| Leaks | 0 in 396 retrieval checks | |
 
-| Retrieval (n=63) | Result | Picking at random |
-|---|---|---|
-| recall@1 | 49/63 (78%) | 12% |
-| recall@3 | 60/63 (95%) | 35% |
-| recall@6 | 63/63 (100%) | 69% |
-| MRR@20 | 0.858 | |
-
-**A deviation not listed in PROTOCOL.md** (which still says "None yet" and is now a frozen
-file): its second secondary measure, all eval documents in one workspace, was added after the
-protocol's first commit, in `ca59000` together with the eval questions. That was before any
-calibration, and it was used for no decision.
-
-**Comparisons declared before calibration, used for no choice** (gate only):
-
-| Same 103 questions | Answerable wrongly refused | Unanswerable refused |
-|---|---|---|
-| Chosen rule, cosine 0.43 | 31/63 | 32/40 |
-| The first eval's rule, cosine 0.34 | 11/63 | 28/40 |
-| Cosine 0.43, all eval documents in one workspace (35 chunks) | 30/63 | 31/40 |
+| Retrieval (n=84) | Result | 95% interval | Picking at random |
+|---|---|---|---|
+| recall@1 | 72/84 (86%) | 77 to 92% | 3% |
+| recall@3 | 79/84 (94%) | 87 to 97% | 9% |
+| recall@6 | 82/84 (98%) | 92 to 99% | 19% |
+| recall@10 | 82/84 (98%) | 92 to 99% | 31% |
+| MRR@20 | 0.909 | | |
 
 How to read it:
-- **The gate as chosen is not good enough to use as it is.** It refuses about half of the
-  answerable questions, although retrieval had the right chunk in the top 6 for all of them, and
-  it still missed the 85% target on the eval set.
-- On these questions 0.34 refused 20 fewer answerable questions at the price of 4 more
-  unanswerable ones reaching the model. **The code was not changed after seeing this**: choosing
-  a threshold from the eval questions would spend them as a test. Changing the target (for
-  example, letting the model handle near-topic refusals, which is not measured) is a product
-  decision, to be followed by a new frozen set.
-- Neither similarity nor the full-text signals separate near-topic unanswerable questions from
-  answerable ones well here. Another signal (a cross-encoder reranker, or asking the model) is
-  untested.
-- The workspaces are tiny (about 6 chunks each in calibration, 8 to 10 in the eval), so recall
-  says little, and the threshold may behave differently on real workspaces. The one-workspace
-  comparison only reaches 35 chunks.
-- Intervals treat questions as independent; they share workspaces, so they are likely too narrow.
+- The floor refused no answerable question here and skipped 18 of 48 unanswerable ones: 15 of
+  the 18 unrelated ones and 3 of the 30 near ones.
+- **Refusing near-topic unanswerable questions now rests almost entirely on the model.** 27 of 30
+  reach it. A model that answers one and attaches a real quote passes the citation check (a test
+  records this): **the check cannot tell that a quote does not answer the question.** The script
+  never abstains, and the run does not record what it did with these. Until a real model has
+  been measured, nothing shows it will abstain.
+- The citation figure measures the script (it quotes the sentence nearest to the question), not
+  how a model would cite.
+- Each handbook page is its own file here (to give 30 or more chunks), so file names carry the
+  section and page, and chunks are short. Real documents may retrieve differently.
+- Nothing was retuned after the run. Intervals treat questions as independent; they share three
+  workspaces, so they are likely too narrow.
+- Eval 2's figures are for other questions and workspaces: do not compare them one to one.
 
 ```bash
 cd backend
@@ -251,6 +247,14 @@ uv run python -m rag_eval.run check   # data checks, no model
 ```
 
 `run` refuses to repeat while `results.json` exists.
+
+### Second eval (history, run on an earlier commit)
+
+In [rag_eval/v2/](../backend/rag_eval/v2/README.md): **run at `0a03b59`; it does not describe
+the current code.** The gate itself had to refuse 85% of unanswerable questions: cosine 0.43 with
+MiniLM (full-text signals did not earn a place). It wrongly refused **31/63** answerable
+questions and refused 32/40 unanswerable ones, on workspaces of 8 to 10 chunks. That is why the
+design changed.
 
 ### First eval (history, run on an earlier commit)
 
@@ -262,30 +266,38 @@ accuracy 33/35 (scripted), 0 leaks in 228 checks.
 ## Smoke test with a real model
 
 `scripts/rag_smoke_real.py` asks five fixed questions with your own key; its top lines say how
-to run it. **It has never been run**: tests cover its pass/fail rules, output, key handling and
-error handling with stand-ins, and that its questions pass the threshold, not its run against
-the app or a provider. With a gate this strict, test your own questions too.
+to run it. **It has never been run**: tests cover its pass/fail rules, output, key handling,
+error handling with stand-ins, and that its questions pass the floor, not its run against the
+app or a provider.
+
+**Network settings:** it removes every proxy, base-URL and endpoint variable, the provider
+families (`ANTHROPIC_*`, `OPENAI_*`, `AZURE_OPENAI_*`, `GOOGLE_*`, `GEMINI_*`, `AWS_*`,
+`CLOUD_ML_*`), CA-bundle overrides, `NETRC` and `SSLKEYLOGFILE`; switches proxies off; and
+refuses to start unless the real SDK client uses the provider's HTTPS address with no proxy.
+So it does not work where a proxy or a private certificate authority is required.
+`deploy/inference/smoke_test.py` (the proxy token) now accepts only a loopback `--url`.
+These cover those two scripts; the app server itself still follows its environment.
 
 ## Tests
 
 `backend/tests/test_rag_*.py` and `frontend/src/components/rag/*.test.ts`. The Yjs test states come from the JavaScript
 library (`sync/scripts/rag-fixtures.ts`). The tests of the real embedding model are skipped
-unless `RAG_TEST_EMBED_DIR` is set, **so CI does not run them**.
+unless `RAG_TEST_EMBED_DIR` (the bge directory) is set, **so CI does not run them**.
 
 ## What was not tested
 
-- **Any real language model:** answer quality, how often it replies in the required JSON, how
-  often it says "not found", whether it resists injection, and whether providers honour the
+- **Any real language model:** answer quality, how often it replies in the required JSON, **how
+  often it abstains on text that does not answer the question** (the design now depends on this),
+  whether it resists injection, and whether providers honour the
   output limit. `COUNCIL_FAKE` and scripts only. The smoke script has not been run.
 - Real provider keys or custom seats end to end.
-- In a browser: once, by hand-written script in headless Chrome with demo answers (not in CI),
+- In a browser (at an earlier commit; the panel has not changed since): once, by hand-written script in headless Chrome with demo answers (not in CI),
   17 checks passed: the panel follows the viewed workspace, its answers clear on removed
   membership and on a deleted file (about 9 s), and the settings switch for owner and viewer.
   **Not** checked: layout or overlap with editor controls, keyboard and screen reader use,
   other browsers, small screens, the truncation note, switching workspace from the sidebar.
-- Docker: the backend image was built with this branch's code and `app.main` and the embedder
-  module imported in it (Python 3.12.16). The Compose stack was not run, no model was loaded in a
-  container, and the web image was not built.
+- Docker: the backend image was last built and import-checked at an earlier commit; dependencies
+  have not changed since. The Compose stack was not run, and the web image was not built.
 - Large workspaces and files (truncation was tested with the limit lowered to 3), many users at
   once, non-English text, concurrent indexing of one file under load, a model call that times out.
 - The CI workflow has not run on this branch.
