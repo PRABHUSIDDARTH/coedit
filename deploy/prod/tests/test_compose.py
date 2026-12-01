@@ -47,7 +47,10 @@ def resolve(**extra: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["docker", "compose", "-f", str(COMPOSE), "--env-file", env.name, "config",
              "--format", "json"],
-            capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"},
+            capture_output=True,
+            text=True,
+            # HOME stays: Compose can be a plugin installed under it
+            env={k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_CONFIG") if k in os.environ},
         )
 
 
