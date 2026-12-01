@@ -4,11 +4,13 @@ to files the asking user can read (rag/retrieve.py)."""
 import asyncio
 import logging
 import uuid
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, StringConstraints
 
+from app.config import get_settings
 from app.council import pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
 from app.council.adapters.base import LLMAdapter
@@ -34,9 +36,25 @@ RATE_LIMIT = 10  # questions per user ...
 RATE_WINDOW_SECONDS = 60.0  # ... in this long; in memory, per API process
 
 
+@lru_cache(maxsize=1)
+def _load_embedder(directory: str) -> Embedder:
+    # imported here so the API starts without loading ONNX Runtime when search is off
+    from app.rag.onnx_embedder import OnnxEmbedder
+
+    return OnnxEmbedder(directory)
+
+
 def get_embedder() -> Embedder | None:
-    """FastAPI dependency (tests override it). None = search is not configured."""
-    return None
+    """FastAPI dependency (tests override it). None = search is not configured or the model
+    files are wrong. (A failure is not cached: fixing the directory needs no restart.)"""
+    directory = get_settings().rag_embed_dir.strip()
+    if not directory:
+        return None
+    try:
+        return _load_embedder(directory)
+    except Exception as exc:  # noqa: BLE001  (missing files, wrong hash, unreadable model)
+        log.error("rag: the embedding model could not be loaded: %s", type(exc).__name__)
+        return None
 
 
 class AskIn(BaseModel):
@@ -93,18 +111,12 @@ async def _adapter(
     for provider in wanted:
         mode = modes[provider]
         # without COUNCIL_FAKE, "demo" means "no key of yours": never an answer
-        if mode == "live" or (mode == "demo" and _fake_mode()):
+        if mode == "live" or (mode == "demo" and get_settings().council_fake):
             return provider.value, factory(keys)[provider], mode == "demo"
     raise HTTPException(
         status.HTTP_409_CONFLICT,
         "Add your own API key for this provider under Settings to ask questions.",
     )
-
-
-def _fake_mode() -> bool:
-    from app.config import get_settings
-
-    return get_settings().council_fake
 
 
 @router.post("/workspaces/{workspace_id}/ask", response_model=AskOut)

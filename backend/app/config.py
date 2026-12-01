@@ -158,6 +158,10 @@ class Settings(BaseSettings):
     # over this is refused whole.
     survey_contract_max_components: int = Field(default=30, ge=1, le=200)
 
+    # Directory with the embedding model for workspace search (docs/RAG.md; fetched by
+    # scripts/rag/fetch_embedding_model.py). Empty = workspace search is off.
+    rag_embed_dir: str = ""
+
     @model_validator(mode="after")
     def _database_url_from_parts(self) -> "Settings":
         if not self.database_url.strip():
