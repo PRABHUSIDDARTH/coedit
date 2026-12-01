@@ -1,0 +1,826 @@
+{
+ "note": "Synthetic workspaces and questions, written by the same author as the code. Each workspace has filler documents on neighbouring topics that answer none of the questions. Frozen: see FROZEN.sha256. Do not tune anything on these.",
+ "workspaces": [
+  {
+   "name": "Harbor sailing club",
+   "files": [
+    {
+     "name": "Safety handbook",
+     "kind": "doc",
+     "paragraphs": [
+      "Every person on the water wears a buoyancy aid, including experienced instructors in calm weather. Crew under sixteen wear a full lifejacket with a crotch strap instead.",
+      "The safety boat must be crewed by two people whenever more than four dinghies are out. One of the two holds a current powerboat certificate and the other carries the handheld radio.",
+      "Sailing is cancelled when the forecast gusts exceed twenty-five knots or when visibility drops below five hundred metres. The duty officer makes the call and posts it on the clubhouse board by eight in the morning.",
+      "If a boat capsizes and does not right within three minutes, the safety boat goes to it before any other task. Sailors stay with the hull and never try to swim for the shore.",
+      "Radio checks are made on channel seventy-two at the start of each session. Channel sixteen is reserved for real emergencies and is never used for club chatter.",
+      "Incidents and near misses are written up in the green logbook within a day, with the wind conditions, the boats involved and what was done."
+     ],
+     "comments": [
+      "Rowan asked that the cold water section mention drysuits before the October series.",
+      "The twenty-five knot limit was lowered from thirty after the spring gale."
+     ]
+    },
+    {
+     "name": "Membership guide",
+     "kind": "doc",
+     "paragraphs": [
+      "New adult members spend their first season on a probationary footing. During that time they may sail club boats only when an experienced member has signed them out.",
+      "Family membership covers two adults and any number of children living at the same address. Grandparents need their own membership even when they bring the children along.",
+      "Anyone may try three sessions as a visitor before joining. A visitor signs the day book and pays the day fee to the duty officer in cash or by card.",
+      "Members who move away can freeze their membership for up to two years and keep their place on the mooring list.",
+      "A member may bring a guest sailing no more than four times in a season. After that the guest is expected to join."
+     ]
+    },
+    {
+     "name": "Race committee notes",
+     "kind": "doc",
+     "paragraphs": [
+      "The Wednesday evening series runs from May to August with a first gun at six thirty. Races are shortened if the tide will leave less than a metre over the slipway by nine.",
+      "Handicaps are recalculated after every fourth race. A helm who wins two in a row has half a percent added until they finish outside the top three.",
+      "The autumn regatta trophy is a brass sextant donated by the Okafor family. It stays in the clubhouse cabinet and the winner's name is engraved on the base.",
+      "Protests must be lodged in writing within an hour of the boat coming ashore. The protest panel is three members who did not sail in that race.",
+      "This year the committee agreed to trial a separate start for single-handed boats, to be reviewed at the end of the season."
+     ]
+    },
+    {
+     "name": "Boatshed maintenance",
+     "kind": "doc",
+     "paragraphs": [
+      "Outboard engines are flushed with fresh water after every use on salt water. The fuel tap is closed and the engine is run until it stalls before it goes on the rack.",
+      "Sails are hung to dry in the loft and never folded wet. Torn sails go in the red bin with a tag naming the boat and the damage.",
+      "The slipway winch is inspected by an outside engineer each March. Nobody uses it while the yellow lockout tag is attached.",
+      "The workshop key is held by the bosun and a spare sits in the combination safe behind the galley. Power tools are used only by members on the workshop list.",
+      "Launching trolleys go back in numbered bays so that the early sailors can find theirs without moving others."
+     ],
+     "comments": [
+      "Priyanka has ordered two new trolley wheels; they arrive in a fortnight."
+     ]
+    },
+    {
+     "name": "Fleet and fees",
+     "kind": "sheet",
+     "rows": [
+      [
+       "Item",
+       "Detail",
+       "Amount"
+      ],
+      [
+       "Adult membership",
+       "per year",
+       "185"
+      ],
+      [
+       "Family membership",
+       "per year",
+       "310"
+      ],
+      [
+       "Junior membership",
+       "per year",
+       "60"
+      ],
+      [
+       "Student membership",
+       "per year",
+       "75"
+      ],
+      [
+       "Visitor day fee",
+       "per session",
+       "12"
+      ],
+      [
+       "Mooring swinging",
+       "per season",
+       "240"
+      ],
+      [
+       "Dinghy park space",
+       "per season",
+       "95"
+      ],
+      [
+       "Club Laser hire",
+       "per session",
+       "20"
+      ],
+      [
+       "Club Wayfarer hire",
+       "per session",
+       "28"
+      ],
+      [
+       "Locker rental",
+       "per year",
+       "25"
+      ],
+      [
+       "Late renewal charge",
+       "one off",
+       "15"
+      ],
+      [
+       "Powerboat course",
+       "per person",
+       "160"
+      ],
+      [
+       "Junior sailing week",
+       "per child",
+       "135"
+      ],
+      [
+       "Boat insurance excess",
+       "per claim",
+       "250"
+      ]
+     ]
+    },
+    {
+     "name": "Training programme",
+     "kind": "doc",
+     "paragraphs": [
+      "The beginner course runs over four weekends and ends with each learner sailing a triangle without an instructor aboard. Learners bring a change of clothes, shoes that can get wet and something warm to put on afterwards.",
+      "Improver sessions concentrate on gybing under control, coming alongside and picking up a mooring. Instructors set small buoys inside the harbour wall so that mistakes happen in sheltered water.",
+      "Assistant instructors shadow a qualified instructor for a full season before leading a group of their own. They keep a short diary of each session and talk it through at the end of the month.",
+      "Dinghy ratios are set by the chief instructor according to age and experience. A group that includes complete beginners is always smaller than a group of returning sailors.",
+      "Shore-based theory evenings in winter cover tides, right of way, reading a chart and basic first aid. They are open to members who are not enrolled on any course.",
+      "Course certificates are handed out at the clubhouse supper, and anyone who missed a weekend can make it up on the next course without paying twice.",
+      "Learners who are nervous about capsizing can practise it deliberately in the shallows on a warm afternoon, with an instructor standing beside the boat throughout."
+     ]
+    },
+    {
+     "name": "Social calendar",
+     "kind": "doc",
+     "paragraphs": [
+      "The season opens with a fitting-out supper in the clubhouse, where members bring a dish and the new fleet captains are introduced to anyone who has not met them.",
+      "A beach barbecue follows the midsummer pursuit race. Families bring their own chairs, and the club supplies the charcoal and the long tables from the boathouse.",
+      "The winter quiz raises money for the junior fleet. Teams of six are made up on the night so that newcomers are not left sitting on their own.",
+      "Photographs from the year are shown at the annual dinner. Send pictures to the newsletter editor before the end of October with the names of the people in them.",
+      "The clubhouse can be booked by members for private parties outside the sailing season, provided someone stays to clear up and lock the shutters.",
+      "A monthly walk along the sea wall keeps members in touch over the winter, finishing at whichever cafe in the village happens to be open.",
+      "Volunteers for the galley rota sign up on the sheet by the door. Each pair covers one Sunday and is given the previous pair's shopping notes."
+     ]
+    },
+    {
+     "name": "Environmental plan",
+     "kind": "doc",
+     "paragraphs": [
+      "Hulls are scrubbed only on the sealed wash-down pad, so that paint flakes and weed are caught in the settlement trap and not washed back into the estuary.",
+      "Members check boats and trailers for hitch-hiking species before moving them to another water. Sails, foils and bailers are rinsed and left to dry in the open.",
+      "Seals haul out on the western sandbank in autumn. Race courses are laid well clear of it, and nobody lands there to eat lunch or to retrieve a drifting mark.",
+      "Fuel is carried in approved cans and decanted over a drip tray. A spill kit hangs inside the boathouse door and is restocked after any use.",
+      "Single-use cups have been dropped from the galley. Members leave a mug on the hooks or borrow one of the spares and wash it before they go.",
+      "The club joins the village litter pick twice a year and weighs what it collects from the foreshore, mostly fishing line, bottle tops and fragments of foam."
+     ]
+    }
+   ],
+   "answerable": [
+    {
+     "q": "What wind speed stops sailing for the day?",
+     "file": "Safety handbook",
+     "gold": "gusts exceed twenty-five knots"
+    },
+    {
+     "q": "How many people need to be on the rescue boat when lots of dinghies are afloat?",
+     "file": "Safety handbook",
+     "gold": "crewed by two people"
+    },
+    {
+     "q": "Which radio channel do we use for the check at the start?",
+     "file": "Safety handbook",
+     "gold": "channel seventy-two"
+    },
+    {
+     "q": "What should a sailor do if their boat stays upside down?",
+     "file": "Safety handbook",
+     "gold": "stay with the hull"
+    },
+    {
+     "q": "What do children have to wear on the water?",
+     "file": "Safety handbook",
+     "gold": "Crew under sixteen"
+    },
+    {
+     "q": "Why was the gust limit changed?",
+     "file": "Safety handbook",
+     "gold": "lowered from thirty"
+    },
+    {
+     "q": "Are grandparents included in a family membership?",
+     "file": "Membership guide",
+     "gold": "Grandparents need their own membership"
+    },
+    {
+     "q": "How often can I take the same friend or other guests out each season?",
+     "file": "Membership guide",
+     "gold": "no more than four times"
+    },
+    {
+     "q": "Can I pause my membership if I relocate?",
+     "file": "Membership guide",
+     "gold": "freeze their membership"
+    },
+    {
+     "q": "When does the midweek evening racing start?",
+     "file": "Race committee notes",
+     "gold": "first gun at six thirty"
+    },
+    {
+     "q": "What is the prize for the autumn regatta?",
+     "file": "Race committee notes",
+     "gold": "brass sextant"
+    },
+    {
+     "q": "How long do I have to file a protest?",
+     "file": "Race committee notes",
+     "gold": "within an hour"
+    },
+    {
+     "q": "How should an outboard be put away after use at sea?",
+     "file": "Boatshed maintenance",
+     "gold": "flushed with fresh water"
+    },
+    {
+     "q": "Where is the spare workshop key kept?",
+     "file": "Boatshed maintenance",
+     "gold": "combination safe"
+    },
+    {
+     "q": "What does it cost to hire a club Wayfarer?",
+     "file": "Fleet and fees",
+     "gold": "Club Wayfarer hire"
+    },
+    {
+     "q": "How much is the penalty for renewing late?",
+     "file": "Fleet and fees",
+     "gold": "Late renewal charge"
+    }
+   ],
+   "unanswerable": [
+    "What is the club's policy on paddleboards?",
+    "Who is the current commodore?",
+    "How deep is the water at the end of the pontoon?",
+    "Is there a discount for military veterans?",
+    "What time does the clubhouse bar close?",
+    "Which sunscreen should juniors use?",
+    "How do I make a sourdough starter?",
+    "What is the capital of Mongolia?",
+    "Explain how a mortgage offset account works.",
+    "Which year did the Berlin Wall fall?"
+   ]
+  },
+  {
+   "name": "Orchard Lane bakery",
+   "files": [
+    {
+     "name": "Opening routine",
+     "kind": "doc",
+     "paragraphs": [
+      "The first baker arrives at half past three and turns on the deck oven before anything else, because it needs a full hour to reach temperature.",
+      "Overnight doughs come out of the retarder in the order they were mixed. Rye goes into the oven last since it bakes at a lower heat after the wheat loaves.",
+      "The till float is one hundred and twenty pounds, counted by two people before the door is unlocked. Any difference is written on the cash sheet and told to Meera the same morning.",
+      "The shop opens at seven on weekdays and eight on Saturdays. We are closed on Sundays and Mondays.",
+      "Pavement tables go out only when the forecast is dry, and they come in by two in the afternoon."
+     ]
+    },
+    {
+     "name": "Allergens and hygiene",
+     "kind": "doc",
+     "paragraphs": [
+      "Sesame products are mixed and shaped only on the blue bench, which is scrubbed and sanitised before it is used for anything else.",
+      "Our kitchen handles wheat, eggs, milk, sesame and several tree nuts, so we never describe any product as free from an allergen. Staff say that cross contact cannot be ruled out.",
+      "Fridge temperatures are written down at opening and at closing. A reading above five degrees is checked again after twenty minutes, and if it is still high the contents are moved and the engineer is called.",
+      "Cream filled pastries are sold on the day they are made. Anything left at closing is thrown away and is never given to staff or the food bank.",
+      "Anyone who has been sick stays away for forty-eight hours after the last symptom, even if they feel well."
+     ],
+     "comments": [
+      "The inspector suggested a second thermometer in the pastry fridge.",
+      "Meera wants allergen cards reprinted before the Christmas range goes out."
+     ]
+    },
+    {
+     "name": "Supplier contacts",
+     "kind": "doc",
+     "paragraphs": [
+      "Flour comes from Whitmill and is ordered by noon on Wednesday for delivery on Friday. Orders under ten sacks carry a carriage charge.",
+      "Butter and cream arrive from the dairy co-operative on Tuesdays and Saturdays. The driver leaves crates in the cold porch if nobody answers.",
+      "Our coffee beans are roasted in town and collected by hand each fortnight, usually by whoever is on the late shift.",
+      "Packaging has a lead time of three weeks, so reorder when the last full box of bread bags is opened."
+     ]
+    },
+    {
+     "name": "Wholesale terms",
+     "kind": "doc",
+     "paragraphs": [
+      "Wholesale customers must order by two in the afternoon for the next morning. Changes after that time are accepted only if the dough has not been mixed.",
+      "Invoices are due within fourteen days. An account more than thirty days overdue moves to payment on delivery until it is cleared.",
+      "We deliver free within three miles for orders over forty pounds. Beyond that distance the customer collects from the shop.",
+      "Unsold bread is not taken back, and credit is given only for items that arrive damaged and are reported before ten."
+     ]
+    },
+    {
+     "name": "Price list",
+     "kind": "sheet",
+     "rows": [
+      [
+       "Product",
+       "Retail price",
+       "Wholesale price",
+       "Weight"
+      ],
+      [
+       "White sourdough",
+       "4.20",
+       "2.90",
+       "800g"
+      ],
+      [
+       "Seeded sourdough",
+       "4.60",
+       "3.20",
+       "800g"
+      ],
+      [
+       "Dark rye",
+       "4.80",
+       "3.40",
+       "750g"
+      ],
+      [
+       "Baguette",
+       "2.10",
+       "1.35",
+       "280g"
+      ],
+      [
+       "Focaccia slab",
+       "11.00",
+       "8.00",
+       "1200g"
+      ],
+      [
+       "Cinnamon bun",
+       "3.10",
+       "2.15",
+       "140g"
+      ],
+      [
+       "Cardamom knot",
+       "3.30",
+       "2.30",
+       "130g"
+      ],
+      [
+       "Butter croissant",
+       "2.80",
+       "1.90",
+       "80g"
+      ],
+      [
+       "Almond croissant",
+       "3.60",
+       "2.55",
+       "120g"
+      ],
+      [
+       "Rhubarb danish",
+       "3.40",
+       "2.40",
+       "110g"
+      ],
+      [
+       "Sesame bagel",
+       "1.60",
+       "1.05",
+       "110g"
+      ],
+      [
+       "Sausage roll",
+       "3.90",
+       "2.70",
+       "160g"
+      ],
+      [
+       "Lemon tart",
+       "3.75",
+       "2.65",
+       "100g"
+      ],
+      [
+       "Hot cross bun",
+       "1.40",
+       "0.95",
+       "90g"
+      ]
+     ]
+    },
+    {
+     "name": "Recipe development",
+     "kind": "doc",
+     "paragraphs": [
+      "New products are trialled on quiet midweek mornings in half batches. Each trial gets a card recording hydration, timings, oven position and what the people tasting it actually said.",
+      "A product joins the counter only after it has come out well three times running and someone other than its inventor has made it from the card alone.",
+      "Seasonal fillings are planned two months ahead around what local growers expect to pick, so that the plum and apple weeks do not land on top of each other.",
+      "Laminated doughs behave differently in a warm kitchen. In summer the butter block is chilled longer between folds and the folding is done early in the day.",
+      "The sourdough starter is fed on a regular rhythm and weighed each time. A sluggish starter is given a couple of warmer feeds before it is trusted with a full mix.",
+      "Customers who suggest a flavour are thanked on the chalkboard if it makes the counter, and told honestly if it was tried and did not work.",
+      "Offcuts from shaping are rolled into twists with sugar and spice for the next trial tray, so that experiments cost very little in ingredients."
+     ]
+    },
+    {
+     "name": "Shop floor guide",
+     "kind": "doc",
+     "paragraphs": [
+      "Greet people as they come in even when there is a queue. A quick hello tells them they have been seen and makes the wait feel shorter.",
+      "Loaves are sliced on request after they have cooled. Warm bread tears in the slicer, so offer to hold it until the customer has finished their other errands.",
+      "The counter is restocked from the back so that the oldest trays are sold first, and the labels are turned to face the window side of the shop.",
+      "Special orders for celebrations are written in the order book with a name, a contact, the collection day and a deposit, then read back to the customer.",
+      "If someone is unhappy with a purchase, listen first, replace or refund without arguing, and write a line in the book so that patterns can be spotted.",
+      "Dogs are welcome at the pavement tables but not inside the shop. A water bowl is kept filled beside the door in warm weather.",
+      "Paper bags are folded twice at the top for walking customers. Boxes are tied with string only when the pastry inside will not be crushed."
+     ]
+    },
+    {
+     "name": "Equipment care",
+     "kind": "doc",
+     "paragraphs": [
+      "The spiral mixer is wiped down between doughs and fully cleaned at the end of the day with the plug out. The guard is never wedged open to add ingredients.",
+      "Proving baskets are brushed and left to air, not washed, so that they keep their coating of flour. Any that smell sour are retired.",
+      "Oven stones are scraped when cold. Water thrown onto a hot stone can crack it, so steam comes only from the injector.",
+      "Scales are tested against the calibration weight at the start of each month and the result is noted inside the cupboard door.",
+      "The slicer blade is guarded and cleaned by one trained person at a time, with the machine unplugged and nobody else reaching in to help.",
+      "The dishwasher filter is emptied every evening. Trays with baked-on sugar are soaked overnight before they go through."
+     ]
+    }
+   ],
+   "answerable": [
+    {
+     "q": "What is the first thing to do when you get in early?",
+     "file": "Opening routine",
+     "gold": "turns on the deck oven"
+    },
+    {
+     "q": "How much cash should be in the register before opening?",
+     "file": "Opening routine",
+     "gold": "till float"
+    },
+    {
+     "q": "Which days is the shop shut?",
+     "file": "Opening routine",
+     "gold": "closed on Sundays and Mondays"
+    },
+    {
+     "q": "Where should sesame dough be shaped?",
+     "file": "Allergens and hygiene",
+     "gold": "blue bench"
+    },
+    {
+     "q": "Can we tell a customer a loaf is nut free?",
+     "file": "Allergens and hygiene",
+     "gold": "never describe any product as free from"
+    },
+    {
+     "q": "What do we do if a fridge reads too warm?",
+     "file": "Allergens and hygiene",
+     "gold": "above five degrees"
+    },
+    {
+     "q": "May leftover cream cakes be donated?",
+     "file": "Allergens and hygiene",
+     "gold": "never given to staff or the food bank"
+    },
+    {
+     "q": "How long should someone stay home after vomiting?",
+     "file": "Allergens and hygiene",
+     "gold": "forty-eight hours"
+    },
+    {
+     "q": "When is the deadline to order flour?",
+     "file": "Supplier contacts",
+     "gold": "noon on Wednesday"
+    },
+    {
+     "q": "How far in advance do bags and boxes need reordering?",
+     "file": "Supplier contacts",
+     "gold": "lead time of three weeks"
+    },
+    {
+     "q": "What happens to a trade account that pays very late?",
+     "file": "Wholesale terms",
+     "gold": "payment on delivery"
+    },
+    {
+     "q": "Is there a delivery fee for nearby trade orders?",
+     "file": "Wholesale terms",
+     "gold": "deliver free within three miles"
+    },
+    {
+     "q": "What is the shop price of an almond croissant?",
+     "file": "Price list",
+     "gold": "Almond croissant"
+    },
+    {
+     "q": "How much does the rye loaf weigh?",
+     "file": "Price list",
+     "gold": "Dark rye"
+    },
+    {
+     "q": "Who suggested adding another thermometer?",
+     "file": "Allergens and hygiene",
+     "gold": "second thermometer"
+    }
+   ],
+   "unanswerable": [
+    "Do we sell gluten free bread on Fridays?",
+    "What is Meera's phone number?",
+    "How much holiday do part-time bakers get?",
+    "What temperature should the retarder be set to?",
+    "Who is our electricity supplier?",
+    "What is the Wi-Fi password for customers?",
+    "How do I replace a bicycle chain?",
+    "Who won the 2010 Tour de France?",
+    "What causes the northern lights?",
+    "Translate good morning into Icelandic."
+   ]
+  },
+  {
+   "name": "Lumen robotics team",
+   "files": [
+    {
+     "name": "Season plan",
+     "kind": "doc",
+     "paragraphs": [
+      "The build season starts in the second week of January and the robot must be crated by the last Friday of February. Software work may continue after that date on the practice chassis.",
+      "Our first regional is in Sheffield in late March. We travel by hired minibus the evening before and stay one night at the youth hostel.",
+      "The team has set three goals for the year: a reliable two-piece autonomous routine, a climb that works from either side, and every rookie driving at least one practice match.",
+      "Design review happens each Saturday afternoon. A mechanism is not machined until two mentors have signed its drawing.",
+      "If the climb is not working by the first week of February we drop it and put the time into the intake."
+     ],
+     "comments": [
+      "Tobias thinks the hostel booking needs a deposit by December."
+     ]
+    },
+    {
+     "name": "Workshop safety",
+     "kind": "doc",
+     "paragraphs": [
+      "Safety glasses are worn by everyone inside the taped area, including visitors and parents who only drop by.",
+      "Students use the bandsaw and the pillar drill only after passing the practical check with a mentor. The lathe is for mentors alone.",
+      "Batteries are charged on the steel shelf, never on the wooden benches. A battery that has been dropped or feels warm when idle is labelled, isolated in the sand tray and reported.",
+      "Long hair is tied back and loose sleeves are rolled up before any machine is switched on.",
+      "At least two mentors must be present for the workshop to open. If one has to leave, power tools are switched off until another arrives."
+     ]
+    },
+    {
+     "name": "Software notes",
+     "kind": "doc",
+     "paragraphs": [
+      "The drive code runs in a twenty millisecond loop. Anything slower, such as logging to the memory stick, goes on its own thread so that the loop never stalls.",
+      "The camera pipeline finds the target tags and estimates our position. When fewer than two tags are visible we trust the wheel encoders and ignore the camera estimate.",
+      "All changes go through a pull request that another student reviews. Nobody pushes straight to the main branch during competition week except to revert.",
+      "Motor current limits are set to forty amps on the drivetrain and twenty-five on the intake. Raising them needs a mentor and a note in the change log.",
+      "The driver station laptop is charged overnight and has its automatic updates disabled."
+     ],
+     "comments": [
+      "Nadia saw the loop overrun when vision logging was switched on."
+     ]
+    },
+    {
+     "name": "Sponsorship",
+     "kind": "doc",
+     "paragraphs": [
+      "Calder Engineering has pledged two thousand pounds and machine time on their laser cutter, in exchange for their logo on both side panels.",
+      "Sponsor thank-you letters go out within two weeks of any gift, signed by at least three students.",
+      "We do not accept sponsorship from gambling, vaping or alcohol businesses.",
+      "The grant from the engineering trust has to be spent by the end of July, with receipts filed for every item."
+     ]
+    },
+    {
+     "name": "Parts budget",
+     "kind": "sheet",
+     "rows": [
+      [
+       "Part",
+       "Quantity",
+       "Unit cost",
+       "Supplier"
+      ],
+      [
+       "Drive motor",
+       "6",
+       "94",
+       "RoboSupply"
+      ],
+      [
+       "Motor controller",
+       "8",
+       "72",
+       "RoboSupply"
+      ],
+      [
+       "Planetary gearbox",
+       "4",
+       "118",
+       "GearWorks"
+      ],
+      [
+       "Aluminium tube",
+       "12",
+       "9",
+       "Calder offcuts"
+      ],
+      [
+       "Pneumatic cylinder",
+       "3",
+       "41",
+       "AirParts"
+      ],
+      [
+       "Compressor",
+       "1",
+       "86",
+       "AirParts"
+      ],
+      [
+       "Battery pack",
+       "6",
+       "63",
+       "VoltHouse"
+      ],
+      [
+       "Battery charger",
+       "2",
+       "55",
+       "VoltHouse"
+      ],
+      [
+       "Camera module",
+       "2",
+       "129",
+       "PixelBay"
+      ],
+      [
+       "Coprocessor board",
+       "1",
+       "78",
+       "PixelBay"
+      ],
+      [
+       "Bumper foam",
+       "5",
+       "14",
+       "FoamCo"
+      ],
+      [
+       "Timing belt",
+       "10",
+       "7",
+       "GearWorks"
+      ],
+      [
+       "Safety glasses",
+       "20",
+       "3",
+       "SchoolStock"
+      ],
+      [
+       "Crate hire",
+       "1",
+       "150",
+       "FreightLine"
+      ]
+     ]
+    },
+    {
+     "name": "Outreach",
+     "kind": "doc",
+     "paragraphs": [
+      "Each autumn the team takes the practice robot to two primary schools. Pupils drive it round a short course while team members explain what each sensor is for.",
+      "At the town science fair the stall has one hands-on activity that takes under five minutes, so that families can join in without queuing for long.",
+      "Rookies write the posts for the school newsletter. A short piece with one clear photograph is worth more than a long report that nobody reads.",
+      "Photographs of younger children are used only when the school has confirmed that permission is on file, and names are never printed beside faces.",
+      "The team mentors a younger club on Thursday lunchtimes, helping them with gearing and simple line-following without building the thing for them.",
+      "Open evening visitors get a tour that starts at the whiteboard, moves to the practice field and ends with a student describing a mistake they learned from.",
+      "Outreach hours are logged on the shared sheet by whoever attended, because several award applications ask for the total across the year."
+     ]
+    },
+    {
+     "name": "Electrical standards",
+     "kind": "doc",
+     "paragraphs": [
+      "Wires are labelled at both ends with the same short code that appears on the wiring diagram, and the diagram is updated before the robot leaves the bench.",
+      "Crimped connectors are tug tested as soon as they are made. A joint that moves at all is cut off and made again, not patched with tape.",
+      "Moving cables run in a drag chain or have a service loop, with strain relief at each anchor so that the connector never carries the load.",
+      "The main breaker stays reachable from the outside of the frame without removing a panel, and its position is marked with a bright label.",
+      "Signal wiring is routed away from motor leads where possible. Twisting the pair for the sensor bus has cured more than one intermittent fault.",
+      "Before first power on, a second person checks polarity at the distribution board with a meter while the first reads the diagram aloud.",
+      "Spare fuses and connectors travel in a labelled case, restocked from the parts shelf on the evening after every event."
+     ]
+    },
+    {
+     "name": "Drive team practice",
+     "kind": "doc",
+     "paragraphs": [
+      "Practice matches are run against a countdown with full field resets, because the hurried minute between matches is where most mistakes happen.",
+      "The drive team agrees a few short callouts and uses only those. Long explanations in the middle of a match are saved for the debrief.",
+      "After each run the group notes one thing to keep and one to change. Blame is left out; the question is what the team will do differently.",
+      "Every candidate for a drive role gets the same number of timed attempts, and the mentors share what they were looking for beforehand.",
+      "The human player practises loading from both stations so that a change of alliance position does not upset the routine.",
+      "A pit checklist is read out between matches: fasteners, belts, cable chain, battery strap and bumper numbers, each answered by the person who looked."
+     ]
+    }
+   ],
+   "answerable": [
+    {
+     "q": "By when does the robot need to be packed up for shipping?",
+     "file": "Season plan",
+     "gold": "crated by the last Friday of February"
+    },
+    {
+     "q": "Where is our first competition?",
+     "file": "Season plan",
+     "gold": "regional is in Sheffield"
+    },
+    {
+     "q": "What is the fallback if the climbing mechanism is late?",
+     "file": "Season plan",
+     "gold": "we drop it and put the time into the intake"
+    },
+    {
+     "q": "Who has to approve a drawing before we machine it?",
+     "file": "Season plan",
+     "gold": "two mentors have signed"
+    },
+    {
+     "q": "Are students allowed to use the lathe?",
+     "file": "Workshop safety",
+     "gold": "lathe is for mentors alone"
+    },
+    {
+     "q": "What should happen to a battery that was dropped?",
+     "file": "Workshop safety",
+     "gold": "sand tray"
+    },
+    {
+     "q": "How many adults are needed before the workshop can open?",
+     "file": "Workshop safety",
+     "gold": "At least two mentors"
+    },
+    {
+     "q": "What does the robot rely on for position when the vision system sees little?",
+     "file": "Software notes",
+     "gold": "trust the wheel encoders"
+    },
+    {
+     "q": "What current limit does the intake motor have?",
+     "file": "Software notes",
+     "gold": "twenty-five on the intake"
+    },
+    {
+     "q": "What caused the control loop to run long?",
+     "file": "Software notes",
+     "gold": "vision logging was switched on"
+    },
+    {
+     "q": "What did Calder Engineering promise us?",
+     "file": "Sponsorship",
+     "gold": "pledged two thousand pounds"
+    },
+    {
+     "q": "Which kinds of companies will we turn down as sponsors?",
+     "file": "Sponsorship",
+     "gold": "gambling, vaping or alcohol"
+    },
+    {
+     "q": "What is the deadline for spending the trust money?",
+     "file": "Sponsorship",
+     "gold": "end of July"
+    },
+    {
+     "q": "How much does one planetary gearbox cost?",
+     "file": "Parts budget",
+     "gold": "Planetary gearbox"
+    },
+    {
+     "q": "Which supplier do the camera modules come from?",
+     "file": "Parts budget",
+     "gold": "Camera module"
+    }
+   ],
+   "unanswerable": [
+    "What score did we get at last year's championship?",
+    "Which programming language does the team use?",
+    "How much does the minibus hire cost?",
+    "What is the maximum weight of the robot?",
+    "Who is the lead driver this season?",
+    "What size are the team T-shirts?",
+    "How long should I roast a chicken?",
+    "What is the tallest mountain in Africa?",
+    "How does compound interest work?",
+    "Who painted the Mona Lisa?"
+   ]
+  }
+ ]
+}

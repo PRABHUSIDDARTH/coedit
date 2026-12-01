@@ -1,0 +1,55 @@
+{
+ "note": "Synthetic. Used ONLY to choose the similarity threshold. Never used for reported metrics.",
+ "workspaces": [
+  {
+   "name": "Meadow allotment society",
+   "files": [
+    {"name": "Plot rules", "kind": "doc", "paragraphs": [
+      "Every plot holder must keep at least three quarters of their plot under cultivation between April and September. Plots left untended for eight weeks receive a written notice from the committee.",
+      "Sheds may be no taller than two metres and must sit at the north end of the plot, so that they do not shade a neighbour. Greenhouses need written approval before any base is laid.",
+      "Bonfires are allowed only between the first of November and the end of February, and only for dry woody waste. Burning plastic or treated timber ends a tenancy immediately.",
+      "Hens may be kept on plots in the south field, with a limit of six birds. Cockerels are not allowed anywhere on the site."
+    ], "comments": ["Several members asked whether the shed height limit applies to tool lockers. The committee says it does not."]},
+    {"name": "Water and tools", "kind": "doc", "paragraphs": [
+      "The standpipes are turned off from the middle of November until the middle of March to stop the pipes freezing. During those months members collect rainwater from the butts.",
+      "Hosepipes may be used only while the holder is present, and sprinklers are banned in all seasons.",
+      "The shared rotavator is booked through the noticeboard by the gate. Whoever borrows it returns it with a full tank and cleared tines the same day."
+    ]},
+    {"name": "Meeting minutes", "kind": "doc", "paragraphs": [
+      "The committee agreed to raise the waiting list deposit to fifteen pounds, refunded when a plot is accepted.",
+      "Dilys offered to organise the autumn seed swap in the scout hall. The date will follow once the hall confirms.",
+      "A new padlock code was discussed. It will be sent to members by post and not by email."
+    ]},
+    {"name": "Fees", "kind": "sheet", "rows": [["Plot size","Annual rent","Water charge"],["Full plot","62","14"],["Half plot","34","9"],["Starter bed","18","5"],["Polytunnel space","45","0"]]}
+   ],
+   "answerable": [
+    {"q": "How tall can my shed be?", "file": "Plot rules", "gold": "no taller than two metres"},
+    {"q": "When am I allowed to light a bonfire?", "file": "Plot rules", "gold": "Bonfires are allowed only"},
+    {"q": "How many hens can one member keep?", "file": "Plot rules", "gold": "limit of six birds"},
+    {"q": "What happens if I neglect my plot?", "file": "Plot rules", "gold": "untended for eight weeks"},
+    {"q": "Why is there no tap water in winter?", "file": "Water and tools", "gold": "stop the pipes freezing"},
+    {"q": "Can I leave a sprinkler running?", "file": "Water and tools", "gold": "sprinklers are banned"},
+    {"q": "How do I borrow the rotavator?", "file": "Water and tools", "gold": "shared rotavator is booked"},
+    {"q": "Who is arranging the seed swap?", "file": "Meeting minutes", "gold": "seed swap"},
+    {"q": "How much is the deposit to join the waiting list?", "file": "Meeting minutes", "gold": "waiting list deposit"},
+    {"q": "How will members receive the new gate code?", "file": "Meeting minutes", "gold": "padlock code"},
+    {"q": "What is the yearly rent for a half plot?", "file": "Fees", "gold": "Half plot"},
+    {"q": "Is there a water charge for polytunnel space?", "file": "Fees", "gold": "Polytunnel space"}
+   ],
+   "unanswerable": [
+    "Can I keep bees on my plot?",
+    "What is the car parking fee at the allotments?",
+    "Who is the society's treasurer?",
+    "Are dogs allowed on the site?",
+    "Which weedkillers are banned?",
+    "When was the society founded?",
+    "How do I reset my online banking password?",
+    "What is the boiling point of ethanol?",
+    "Who wrote the opera Carmen?",
+    "What are the visa rules for visiting Japan?",
+    "How do I install a graphics driver on Linux?",
+    "What was the closing price of copper yesterday?"
+   ]
+  }
+ ]
+}
