@@ -3,6 +3,9 @@
 
 Standard library only. Never prints or logs the API key (read from an env var; the var NAME is
 the only thing ever shown). HTTP failures report the status code only, never the body.
+The key reaches the server in --base-url and no one else: redirects are refused (reported as
+http_3xx), proxy settings in the environment are ignored, and the URL must be HTTPS, or plain
+HTTP to this machine (localhost or a loopback IP address).
 
   # no model needed (starts a local stub server; numbers are NOT a model measurement):
   python3 scripts/doclm/eval_runner.py --dry-run
@@ -25,12 +28,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -83,8 +88,53 @@ def verify_frozen(path: Path) -> None:
 # ---------------------------------------------------------------- client
 
 
+class EndpointError(ValueError):
+    """The base URL is not acceptable. The message never repeats it: a URL can hold a login."""
+
+
+def _is_loopback(host: str) -> bool:
+    """The name "localhost" or a loopback IP address. No name is looked up."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_base_url(url: str) -> None:
+    """HTTPS anywhere; plain HTTP, which anyone on the way can read, to this machine only."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+        _ = parts.port  # raises on a port that is not a number
+    except ValueError:
+        host = None
+    # a login, a backslash, a space or a control character can make two parsers see two hosts
+    plain = host and "@" not in parts.netloc and not any(c <= " " or c in "\\\x7f" for c in url)
+    if plain and (parts.scheme == "https" or (parts.scheme == "http" and _is_loopback(host))):
+        return
+    raise EndpointError(
+        "the base URL must use HTTPS (plain HTTP only to localhost or a loopback IP address) "
+        "and must not contain a login"
+    )
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow nothing: urllib would send the Authorization header on to wherever it is told.
+    Declining here, before Location is even read, leaves the 3xx to be raised as an HTTPError."""
+
+    def http_error_302(self, *_args: Any) -> None:
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
 class Endpoint:
     def __init__(self, base_url: str, model: str, key_env: str | None, timeout: float):
+        check_base_url(base_url)
+        # ProxyHandler({}) = no proxy, whatever http_proxy, https_proxy or all_proxy say
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
         self.timeout = timeout
@@ -117,7 +167,7 @@ class Endpoint:
         }
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:  # noqa: S310
+            with self._opener.open(req, timeout=self.timeout) as r:
                 data = json.loads(r.read())
             reply = str(data["choices"][0]["message"]["content"] or "")
             meta["latency_s"] = round(time.perf_counter() - t0, 3)
@@ -391,7 +441,7 @@ def main() -> int:
             print(render_compare(a, b))
             return 0
         return run(args)
-    except (SchemaError, OSError) as e:
+    except (SchemaError, EndpointError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
