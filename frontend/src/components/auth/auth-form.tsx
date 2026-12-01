@@ -7,13 +7,14 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useMounted } from "@/hooks/use-mounted";
 import { ApiError } from "@/api/client";
-import { useLogin, useRegister } from "@/api/auth";
+import { useAuthConfig, useLogin, useRegister } from "@/api/auth";
+import { inviteHint, registration } from "@/components/auth/invite";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 type Mode = "login" | "signup";
-type Errors = Partial<Record<"name" | "email" | "password" | "form", string>>;
+type Errors = Partial<Record<"name" | "email" | "password" | "invite" | "form", string>>;
 
 const COPY = {
   login: { title: "Sign in to Coedit", sub: "Pick up where your team left off.", cta: "Sign in", alt: "New to Coedit?", altLink: "/signup", altText: "Create an account" },
@@ -26,6 +27,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [errors, setErrors] = useState<Errors>({});
   const login = useLogin();
   const register = useRegister();
+  const invite = inviteHint(useAuthConfig(mode === "signup").data?.registration);
   const busy = login.isPending || register.isPending;
   // Until hydration finishes the form has no handler; a native submit would put the credentials in the URL.
   const ready = useMounted();
@@ -45,7 +47,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
     try {
       if (mode === "login") await login.mutateAsync({ email, password });
-      else await register.mutateAsync({ email, password, display_name: name });
+      else await register.mutateAsync(registration({ email, password, display_name: name }, String(f.get("invite") ?? "")));
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "Coedit couldn't reach the server. Try again in a moment.";
       setErrors({ form: message });
@@ -71,6 +73,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
         {mode === "signup" && field("name", "Name", { autoComplete: "name", placeholder: "Your name" })}
         {field("email", "Work email", { type: "email", autoComplete: "email", placeholder: "name@company.com" })}
         {field("password", "Password", { type: "password", autoComplete: mode === "login" ? "current-password" : "new-password" })}
+        {invite.field && field("invite", "Invite code", { autoComplete: "off", spellCheck: false })}
+        {invite.note && <p className="text-xs text-ink-2">{invite.note}</p>}
         {errors.form && <p role="alert" className="text-sm text-danger">{errors.form}</p>}
         <Button type="submit" disabled={busy || !ready} className="h-10 w-full bg-tidal text-on-fill hover:opacity-90">
           {busy && <Loader2 className="animate-spin" aria-hidden />}

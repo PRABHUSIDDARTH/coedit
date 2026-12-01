@@ -23,6 +23,8 @@ GOOD = {
     "login_api": 401,
     "docs": 404,
     "upgrade": 101,
+    "registration": b'{"registration":"invite"}',
+    "admin": 404,
 }
 
 
@@ -51,6 +53,10 @@ class Stub(BaseHTTPRequestHandler):
             if s["hsts"]:
                 headers["Strict-Transport-Security"] = s["hsts"]
             self.reply(200, b"<html></html>", headers)
+        elif self.path == "/api/auth/config":
+            self.reply(200, s["registration"])
+        elif self.path == "/admin" or self.path.startswith("/admin/"):
+            self.reply(s["admin"])
         elif self.path == "/api/auth/me":
             self.reply(s["me"])
         elif self.path in ("/docs", "/openapi.json"):
@@ -125,6 +131,23 @@ class SmokeTest(unittest.TestCase):
     def test_api_docs_exposed(self) -> None:
         Stub.state["docs"] = 200
         self.assert_fails("API docs are not public")
+
+    def test_registration_left_open(self) -> None:
+        Stub.state["registration"] = b'{"registration":"open"}'
+        self.assert_fails("registration is closed")
+
+    def test_open_registration_can_be_expected(self) -> None:
+        Stub.state["registration"] = b'{"registration":"open"}'
+        code, out = self.run_smoke("--expect-open-registration")
+        self.assertEqual(code, 0, out)
+
+    def test_closed_without_codes_is_closed(self) -> None:
+        Stub.state["registration"] = b'{"registration":"closed"}'
+        self.assertEqual(self.run_smoke()[0], 0)
+
+    def test_the_admin_preview_is_served(self) -> None:
+        Stub.state["admin"] = 200
+        self.assert_fails("admin console is off")
 
     def test_an_open_internal_port(self) -> None:
         with socket.socket() as listener:

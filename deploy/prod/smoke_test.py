@@ -111,6 +111,19 @@ def check_login_query(t: Target) -> None:
     expect(status in (401, 429), f"status {status} (401 expected; 429 = rate limited)")
 
 
+def check_registration(t: Target) -> None:
+    status, _, body = t.request("GET", "/api/auth/config")
+    expect(status == 200, f"status {status}")
+    mode = json.loads(body).get("registration")
+    expect(mode in ("invite", "closed"), f"registration is {mode!r}")
+
+
+def check_no_admin(t: Target) -> None:
+    for path in ("/admin", "/admin/keys"):
+        status, _, _ = t.request("GET", path)
+        expect(status == 404, f"{path} answered {status}")
+
+
 def check_no_docs(t: Target) -> None:
     for path in ("/docs", "/openapi.json"):
         status, _, _ = t.request("GET", path)
@@ -151,6 +164,8 @@ def check_closed(host: str, ports: list[int]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("base_url", help="https://your.host.name")
+    parser.add_argument("--expect-open-registration", action="store_true",
+                        help="skip the check that sign-up needs an invitation")
     parser.add_argument("--allow-http", action="store_true", help="local tests only")
     parser.add_argument("--ca-file", help="trust this CA (a staging or local certificate)")
     parser.add_argument("--http-port", type=int, default=80)
@@ -169,9 +184,12 @@ def main(argv: list[str] | None = None) -> int:
         ("signed-out requests are refused", lambda: check_auth_required(target)),
         ("login query", lambda: check_login_query(target)),
         ("API docs are not public", lambda: check_no_docs(target)),
+        ("admin console is off", lambda: check_no_admin(target)),
         ("sync WebSocket upgrade", lambda: check_websocket(target)),
         ("internal ports closed", lambda: check_closed(target.host, ports)),
     ]
+    if not args.expect_open_registration:
+        checks.append(("registration is closed", lambda: check_registration(target)))
     if target.secure:
         checks.append(("HTTP redirects to HTTPS", lambda: check_redirect(target, args.http_port)))
 

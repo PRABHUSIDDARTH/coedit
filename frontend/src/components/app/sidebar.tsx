@@ -19,6 +19,7 @@ import { useCurrentWorkspace } from "@/hooks/use-workspace";
 import { seatForUser } from "@/lib/seats";
 import { cn } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
+import { ADMIN_PREVIEW } from "@/lib/admin";
 
 const NavLink = ({ href, icon: Icon, children, active, onNavigate }: { href: string; icon: React.ElementType; children: React.ReactNode; active: boolean; onNavigate?: () => void }) => (
   <Link href={href} onClick={onNavigate} aria-current={active ? "page" : undefined}
@@ -97,7 +98,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <div className="space-y-0.5 border-t border-border pt-3">
         <NavLink href="/app/settings" icon={Settings} active={pathname.startsWith("/app/settings")} onNavigate={onNavigate}>Settings</NavLink>
-        <NavLink href="/admin" icon={LayoutDashboard} active={false} onNavigate={onNavigate}>Admin console <span className="ml-1 rounded border border-border px-1 text-[10px] text-ink-3">Preview</span></NavLink>
+        {ADMIN_PREVIEW && <NavLink href="/admin" icon={LayoutDashboard} active={false} onNavigate={onNavigate}>Admin console <span className="ml-1 rounded border border-border px-1 text-[10px] text-ink-3">Preview</span></NavLink>}
         {user && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

@@ -14,15 +14,48 @@
 	# API's per-address login limit relies on.
 	encode zstd gzip
 
-	# uploads are at most 50 MB (the API enforces it); this stops larger bodies at the door
-	request_body {
-		max_size 55MB
+	# Request bodies, stopped at the door; the API enforces the same limits itself
+	# (app/middleware.py: keep them in step). The three matchers must not overlap: where two
+	# request_body rules apply, the smaller one wins.
+	@upload {
+		method POST
+		path_regexp ^/api/files/(upload|[^/]+/versions)$
+	}
+	@canvas {
+		method PUT
+		path_regexp ^/api/files/[^/]+/scene$
+	}
+	@ordinary {
+		not {
+			method POST
+			path_regexp ^/api/files/(upload|[^/]+/versions)$
+		}
+		not {
+			method PUT
+			path_regexp ^/api/files/[^/]+/scene$
+		}
+	}
+	request_body @upload {
+		max_size 51MiB
+	}
+	request_body @canvas {
+		max_size 5184KiB
+	}
+	request_body @ordinary {
+		max_size 2MiB
 	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
 		-Server
+	}
+
+	# The admin console is a preview with no sign-in: off. The web image is built without it
+	# too; this is the second lock. (A bare "respond" would be ordered after "handle".)
+	@admin path /admin /admin/*
+	handle @admin {
+		respond 404
 	}
 
 	# the collaboration WebSocket; the browser is built to use wss://<host>/sync

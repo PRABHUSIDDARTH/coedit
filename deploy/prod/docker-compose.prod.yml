@@ -105,6 +105,18 @@ services:
       KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}
       WEB_ORIGIN: https://${SITE_DOMAIN:?SITE_DOMAIN is not set}
       BLOB_DIR: /data/blobs
+      # who may create an account: nobody, until a code or an address is set in .env
+      REGISTRATION: ${REGISTRATION:-closed}
+      REGISTRATION_INVITE_CODES: ${REGISTRATION_INVITE_CODES:-}
+      REGISTRATION_ALLOWLIST: ${REGISTRATION_ALLOWLIST:-}
+      # login and sign-up attempts per window, per client address and per e-mail
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-900}
+      RATE_LIMIT_IP_MAX: ${RATE_LIMIT_IP_MAX:-30}
+      RATE_LIMIT_EMAIL_MAX: ${RATE_LIMIT_EMAIL_MAX:-8}
+      RATE_LIMIT_REGISTER_IP_MAX: ${RATE_LIMIT_REGISTER_IP_MAX:-10}
+      # storage caps in bytes (500 MiB per user, 4 GiB in all: sized for a 20 GB disk)
+      STORAGE_USER_QUOTA_BYTES: ${STORAGE_USER_QUOTA_BYTES:-524288000}
+      STORAGE_TOTAL_QUOTA_BYTES: ${STORAGE_TOTAL_QUOTA_BYTES:-4294967296}
       # the web container on "front" is the only proxy; Caddy replaces any client-sent X-Forwarded-For
       RATE_LIMIT_TRUSTED_PROXIES: ${FRONT_SUBNET:-172.28.10.0/24}
       # fixed on purpose: each of these is unsafe on a public host
@@ -173,6 +185,8 @@ services:
         NEXT_PUBLIC_SYNC_URL: wss://${SITE_DOMAIN:?SITE_DOMAIN is not set}/sync
         ENABLE_HSTS: "1"
         CSP_MODE: enforce
+        # no admin console: it is a preview on sample data with no sign-in
+        NEXT_PUBLIC_ADMIN_PREVIEW: "0"
     environment:
       API_TARGET: http://api:8000
       NODE_OPTIONS: --max-old-space-size=512
