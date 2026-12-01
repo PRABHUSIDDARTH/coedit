@@ -12,7 +12,6 @@ const LINKS = [
   { href: "#sheets", label: "Sheets" },
   { href: "#canvas", label: "Canvas" },
   { href: "#council", label: "AI Council" },
-  { href: "#pricing", label: "Pricing" },
 ];
 
 export function MarketingNav() {
@@ -28,7 +27,7 @@ export function MarketingNav() {
         <div className="flex items-center gap-1.5">
           <ThemeToggle />
           <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex"><Link href="/login">Sign in</Link></Button>
-          <Button asChild size="sm" className="hidden bg-tidal text-on-fill hover:opacity-90 sm:inline-flex"><Link href="/signup">Start free</Link></Button>
+          <Button asChild size="sm" className="hidden bg-tidal text-on-fill hover:opacity-90 sm:inline-flex"><Link href="/signup">Create an account</Link></Button>
           <Sheet>
             <SheetTrigger asChild><Button variant="ghost" size="icon" className="md:hidden" aria-label="Open menu"><Menu /></Button></SheetTrigger>
             <SheetContent side="right" className="w-72">
@@ -37,7 +36,7 @@ export function MarketingNav() {
                 {LINKS.map((l) => <a key={l.href} href={l.href} className="rounded-md px-3 py-2 text-sm text-ink hover:bg-raised">{l.label}</a>)}
                 <hr className="my-2 border-border" />
                 <Link href="/login" className="rounded-md px-3 py-2 text-sm text-ink hover:bg-raised">Sign in</Link>
-                <Button asChild className="mt-1 bg-tidal text-on-fill"><Link href="/signup">Start free</Link></Button>
+                <Button asChild className="mt-1 bg-tidal text-on-fill"><Link href="/signup">Create an account</Link></Button>
               </nav>
             </SheetContent>
           </Sheet>

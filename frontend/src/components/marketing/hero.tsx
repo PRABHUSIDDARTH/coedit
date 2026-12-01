@@ -28,11 +28,10 @@ export function Hero() {
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Button asChild size="lg" className="h-11 bg-tidal px-5 text-base text-on-fill hover:opacity-90">
-              <Link href="/signup">Start a workspace <ArrowRight data-icon="inline-end" /></Link>
+              <Link href="/signup">Create an account <ArrowRight data-icon="inline-end" /></Link>
             </Button>
             <Button asChild variant="outline" size="lg" className="h-11 px-5 text-base"><a href="#council">See the Council</a></Button>
           </div>
-          <p className="mt-4 text-sm text-ink-3">Free for up to three people. No card needed.</p>
         </div>
 
         <div className="relative lg:col-span-6" aria-label="Product preview">
