@@ -105,6 +105,8 @@ services:
       KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}
       WEB_ORIGIN: https://${SITE_DOMAIN:?SITE_DOMAIN is not set}
       BLOB_DIR: /data/blobs
+      # fixed: Fix mistakes sends text to a provider only with the user's recorded consent
+      APP_ENV: production
       # who may create an account: nobody, until a code or an address is set in .env
       REGISTRATION: ${REGISTRATION:-closed}
       REGISTRATION_INVITE_CODES: ${REGISTRATION_INVITE_CODES:-}
