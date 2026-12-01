@@ -36,6 +36,7 @@ from app.models import (
     SurveyRun,
 )
 from app.services import storage
+from app.services.storage_contract import POOL_FULL, StorageQuotaExceeded
 
 if TYPE_CHECKING:  # job imports this module
     from app.council.survey.job import Resume
@@ -622,6 +623,9 @@ async def run_council(
 
     try:
         await _run(run_id, adapters, survey_transport, later_stages_only, stage_seat, resume)
+    except StorageQuotaExceeded:
+        logger.error("council run %s: the storage pool is full", run_id)
+        await _set_status(run_id, RunStatus.failed, POOL_FULL)
     except Exception as exc:  # noqa: BLE001
         logger.error("council run %s crashed: %s", run_id, type(exc).__name__)
         await _set_status(run_id, RunStatus.failed, f"Internal error ({type(exc).__name__}).")

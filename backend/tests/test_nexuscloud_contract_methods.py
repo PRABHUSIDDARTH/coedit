@@ -113,7 +113,9 @@ async def test_a_failed_provider_upload_is_named_and_cancelled(upload_status, ex
     assert seen[-1] == f"POST /api/v1/files/cancel-upload/{KEY}"
 
 
-@pytest.mark.parametrize("reason", ["plan_limit", "no_single_cloud", "insufficient_quota"])
+@pytest.mark.parametrize(
+    "reason", ["plan_limit", "no_single_cloud", "insufficient_quota", "free_tier_cap"]
+)
 async def test_no_room_is_quota_exceeded(reason) -> None:
     adapter = client(
         {

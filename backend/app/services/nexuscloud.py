@@ -75,7 +75,8 @@ _OPAQUE_MIME = "application/octet-stream"
 SPOOL_MEMORY = 8 * 1024 * 1024
 _EMPTY_PREFIX = "empty-"
 _EMPTY_KEY = re.compile(r"empty-[0-9a-f]{32}")
-_NO_ROOM = ("plan_limit", "no_single_cloud", "insufficient_quota")  # route-preview's codes
+# route-preview's codes; "free_tier_cap" is a cap of NexusCloud's free-tier guard
+_NO_ROOM = ("plan_limit", "no_single_cloud", "insufficient_quota", "free_tier_cap")
 
 
 def _failure(status: int) -> StorageError:
