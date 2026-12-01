@@ -162,7 +162,7 @@ services:
 
   web:
     <<: *defaults
-    # the tag includes the host name because the sync address is built into the image
+    # the sync address is built into this image: rebuild it after changing SITE_DOMAIN
     image: coedit-prod/web:${COEDIT_TAG:-latest}
     build:
       context: ../../frontend
@@ -204,7 +204,6 @@ services:
     build:
       # a checkout of NexusCloud's nexus-hardening branch at the commit in docs/DEPLOY.md
       context: ${NEXUSCLOUD_SRC:?set NEXUSCLOUD_SRC to the pinned NexusCloud checkout}
-    pull_policy: build
     command: ["alembic", "upgrade", "head"]
     restart: "no"
     environment: *nexuscloud-env
