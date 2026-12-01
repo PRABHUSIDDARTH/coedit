@@ -30,14 +30,20 @@ readable AS (
 _SEARCH = f"""
 WITH q AS (
     SELECT NULLIF(replace(plainto_tsquery('english', :question)::text, '&', '|'), '')::tsquery
-           AS tsq
+           AS tsq,
+           tsvector_to_array(to_tsvector('english', :question)) AS lexemes
 ), {_READABLE},
 scored AS (
     SELECT c.id, c.file_id, r.name AS file_name, c.ordinal, c.kind, c.locator, c.content,
            (SELECT sum(CAST(a AS float8) * CAST(b AS float8))
               FROM unnest(c.embedding, CAST(:vector AS real[])) AS t(a, b))
                AS similarity,
-           coalesce(ts_rank_cd(c.tsv, q.tsq), 0) AS lexical
+           -- normalisation 32 is rank / (rank + 1): same order, and below 1
+           coalesce(ts_rank_cd(c.tsv, q.tsq, 32), 0) AS lexical,
+           coalesce(
+               (SELECT count(*)::float8 FROM unnest(q.lexemes) AS l(lexeme)
+                 WHERE l.lexeme = ANY (tsvector_to_array(c.tsv)))
+               / NULLIF(cardinality(q.lexemes), 0), 0) AS coverage
     FROM rag_chunks c
     JOIN readable r ON r.id = c.file_id AND r.workspace_id = c.workspace_id
     CROSS JOIN q
@@ -84,7 +90,8 @@ class Hit:
     locator: str
     content: str
     similarity: float
-    lexical: float
+    lexical: float  # ts_rank_cd of the question's words, 0 to below 1
+    coverage: float  # share of the question's distinct lexemes found in the chunk
     score: float
 
 
@@ -119,6 +126,7 @@ async def retrieve(
             row.content,
             float(row.similarity),
             float(row.lexical),
+            float(row.coverage),
             float(row.score),
         )
         for row in rows

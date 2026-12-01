@@ -283,3 +283,27 @@ async def test_very_small_vector_components_do_not_break_the_similarity(secrets)
         await refresh_workspace(db, workspace, Tiny())
         hits = await retrieve(db, owner, workspace, "secret", [1.0, 1e-30], Tiny(), 5)
     assert hits and all(abs(h.similarity - 1.0) < 1e-6 for h in hits)
+
+
+async def test_hits_carry_the_two_full_text_signals(secrets) -> None:
+    """coverage: share of the question's lexemes in the chunk (stemmed, stop words ignored).
+    lexical: ts_rank_cd normalised to below 1."""
+    await new_file(
+        secrets.a.owner,
+        secrets.a.workspace_id,
+        "Signals",
+        doc_state("The kiln is firing on Thursdays. " + "kiln " * 40),
+    )
+    owner = secrets.a.users["owner"]["id"]
+
+    async def signals(question: str) -> tuple[float, float]:
+        hits = await ask(owner, secrets.a.workspace_id, question)
+        (hit,) = [h for h in hits if h.file_name == "Signals"]
+        return hit.coverage, hit.lexical
+
+    coverage, lexical = await signals("When is the kiln fired next September?")
+    # lexemes: kiln, fire, next, septemb; two of them are in the text
+    assert coverage == pytest.approx(0.5) and 0 < lexical < 1
+    assert (await signals("kiln firings"))[0] == pytest.approx(1.0)
+    assert await signals("zebra") == (0.0, 0.0)
+    assert await signals("the of and") == (0.0, 0.0)
