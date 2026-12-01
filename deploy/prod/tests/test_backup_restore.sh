@@ -38,6 +38,8 @@ check "nexuscloud database has its own owner" \
   "$(q postgres "select pg_get_userbyid(datdba) from pg_database where datname='nexuscloud'")" nexuscloud
 check "other roles cannot connect to the nexuscloud database" \
   "$(q postgres "select has_database_privilege('public','nexuscloud','connect')")" f
+check "the nexuscloud role cannot open the coedit database" \
+  "$(q postgres "select has_database_privilege('nexuscloud','coedit','connect')")" f
 
 (cd "$REPO/backend" && DATABASE_URL="postgresql+asyncpg://coedit@/coedit?host=$work&port=$PGPORT" \
   APP_SECRET=$(printf 'a%.0s' {1..40}) WS_TICKET_SECRET=$(printf 'b%.0s' {1..40}) \
@@ -87,6 +89,8 @@ wait "$holder" 2>/dev/null || true
 "$PROD/scripts/restore.sh" "$coedit_dump" coedit_new --swap-into coedit >/dev/null
 check "after the swap the live name holds the dump" "$(fingerprint coedit)" "$before"
 aside=$(q postgres "select datname from pg_database where datname like 'coedit_before_%'")
+check "a swapped-in database stays closed to the nexuscloud role" \
+  "$(q postgres "select has_database_privilege('nexuscloud','coedit','connect')")" f
 check "the replaced data is kept" "$(q "$aside" "select count(*) from users")" 0
 
 # retention: only old dumps go, and none when a dump fails

@@ -19,9 +19,8 @@ x-defaults: &defaults
 x-nexuscloud: &nexuscloud
   <<: *defaults
   image: coedit-prod/nexuscloud:${NEXUSCLOUD_TAG:-941e7c5}
-  build:
-    # a checkout of NexusCloud's nexus-hardening branch at the commit in docs/DEPLOY.md
-    context: ${NEXUSCLOUD_SRC:?set NEXUSCLOUD_SRC to the pinned NexusCloud checkout}
+  # built by nexus-migrate only (one tag, one build); never pulled from a registry
+  pull_policy: never
 
 x-nexuscloud-env: &nexuscloud-env
   ENVIRONMENT: production
@@ -202,6 +201,10 @@ services:
 
   nexus-migrate:
     <<: *nexuscloud
+    build:
+      # a checkout of NexusCloud's nexus-hardening branch at the commit in docs/DEPLOY.md
+      context: ${NEXUSCLOUD_SRC:?set NEXUSCLOUD_SRC to the pinned NexusCloud checkout}
+    pull_policy: build
     command: ["alembic", "upgrade", "head"]
     restart: "no"
     environment: *nexuscloud-env
