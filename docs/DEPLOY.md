@@ -188,7 +188,7 @@ git clone https://github.com/PRABHUSIDDARTH/coedit.git /opt/coedit
 git clone --branch nexus-hardening https://github.com/NexusCloud-Orchestra/NexusCloud-Orchestra.git /opt/nexuscloud
 git -C /opt/nexuscloud checkout 941e7c51fae294abc4270eb20bd4f4a350e5a6aa
 cd /opt/coedit
-git checkout <the commit you are deploying>   # these files are on branch deploy-vm until merged
+git checkout <the commit you are deploying>
 cp deploy/prod/.env.example deploy/prod/.env && chmod 600 deploy/prod/.env
 nano deploy/prod/.env
 ```
@@ -629,8 +629,10 @@ showed the key, or clear it.
   NexusCloud **API calls** use plain http to exactly that name and port, while every address the
   name resolves to is a private IPv4 one (10/8, 172.16/12, 192.168/16). Upload and download links
   from NexusCloud must still be public https, and `NEXUSCLOUD_ALLOW_PRIVATE` stays 0
-  ([tests](../backend/tests/test_nexuscloud_internal_host.py)). The key travels unencrypted on the
-  private `data` network, which sync and Postgres are on too.
+  ([tests](../backend/tests/test_nexuscloud_internal_host.py)). The key travels unencrypted on a Docker
+  network that `api` and `nexus-api` share. They share two: `data` (internal; sync and Postgres
+  are on it too) and `egress` (which `nexus-worker` is on too). Which one the name `nexus-api`
+  leads to has not been checked.
 - **NexusCloud must now stay up.** The API checks the address when it starts and will not start
   while the name `nexus-api` does not resolve; Docker restarts it until it does. Do not stop the
   NexusCloud services.
