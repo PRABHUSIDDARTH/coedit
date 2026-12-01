@@ -22,6 +22,9 @@ Safety rules (see tests/test_nexuscloud_backend.py):
 - Errors are reduced to a status code; bodies, URLs and exception text are never kept or logged.
 - The base URL is checked at startup and again on every request (resolve, check all addresses,
   connect to the checked IP): https only and public addresses only, unless NEXUSCLOUD_ALLOW_PRIVATE.
+- NEXUSCLOUD_INTERNAL_HOST (off by default) excepts one `name:port` from that, for API calls only:
+  it may be plain http, and every address it resolves to must be an RFC 1918 one. Presigned URLs
+  get no exception, even one naming that host (tests/test_nexuscloud_internal_host.py).
   Presigned URLs get the same address check, may name any host, and carry no credentials.
 - Redirects are never followed (a redirect could carry the token elsewhere).
 Status: tested against stubs, and by tests/storage_contract/ against a local NexusCloud with MinIO
@@ -42,9 +45,11 @@ import httpx
 
 from app.council.netguard import (
     GuardedTransport,
+    InternalHost,
     Resolver,
     UnsafeURL,
     _host_port,
+    parse_internal_host,
     system_resolver,
     validate_base_url,
 )
@@ -99,14 +104,15 @@ def _count(value: object) -> int:
     return value
 
 
-def _check_url(url: str, *, allow_private: bool) -> None:
-    """Scheme / credentials policy shared by the API base URL and presigned URLs."""
+def _check_url(url: str, *, allow_private: bool, internal: InternalHost | None = None) -> None:
+    """Scheme / credentials policy shared by the API base URL and presigned URLs. Only the base
+    URL is ever given `internal`."""
     try:
-        scheme, _, _ = _host_port(url)
+        scheme, host, port = _host_port(url)
         parts = urlsplit(url)
     except UnsafeURL:
         raise StorageError from None
-    if scheme != "https" and not allow_private:
+    if scheme != "https" and not allow_private and (host, port) != internal:
         raise StorageError
     if parts.fragment:
         raise StorageError
@@ -122,6 +128,7 @@ class NexusCloudBackend:
         token: str,
         *,
         allow_private: bool = False,
+        internal_host: str = "",
         resolver: Resolver = system_resolver,
         inner: httpx.AsyncBaseTransport | None = None,
         timeout: float = 60.0,
@@ -132,7 +139,8 @@ class NexusCloudBackend:
         self._resolver = resolver
         self._inner = inner
         self._timeout = timeout
-        _check_url(self._base, allow_private=allow_private)
+        self._internal = parse_internal_host(internal_host) if internal_host else None
+        _check_url(self._base, allow_private=allow_private, internal=self._internal)
         self._host = urlsplit(self._base).hostname or ""
 
     async def check_config(self) -> None:
@@ -142,6 +150,7 @@ class NexusCloudBackend:
             allow_local=self._allow_private,
             preset_hosts=frozenset({self._host.lower()}),
             resolver=self._resolver,
+            internal=self._internal,
         )
 
     def _client(self, *, api: bool) -> httpx.AsyncClient:
@@ -149,6 +158,7 @@ class NexusCloudBackend:
             allow_local=self._allow_private,
             preset_hosts=frozenset({self._host.lower()}) if api else frozenset(),
             any_host=not api,
+            internal=self._internal if api else None,  # never for a presigned URL
             resolver=self._resolver,
             inner=self._inner,
         )

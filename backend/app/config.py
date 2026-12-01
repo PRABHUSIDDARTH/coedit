@@ -8,6 +8,8 @@ from urllib.parse import quote
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.council.netguard import parse_internal_host
+
 
 def build_database_url(env: Mapping[str, str | None]) -> str:
     """asyncpg URL from POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_HOST / POSTGRES_PORT (or DB_PORT) /
@@ -105,6 +107,10 @@ class Settings(BaseSettings):
     # Lets the NexusCloud API and the presigned URLs it returns be plain http / private or
     # loopback addresses (a compose network, a stub). MUST stay off in any hosted deployment.
     nexuscloud_allow_private: bool = False
+    # The narrow alternative for a NexusCloud on the same private network: ONE service name and
+    # port, e.g. nexus-api:7575, which NexusCloud API calls may reach over plain http at a private
+    # (RFC 1918) address. Presigned URLs and everything else keep the usual rules. Empty = off.
+    nexuscloud_internal_host: str = ""
 
     council_fake: bool = False
     council_model_anthropic: str = "claude-sonnet-5-5"
@@ -238,6 +244,24 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "STORAGE_BACKEND=nexuscloud needs NEXUSCLOUD_BASE_URL and NEXUSCLOUD_TOKEN"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _nexuscloud_internal_host_is_one_service(self) -> "Settings":
+        value = self.nexuscloud_internal_host.strip()
+        self.nexuscloud_internal_host = value
+        if not value:
+            return self
+        try:
+            host, port = parse_internal_host(value)
+        except ValueError as exc:
+            raise ValueError(f"NEXUSCLOUD_INTERNAL_HOST: {exc}") from None
+        base = self.nexuscloud_base_url.strip().rstrip("/")
+        if base and base.lower() != f"http://{host}:{port}":
+            raise ValueError(
+                f"NEXUSCLOUD_BASE_URL must be http://{host}:{port} while NEXUSCLOUD_INTERNAL_HOST "
+                "is set"
             )
         return self
 
