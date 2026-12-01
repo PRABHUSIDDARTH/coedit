@@ -10,6 +10,7 @@ import random
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
@@ -20,7 +21,7 @@ import data_topics as T
 import error_injector as E
 import serve_hf
 from schema import Example, SchemaError
-from scoring import SYSTEM_PROMPTS, parse_reply, score_example
+from scoring import SYSTEM_PROMPTS, Score, contains_phrase, parse_reply, score_example
 
 HAVE_DICT = F.DICT_PATH.exists()
 CLEAN = (
@@ -127,11 +128,16 @@ class FactTests(unittest.TestCase):
         logs = [
             {
                 "candidates": [
-                    {"problems": ["over_word_limit", "missing_key_facts"]},
-                    {"problems": []},
+                    {"problems": ["over_word_limit", "missing_key_facts"], "scorer_pass": False},
+                    {"problems": [], "scorer_pass": True},
                 ]
             },
-            {"candidates": [{"problems": ["missing_key_facts"]}, {"problems": ["empty"]}]},
+            {
+                "candidates": [
+                    {"problems": ["missing_key_facts"], "scorer_pass": False},
+                    {"problems": ["empty"], "scorer_pass": False},
+                ]
+            },
         ]
         t = B.reject_table(logs)
         self.assertEqual((t["candidates"], t["rejected"]), (4, 3))
@@ -153,6 +159,204 @@ class CleanTextTests(unittest.TestCase):
         self.assertIn("preamble", F.clean_text_problems("Sure, the library is quiet.", v))
         self.assertIn("multi_paragraph", F.clean_text_problems("The library.\n\nIs quiet.", v))
         self.assertIn("non_ascii", F.clean_text_problems("The library is quiet — and free.", v))
+
+
+class FilterMatchesScorerTests(unittest.TestCase):
+    def test_candidate_filter_matches_exactly_like_the_scorer(self) -> None:
+        """No extra normalising: what scoring.contains_phrase misses, the filter misses too."""
+        for summary, fact in (
+            ("Felix Moreau's fun run raised money.", "Felix Moreau"),
+            ("It ran on Feb 2, 2019.", "February 2, 2019"),
+            ("Maya Ortiz's stall opened.", "Maya Ortiz"),
+        ):
+            facts = F.Facts(dates=(), numbers=(), names=(fact,))
+            missing = F.candidate_problems(summary, "x " * 60, 40, facts).missing
+            self.assertEqual(missing, [] if contains_phrase(summary, fact) else [fact], summary)
+
+
+class HyphenSpellingTests(unittest.TestCase):
+    WORDS = "the was car well known owned bought a in town based is"
+    VOCAB = frozenset(WORDS.split())
+
+    def unknown(self, text: str, extra: str = "") -> list[str]:
+        return F.unknown_words(text, self.VOCAB | frozenset(extra.split()))
+
+    def test_compound_with_known_parts_is_accepted(self) -> None:
+        self.assertEqual(self.unknown("The car was well-known in town."), [])
+
+    def test_whole_compound_in_the_word_list_is_accepted(self) -> None:
+        self.assertEqual(self.unknown("The car was pre-owned.", extra="pre-owned"), [])
+
+    def test_unknown_part_reports_the_compound_not_the_fragment(self) -> None:
+        self.assertEqual(self.unknown("The car was pre-owned."), ["pre-owned"])
+        self.assertEqual(self.unknown("Pre-owned was the car."), ["Pre-owned"])
+
+    def test_lower_case_part_after_a_proper_noun_is_still_checked(self) -> None:
+        self.assertEqual(self.unknown("The car is Leeds-based."), [])
+        self.assertEqual(self.unknown("The car is Leeds-basd."), ["Leeds-basd"])
+
+    def test_all_unknown_words_are_listed_in_text_order(self) -> None:
+        text = "The libary car was pre-owned."
+        self.assertEqual(self.unknown(text), ["libary", "pre-owned"])
+        self.assertIn("unknown_word", F.clean_text_problems(text, self.VOCAB))
+
+
+class FakeClient:
+    """Stands in for the local model: returns the given candidate texts in order."""
+
+    def __init__(self, texts: list[str]) -> None:
+        self.texts = list(texts)
+
+    def chat(self, messages: list[dict[str, str]], max_tokens: int, **sampling: object) -> B.Reply:
+        return B.Reply(self.texts.pop(0), completion_tokens=40, seconds=0.0)
+
+
+class SummarizeScorerGateTests(unittest.TestCase):
+    COMMON = frozenset({"on", "about", "staff", "people", "after"})
+    GOOD = (
+        "Maya Ortiz opened the Maple Street Library on March 14, 2022; 240 people came and "
+        "35 percent borrowed a book."
+    )
+    TEXTS = (
+        GOOD + " First.",
+        GOOD + " Second.",
+        "The library reopened.",  # fails the filters (missing key facts)
+        GOOD + " Fourth.",
+    )
+
+    def run_gate(self, scorer_fails: tuple[str, ...], seed: int = 0):
+        """summarize_example with a scorer that marks replies containing these words down."""
+
+        def fake_score(ex: Example, reply: str) -> Score:
+            bad = any(w in reply for w in scorer_fails)
+            return Score(id=ex.id, task=ex.task, items={"x": 0.5 if bad else 1.0})
+
+        passage = {"passage_id": "p0", "text": PASSAGE}
+        with mock.patch.object(B, "score_example", fake_score):
+            return B.summarize_example(
+                FakeClient(self.TEXTS), passage, 1, 0, 1, "run-x", rng(seed), self.COMMON
+            )
+
+    def test_only_a_candidate_passing_filters_and_scorer_is_chosen(self) -> None:
+        for seed in range(20):
+            ex, log = self.run_gate(("First", "Fourth"), seed)
+            self.assertIsNotNone(ex, seed)
+            self.assertEqual(ex.reference, {"text": self.TEXTS[1]}, seed)
+            self.assertEqual((log["chosen_k"], log["scorer_total"]), (1, 1.0))
+
+    def test_a_scorer_pass_does_not_override_the_filters(self) -> None:
+        ex, log = self.run_gate(("First", "Second", "Fourth"))
+        self.assertEqual([c["scorer_pass"] for c in log["candidates"]], [False, False, True, False])
+        self.assertIsNone(ex)
+        self.assertEqual(log["dropped"], "no_candidate_passes_filters_and_scorer")
+        self.assertNotIn("chosen_k", log)
+
+    def test_report_counts_passages_dropped_only_by_the_scorer_gate(self) -> None:
+        _, scorer_only = self.run_gate(("First", "Second", "Fourth"))  # filter passes all fail it
+        _, kept = self.run_gate(("First",))
+        no_filter_pass = {"candidates": [{"problems": ["missing_key_facts"], "scorer_pass": False}]}
+        table = B.reject_table([scorer_only, kept, no_filter_pass])
+        self.assertEqual(table["passages_dropped_only_by_scorer_gate"], 1)
+        self.assertEqual(table["passages_with_no_passing_candidate"], 1)
+
+    def test_meta_filters_record_the_scorer_result_per_candidate(self) -> None:
+        _, log = self.run_gate(("First",))
+        meta = B.summarize_filters(log)
+        self.assertEqual([c["scorer_pass"] for c in meta["candidates"]], [False, True, True, True])
+        self.assertEqual(meta["candidates"][0]["problems"], [])
+        self.assertIn(meta["chosen_k"], (1, 3))
+        self.assertEqual(meta["scorer_total"], 1.0)
+
+    def test_the_real_scorer_is_applied_to_every_candidate(self) -> None:
+        passage = {"passage_id": "p0", "text": PASSAGE}
+        _, log = B.summarize_example(
+            FakeClient(self.TEXTS), passage, 1, 0, 1, "run-x", rng(0), self.COMMON
+        )
+        self.assertEqual([c["scorer_pass"] for c in log["candidates"]], [True, True, False, True])
+
+
+class ExtraWordListTests(unittest.TestCase):
+    LISTED = (
+        "cafe cafes sustainability artisanal birdwatching ridership trove undercooked underway "
+        "attendee attendees hydration impactful invitees poolside rollercoaster seamlessly "
+        "timeframe transformative wellness affordability birder pre-owned pre-purchase"
+    )
+    WORDS = tuple(LISTED.split())
+    TINY = "the town has a new here is it very"
+    VOCAB = frozenset(TINY.split())
+
+    def spelling_fails(self, text: str) -> bool:
+        return "unknown_word" in F.passage_problems(text, [], self.VOCAB, frozenset())
+
+    def test_file_holds_exactly_the_agreed_words(self) -> None:
+        lines = (HERE / "data_wordlist_extra.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(tuple(lines), self.WORDS)
+
+    def test_passage_spelling_filter_accepts_each_word_in_any_case(self) -> None:
+        for w in self.WORDS:
+            for form in (w, w.capitalize(), w.upper()):
+                self.assertFalse(self.spelling_fails(f"{form.capitalize()} is here."), form)
+                self.assertFalse(self.spelling_fails(f"The town has a {form} here."), form)
+
+    def test_other_words_still_fail(self) -> None:
+        for w in ("wellnes", "pre-booked", "birders"):  # no plural is added for a listed word
+            self.assertTrue(self.spelling_fails(f"The town has a {w} here."), w)
+
+    def produced_typos(self, source: str) -> set[str]:
+        """Every typo the injector makes of `source` when `source` is its only dictionary word."""
+        return {
+            site.corrupted
+            for seed in range(300)
+            for site in E.find_typos(f"The {source} is here.", rng(seed), frozenset({source}))
+        }
+
+    def test_injector_never_emits_a_listed_word_as_a_typo(self) -> None:
+        for source, listed in (
+            ("border", "birder"),
+            ("chafe", "cafe"),
+            ("chafes", "cafes"),
+            ("throve", "trove"),
+        ):
+            with mock.patch.object(F, "extra_words", return_value=frozenset()):
+                self.assertIn(listed, self.produced_typos(source))  # reachable by the rules
+            produced = self.produced_typos(source)
+            self.assertNotIn(listed, produced)
+            self.assertTrue(produced, source)  # other typos of the same word remain
+
+    def test_injector_also_still_rejects_system_dictionary_words(self) -> None:
+        vocab = frozenset({"border", "boder"})
+        produced = {
+            site.corrupted
+            for seed in range(300)
+            for site in E.find_typos("The border is here.", rng(seed), vocab)
+        }
+        self.assertNotIn("boder", produced)
+        self.assertNotIn("birder", produced)
+
+    def test_excerpt_check_accepts_listed_words_like_the_passage_check(self) -> None:
+        for w in self.WORDS:
+            text = f"The town has a {w} here."
+            self.assertNotIn("unknown_word", F.clean_text_problems(text, self.VOCAB), w)
+        for w in ("wellnes", "birders"):
+            text = f"The town has a {w} here."
+            self.assertIn("unknown_word", F.clean_text_problems(text, self.VOCAB), w)
+
+    def test_suggest_edits_window_with_listed_words_builds_an_example(self) -> None:
+        sentence = "The town has a new cafe here and it is very new and it is here."
+        passage = {
+            "passage_id": "p0",
+            "topic": "t",
+            "generation": {},
+            "text": " ".join([sentence] * 4),
+        }
+        built = B.build_edit_example(passage, "none", 1, rng(0), self.VOCAB | {"and"}, "run-x")
+        self.assertIsNotNone(built)
+        self.assertIn("cafe", built[0].input["document"])
+
+    @unittest.skipUnless(HAVE_DICT, "system word list not present")
+    def test_the_list_is_not_merged_into_the_system_vocabulary(self) -> None:
+        F.passage_problems("The wellness trove is here.", [], F.load_vocab(), F.common_words())
+        self.assertEqual(sorted(set(self.WORDS) & F.load_vocab()), [])
 
 
 class InjectorTests(unittest.TestCase):

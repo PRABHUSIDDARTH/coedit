@@ -1,10 +1,21 @@
 """NexusCloud storage backend (https://github.com/NexusCloud-Orchestra): REST API + presigned URLs.
 
-Flow per operation, all with a NexusCloud *service token* (never a user password):
+Flow per operation, all with the configured bearer token (never a user password): a NexusCloud API
+key (`nct_...`) with the scopes storage:read, storage:write and storage:delete. A login token also
+works but expires within minutes.
   put:    POST /api/v1/files/upload-request  -> presigned PUT; PUT the bytes there;
           POST /api/v1/files/confirm-upload/{id}. The returned file id is the storage key.
   get:    GET  /api/v1/files/download/{id}   -> presigned GET; stream it.
   delete: DELETE /api/v1/files/{id}.
+  A PUT the provider rejects is reported on cancel-upload and the upload is asked for once more.
+  Empty files: NexusCloud refuses them, so they are only a marker key; nothing is sent, they are
+  not in list(), and get() cannot tell that one was deleted. Coedit's own records do that.
+  list:   GET    /api/v1/files           (only the objects this client stored, told apart by name).
+  quota:  GET    /api/v1/quota/summary   NexusCloud's estimate, not the provider's own figures.
+  share_link:    the presigned GET from the download call. NexusCloud fixes its lifetime at 3600 s,
+                 which is therefore the shortest ttl accepted; shorter is refused. Whoever holds
+                 the link needs no credential, and only deleting the file ends it early.
+It implements app/services/storage_contract.py as far as NexusCloud's API allows.
 
 Safety rules (see tests/test_nexuscloud_backend.py):
 - The token goes only to the configured NexusCloud host, never to a presigned URL.
@@ -13,14 +24,18 @@ Safety rules (see tests/test_nexuscloud_backend.py):
   connect to the checked IP): https only and public addresses only, unless NEXUSCLOUD_ALLOW_PRIVATE.
   Presigned URLs get the same address check, may name any host, and carry no credentials.
 - Redirects are never followed (a redirect could carry the token elsewhere).
-Status: only exercised against a stub of the NexusCloud API; never against a real deployment.
+Status: tested against stubs, and by tests/storage_contract/ against a local NexusCloud with MinIO
+as its provider. Never against a deployment or a real cloud account. Where NexusCloud does not
+meet the contract: docs/NEXUSCLOUD_CONTRACT.md.
 """
 
 import hashlib
 import logging
 import re
 import tempfile
+import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import httpx
@@ -41,6 +56,15 @@ from app.services.storage import (
     TooLarge,
     _Readable,
 )
+from app.services.storage_contract import (
+    ObjectInfo,
+    ShareLink,
+    StoragePermissionDenied,
+    StorageQuota,
+    StorageQuotaExceeded,
+    StorageUnavailable,
+    StorageUnsupported,
+)
 
 # httpx logs every request URL at INFO, and a presigned URL carries its signature in the query.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -49,6 +73,29 @@ _FILE_ID = re.compile(r"^[0-9a-fA-F-]{32,40}$")
 _OPAQUE_NAME = "coedit-blob"  # NexusCloud lists names; never send the user's filename or type
 _OPAQUE_MIME = "application/octet-stream"
 SPOOL_MEMORY = 8 * 1024 * 1024
+_EMPTY_PREFIX = "empty-"
+_EMPTY_KEY = re.compile(r"empty-[0-9a-f]{32}")
+_NO_ROOM = ("plan_limit", "no_single_cloud", "insufficient_quota")  # route-preview's codes
+
+
+def _failure(status: int) -> StorageError:
+    """The named error for a refused or failed request."""
+    if status in (401, 403):
+        return StoragePermissionDenied(status)
+    if status == 429 or status >= 500:  # 429: this API key's rate limit; try later
+        return StorageUnavailable(status)
+    return StorageError(status)
+
+
+def _upload_failure(status: int) -> StorageError:
+    """As `_failure`, for a presigned PUT: 404 there means the provider's bucket is gone."""
+    return StorageUnavailable(status) if status == 404 else _failure(status)
+
+
+def _count(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise StorageError
+    return value
 
 
 def _check_url(url: str, *, allow_private: bool) -> None:
@@ -116,7 +163,7 @@ class NexusCloudBackend:
                     **kwargs,  # type: ignore[arg-type]
                 )
         except httpx.HTTPError:
-            raise StorageError from None
+            raise StorageUnavailable from None
         return response
 
     @staticmethod
@@ -147,27 +194,72 @@ class NexusCloudBackend:
                 digest.update(chunk)
                 spool.write(chunk)
             if size == 0:
-                raise StorageError  # NexusCloud rejects empty uploads
-            response = await self._api(
-                "POST",
-                "/api/v1/files/upload-request",
-                json={"original_name": _OPAQUE_NAME, "size_bytes": size, "mime_type": _OPAQUE_MIME},
-            )
-            if response.status_code != 200:
-                raise StorageError(response.status_code)
-            ticket = self._json(response)
-            key = self._key(str(ticket.get("file_id", "")))
+                # NexusCloud has no empty objects. There are no bytes to keep, so the file is
+                # only Coedit's own record of it, under a key that says so.
+                return Stored(_EMPTY_PREFIX + uuid.uuid4().hex, 0, digest.hexdigest(), self.name)
+            key = await self._send_with_one_retry(spool, size)
+        return Stored(key, size, digest.hexdigest(), self.name)
+
+    async def _reserve(self, size: int) -> tuple[str, dict]:
+        """Ask for an upload: the new file's key and the reply that says where to send it."""
+        response = await self._api(
+            "POST",
+            "/api/v1/files/upload-request",
+            json={"original_name": _OPAQUE_NAME, "size_bytes": size, "mime_type": _OPAQUE_MIME},
+        )
+        if response.status_code != 200:
+            raise await self._refused_upload(response.status_code, size)
+        ticket = self._json(response)
+        return self._key(str(ticket.get("file_id", ""))), ticket
+
+    async def _send_with_one_retry(self, spool: tempfile.SpooledTemporaryFile, size: int) -> str:
+        """Upload and confirm. If the provider rejects the PUT, say so and ask once more:
+        NexusCloud then leaves that connection out and may offer another."""
+        rejected: StorageError | None = None
+        while True:
             try:
-                await self._upload(spool, size, ticket)
-                confirm = await self._api("POST", f"/api/v1/files/confirm-upload/{key}")
-                if confirm.status_code != 200:
-                    raise StorageError(confirm.status_code)
+                key, ticket = await self._reserve(size)
+            except StorageError:
+                if rejected is not None:
+                    raise rejected from None  # the real failure, not "nothing else to offer"
+                raise
+            try:
+                url, headers = self._target(ticket)
             except StorageError:
                 await self._cancel(key)
                 raise
-        return Stored(key, size, digest.hexdigest(), self.name)
+            try:
+                await self._send(spool, size, url, headers)
+            except StorageError as error:
+                await self._cancel(key, rejected=True)
+                if rejected is None:
+                    rejected = error
+                    continue
+                raise
+            try:
+                confirm = await self._api("POST", f"/api/v1/files/confirm-upload/{key}")
+                if confirm.status_code != 200:
+                    raise _failure(confirm.status_code)
+            except StorageError:
+                await self._cancel(key)
+                raise
+            return key
 
-    async def _upload(self, spool: tempfile.SpooledTemporaryFile, size: int, ticket: dict) -> None:
+    async def _refused_upload(self, status: int, size: int) -> StorageError:
+        """NexusCloud answers 400 for several reasons; its route preview gives a code for them."""
+        if status != 400:
+            return _failure(status)
+        try:
+            preview = await self._api(
+                "POST", "/api/v1/files/route-preview", json={"size_bytes": size}
+            )
+            reason = self._json(preview).get("blocked_reason")
+        except StorageError:
+            return StorageError(status)
+        return StorageQuotaExceeded(status) if reason in _NO_ROOM else StorageError(status)
+
+    def _target(self, ticket: dict) -> tuple[str, dict[str, str]]:
+        """The checked presigned URL and the headers that may be sent to it."""
         url = ticket.get("upload_url")
         headers = ticket.get("required_headers") or {}
         if not isinstance(url, str) or not isinstance(headers, dict):
@@ -178,6 +270,15 @@ class NexusCloudBackend:
             for k, v in headers.items()
             if str(k).lower() not in ("authorization", "host", "content-length")
         }
+        return url, safe_headers
+
+    async def _send(
+        self,
+        spool: tempfile.SpooledTemporaryFile,
+        size: int,
+        url: str,
+        headers: dict[str, str],
+    ) -> None:
         spool.seek(0)
 
         async def body() -> AsyncIterator[bytes]:
@@ -187,30 +288,43 @@ class NexusCloudBackend:
         try:
             async with self._client(api=False) as client:
                 response = await client.put(
-                    url, content=body(), headers={**safe_headers, "Content-Length": str(size)}
+                    url, content=body(), headers={**headers, "Content-Length": str(size)}
                 )
         except httpx.HTTPError:
-            raise StorageError from None
+            raise StorageUnavailable from None
         if response.status_code >= 300:
-            raise StorageError(response.status_code)
+            raise _upload_failure(response.status_code)
 
-    async def _cancel(self, key: str) -> None:
+    async def _cancel(self, key: str, *, rejected: bool = False) -> None:
+        body = {"json": {"reason": "provider_rejected_upload"}} if rejected else {}
         try:
-            await self._api("POST", f"/api/v1/files/cancel-upload/{key}")
+            await self._api("POST", f"/api/v1/files/cancel-upload/{key}", **body)
         except StorageError:
             pass  # NexusCloud's cleanup worker also sweeps expired reservations
 
-    async def get(self, key: str) -> AsyncIterator[bytes]:
-        key = self._key(key)
-        response = await self._api("GET", f"/api/v1/files/download/{key}")
+    async def _download_ticket(self, key: str) -> tuple[str, dict]:
+        """A checked presigned download URL, and the reply it came in."""
+        response = await self._api("GET", f"/api/v1/files/download/{self._key(key)}")
         if response.status_code == 404:
             raise StorageMissing
         if response.status_code != 200:
-            raise StorageError(response.status_code)
-        url = self._json(response).get("download_url")
+            raise _failure(response.status_code)
+        data = self._json(response)
+        url = data.get("download_url")
         if not isinstance(url, str):
             raise StorageError
         _check_url(url, allow_private=self._allow_private)
+        return url, data
+
+    async def get(self, key: str) -> AsyncIterator[bytes]:
+        if _EMPTY_KEY.fullmatch(key):
+
+            async def nothing() -> AsyncIterator[bytes]:
+                return
+                yield b""  # unreachable: makes this an async generator
+
+            return nothing()
+        url, _ = await self._download_ticket(key)
         client = self._client(
             api=False
         )  # no Authorization header: this is the cloud, not NexusCloud
@@ -218,21 +332,21 @@ class NexusCloudBackend:
             upstream = await client.send(client.build_request("GET", url), stream=True)
         except httpx.HTTPError:
             await client.aclose()
-            raise StorageError from None
+            raise StorageUnavailable from None
         if upstream.status_code != 200:
             status = upstream.status_code
             await upstream.aclose()
             await client.aclose()
             if status == 404:
                 raise StorageMissing
-            raise StorageError(status)
+            raise _failure(status)
 
         async def chunks() -> AsyncIterator[bytes]:
             try:
                 async for chunk in upstream.aiter_bytes(CHUNK):
                     yield chunk
             except httpx.HTTPError:
-                raise StorageError from None
+                raise StorageUnavailable from None
             finally:
                 await upstream.aclose()
                 await client.aclose()
@@ -240,6 +354,51 @@ class NexusCloudBackend:
         return chunks()
 
     async def delete(self, key: str) -> None:
+        if _EMPTY_KEY.fullmatch(key):
+            return
         response = await self._api("DELETE", f"/api/v1/files/{self._key(key)}")
         if response.status_code not in (204, 404):
-            raise StorageError(response.status_code)
+            raise _failure(response.status_code)
+
+    async def quota(self) -> StorageQuota:
+        response = await self._api("GET", "/api/v1/quota/summary")
+        if response.status_code != 200:
+            raise _failure(response.status_code)
+        data = self._json(response)
+        return StorageQuota(
+            used_bytes=_count(data.get("total_used_bytes")),
+            free_bytes=_count(data.get("total_free_bytes")),
+            limit_bytes=_count(data.get("total_limit_bytes")),
+            measured=False,  # free-tier sizes minus NexusCloud's own records
+        )
+
+    async def share_link(self, key: str, ttl_seconds: int) -> ShareLink:
+        if ttl_seconds <= 0:
+            raise ValueError("ttl_seconds must be positive")
+        if _EMPTY_KEY.fullmatch(key):
+            raise StorageUnsupported  # there is no object to link to
+        asked_at = datetime.now(UTC)  # before the call, so the stated expiry is never late
+        url, data = await self._download_ticket(key)
+        lifetime = _count(data.get("expires_in_seconds"))
+        if lifetime == 0:
+            raise StorageError
+        if lifetime > ttl_seconds:
+            raise StorageUnsupported  # NexusCloud picks the lifetime; never hand out a longer one
+        return ShareLink(url, asked_at + timedelta(seconds=lifetime))
+
+    # Last, because the name hides the builtin `list` in the annotations of anything below it.
+    async def list(self) -> list[ObjectInfo]:
+        response = await self._api("GET", "/api/v1/files")
+        if response.status_code != 200:
+            raise _failure(response.status_code)
+        try:
+            rows = response.json()
+            if not isinstance(rows, list):
+                raise StorageError(response.status_code)
+            return [
+                ObjectInfo(self._key(str(row["id"])), _count(row["size_bytes"]))
+                for row in rows
+                if row["original_name"] == _OPAQUE_NAME
+            ]
+        except (ValueError, KeyError, TypeError):
+            raise StorageError(response.status_code) from None

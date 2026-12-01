@@ -157,8 +157,10 @@ async def test_unparseable_critique_fails_that_seat_only(
     listed in the report, the others count, and the run still finishes."""
 
     class Garbled(FakeAdapter):
-        async def complete(self, system: str, user: str, max_tokens: int) -> Completion:
-            out = await super().complete(system, user, max_tokens)
+        async def complete(
+            self, system: str, user: str, max_tokens: int, sampling: dict | None = None
+        ) -> Completion:
+            out = await super().complete(system, user, max_tokens, sampling)
             if self.calls and "Stage: critique" in system:
                 return Completion(
                     "Looks fine to me, 7ish!", out.input_tokens, out.output_tokens, out.model
@@ -184,8 +186,10 @@ async def test_run_survives_every_critique_being_garbage(
     world: World, seat_world, public_dns
 ) -> None:
     class Garbled(FakeAdapter):
-        async def complete(self, system: str, user: str, max_tokens: int) -> Completion:
-            out = await super().complete(system, user, max_tokens)
+        async def complete(
+            self, system: str, user: str, max_tokens: int, sampling: dict | None = None
+        ) -> Completion:
+            out = await super().complete(system, user, max_tokens, sampling)
             if "Stage: critique" in system:
                 return Completion("{{{ SCORES: ???", out.input_tokens, out.output_tokens, out.model)
             return out

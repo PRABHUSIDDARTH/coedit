@@ -1,0 +1,60 @@
+# Reverse proxy in front of a model server on the same machine. See README.md here.
+# The official nginx image fills in the ${INFERENCE_...} values at start; nothing else is replaced.
+
+# Per client address. Counted BEFORE the token check, so guessing tokens is limited too.
+limit_req_zone $binary_remote_addr zone=chat:1m rate=${INFERENCE_RATE};
+
+# token.map (from make_token.py) holds one case-sensitive pattern. Without that file nginx does
+# not start. The comparison is nginx's own and is not constant-time.
+map $http_authorization $token_ok {
+    default 0;
+    include /etc/nginx/secrets/token.map;
+}
+
+server {
+    listen ${INFERENCE_LISTEN};
+    server_tokens off;
+
+    # who may connect at all, health included
+    include /etc/nginx/allow.conf;
+
+    client_max_body_size ${INFERENCE_MAX_BODY};
+    client_header_timeout 10s;
+    client_body_timeout 10s;
+    send_timeout 30s;
+
+    # open: no token
+    location = /health {
+        limit_except GET {
+            deny all;
+        }
+        proxy_set_header Authorization "";
+        proxy_read_timeout 5s;
+        proxy_pass http://${INFERENCE_UPSTREAM}/health;
+    }
+
+    location = /v1/chat/completions {
+        limit_req zone=chat burst=${INFERENCE_BURST} nodelay;
+        limit_req_status 429;
+        # auth_request, not "if ... return 401": that would answer before the rate limit and
+        # the allow-list are applied
+        auth_request /_token;
+        # the header is passed on, so llama-server can check it too (--api-key-file)
+        proxy_connect_timeout 5s;
+        proxy_read_timeout ${INFERENCE_READ_TIMEOUT};
+        proxy_pass http://${INFERENCE_UPSTREAM};
+    }
+
+    location = /_token {
+        internal;
+        if ($token_ok) {
+            return 204;
+        }
+        return 401;
+    }
+
+    # everything else, llama-server's /props, /slots and /v1/models among it
+    location / {
+        return 404;
+    }
+}

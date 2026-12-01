@@ -122,6 +122,18 @@ MONTHS: tuple[str, ...] = (
 )
 
 
+# Past-time openers the tense errors can anchor on (error_injector._ANCHOR). No digits, so an
+# anchor never adds a key fact.
+PAST_ANCHORS: tuple[str, ...] = (
+    "Last year",
+    "Last summer",
+    "Last spring",
+    "Last month",
+    "Last week",
+)
+ANCHOR_SHARE = 0.5  # share of passages asked for one past-tense sentence
+
+
 @dataclass(frozen=True)
 class FactSpec:
     """Facts the passage prompt asks the model to include verbatim (checked afterwards by code)."""
@@ -130,6 +142,7 @@ class FactSpec:
     date: str  # "March 14, 2022"
     count: int
     percent: int
+    anchor: str | None = None  # requested past-time opener; not a required fact
 
     def phrases(self) -> list[str]:
         return [self.person, self.date, str(self.count), f"{self.percent} percent"]
@@ -141,13 +154,18 @@ def make_spec(rng: random.Random) -> FactSpec:
     while percent == count:
         percent = rng.randint(5, 90)
     date = f"{rng.choice(MONTHS)} {rng.randint(1, 28)}, {rng.randint(2018, 2024)}"
-    return FactSpec(f"{rng.choice(FIRST_NAMES)} {rng.choice(LAST_NAMES)}", date, count, percent)
+    person = f"{rng.choice(FIRST_NAMES)} {rng.choice(LAST_NAMES)}"
+    anchor = rng.choice(PAST_ANCHORS) if rng.random() < ANCHOR_SHARE else None
+    return FactSpec(person, date, count, percent, anchor)
 
 
-def passage_plan(n: int, seed: int) -> list[tuple[str, str, FactSpec]]:
-    """(topic, genre, facts) for passage 0..n-1: topics cycle through a seeded shuffle."""
+def passage_plan(
+    n: int, seed: int, topics: tuple[str, ...] = TOPICS
+) -> list[tuple[str, str, FactSpec]]:
+    """(topic, genre, facts) for passage 0..n-1: topics cycle through a seeded shuffle. The
+    first k entries do not depend on n."""
     rng = random.Random(seed)  # noqa: S311 (seeded data sampling, not security)
-    order = list(TOPICS)
+    order = list(topics)
     rng.shuffle(order)
     return [(order[i % len(order)], rng.choice(GENRES), make_spec(rng)) for i in range(n)]
 
@@ -156,10 +174,17 @@ def passage_prompt(
     topic: str, genre: str, spec: FactSpec, words: int = 130
 ) -> list[dict[str, str]]:
     """Generator prompt for a source passage. This is NOT an evaluation prompt."""
+    tense = (
+        f'The second sentence must start with "{spec.anchor}," and be written entirely in the '
+        'simple past tense (for example with "was", "were", "opened" or "started"), with no '
+        "present or future verb anywhere in that sentence. "
+        if spec.anchor
+        else ""
+    )
     user = (
         f"Write {genre} about {topic}, in plain prose, as ONE paragraph of about {words} words. "
         f"Mention {spec.person}, the date {spec.date}, the number {spec.count}, and the figure "
-        f"{spec.percent} percent, each written exactly like that. Do not use lists, headings or "
-        "markdown. Reply with the paragraph only."
+        f"{spec.percent} percent, each written exactly like that. {tense}Do not use lists, "
+        "headings or markdown. Reply with the paragraph only."
     )
     return [{"role": "user", "content": user}]

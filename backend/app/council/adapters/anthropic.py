@@ -2,7 +2,7 @@
 
 import anthropic
 
-from app.council.adapters.base import Completion, ProviderError
+from app.council.adapters.base import Completion, ProviderError, ProviderTimeout
 
 
 class AnthropicAdapter:
@@ -29,7 +29,9 @@ class AnthropicAdapter:
         # `from None` everywhere: SDK errors carry the request, which includes the API key header.
         except anthropic.APIStatusError as exc:
             raise ProviderError(self.name, exc.status_code) from None
-        except anthropic.APIConnectionError:  # includes timeouts
+        except anthropic.APITimeoutError:
+            raise ProviderTimeout(self.name, None) from None
+        except anthropic.APIConnectionError:
             raise ProviderError(self.name, None) from None
         if message.stop_reason == "refusal":
             raise ProviderError(self.name, None, "refused")

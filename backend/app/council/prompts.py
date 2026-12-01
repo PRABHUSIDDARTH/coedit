@@ -39,7 +39,67 @@ SYNTHESIS_SYSTEM = (
     "Write nothing before the first marker and use no other file names.\n" + _DATA_RULE
 )
 
-_STAGES = {DRAFT_SYSTEM: "draft", CRITIQUE_SYSTEM: "critique", SYNTHESIS_SYSTEM: "synthesis"}
+REVISION_SYSTEM = (
+    "You are the editor of a small council of engineers. Stage: revision.\n"
+    "You are given a project plan and findings from a SIMULATED survey: a language model played "
+    "made-up respondents. The findings are hypotheses to test, not market evidence.\n"
+    "Do NOT rewrite the plan. Propose patches to it, only where a finding justifies one. Do not "
+    "invent findings, numbers or users.\n"
+    "Reply with ONE JSON list and nothing else: no code fence and no other text. Each item is:\n"
+    '{"op": "replace" or "insert_after" or "delete", "find": "<text copied exactly from the '
+    'plan>", "text": "<the new text>", "finding_ids": ["<finding id>"], "rationale": '
+    '"<one sentence>"}\n'
+    "You work only in WHOLE SENTENCES. A whole sentence starts with its first word and ends "
+    "with its . ! or ?\n"
+    'replace: "find" is one or more whole sentences of the plan and "text" is the whole '
+    'sentences that take their place. delete: "find" is one or more whole sentences, with no '
+    '"text". insert_after: "find" ends at the end of a sentence and "text" is whole new '
+    "sentences to add after it.\n"
+    "NEVER add words inside a sentence. To change part of a sentence, replace the WHOLE "
+    'sentence with a rewritten one. Every "text" starts with a capital letter and ends '
+    "with . ! or ?\n"
+    '"find" is copied letter for letter from the plan, including its final . ! or ?, and occurs '
+    "there exactly once. For replace, the new text must differ from the found text. Cite only "
+    "ids listed in the findings. A program applies the patches to the plan and throws away any "
+    "patch that breaks these rules or would leave a broken sentence, doubled punctuation, "
+    "doubled spaces or an empty line. If no finding justifies a change, reply with [].\n"
+    + _DATA_RULE
+)
+CONTRACTS_SYSTEM = (
+    "You are the editor of a small council of engineers. Stage: contracts.\n"
+    "Write the interface contract for the plan you are given. Reply with ONE JSON object and "
+    "nothing else: no code fence, no YAML and no other text. Its shape:\n"
+    '{"endpoints": [{"method": "GET", "path": "/things", "summary": "<one sentence>", '
+    '"request": null, "response": "Thing"}], "components": [{"name": "Thing", "schema": '
+    '{"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}}]}\n'
+    'List each method and path only once. "request" and "response" are the NAME of a '
+    'component, or null. Every POST, PUT and PATCH endpoint has a request. "response" is '
+    'null only when nothing is returned. "components" holds one JSON Schema per main data '
+    "record or event, at least one and at most five, each name once; inside a schema, refer to "
+    'another one as {"$ref": "#/components/schemas/<name>"}. Keep it small. A program checks '
+    "the JSON and writes the OpenAPI file from it.\n" + _DATA_RULE
+)
+
+ARCHITECTURE_SYSTEM = (
+    "You are the editor of a small council of engineers. Stage: architecture.\n"
+    "Write ARCHITECTURE.md for the plan you are given. Use Markdown with at least three "
+    "headings (lines that start with #), for example Overview, Components, Data model, API, "
+    "Key decisions and Risks.\n"
+    "The ONLY endpoints you may name are those in the allowed endpoint list, which comes from "
+    "the API contract. Write each as METHOD /path exactly as listed. Name no other endpoint.\n"
+    "The only technology you may present as decided is technology the plan itself names. Put "
+    "every other technology choice on its own line that starts with 'Assumption:'.\n"
+    "Output only the content of the file: no preamble and no code fence around it.\n" + _DATA_RULE
+)
+
+_STAGES = {
+    ARCHITECTURE_SYSTEM: "architecture",
+    DRAFT_SYSTEM: "draft",
+    CRITIQUE_SYSTEM: "critique",
+    SYNTHESIS_SYSTEM: "synthesis",
+    REVISION_SYSTEM: "revision",
+    CONTRACTS_SYSTEM: "contracts",
+}
 _TAG = re.compile(r"<(/?)untrusted_source", re.IGNORECASE)
 _MARKER = re.compile(r"^=== FILE: (.+?) ===[ \t]*\r?\n?", re.MULTILINE)
 
@@ -73,6 +133,30 @@ def synthesis_user(brief: str, drafts: dict[str, str], critiques: dict[str, str]
     parts += [wrap(f"draft-{name}", text) for name, text in drafts.items()]
     parts += [wrap(f"critique-{name}", text) for name, text in critiques.items()]
     return "\n\n".join(parts)
+
+
+def revision_user(brief: str, findings_json: str) -> str:
+    return "\n\n".join(
+        [
+            "Here is the project plan, then the findings of the simulated survey.",
+            wrap("plan", brief),
+            wrap("findings", findings_json),
+        ]
+    )
+
+
+def contracts_user(plan: str) -> str:
+    return "Here is the project plan.\n\n" + wrap("plan", plan)
+
+
+def architecture_user(plan: str, endpoints: list[str]) -> str:
+    return "\n\n".join(
+        [
+            "Here is the project plan, then the only endpoints the API contract has.",
+            wrap("plan", plan),
+            wrap("allowed-endpoints", "\n".join(endpoints)),
+        ]
+    )
 
 
 # One outer code fence (``` or ```markdown) around the WHOLE reply, as some models emit.

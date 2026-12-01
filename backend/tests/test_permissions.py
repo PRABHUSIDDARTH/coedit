@@ -32,6 +32,7 @@ MUTATING: list[tuple[str, str, dict | None, str]] = [
     ("POST", "/api/workspaces/{workspace_id}/files", {"name": "New", "kind": "doc"}, "editor"),
     ("PATCH", "/api/files/{file_id}", {"name": "Renamed"}, "editor"),
     ("DELETE", "/api/files/{file_id}", None, "editor"),
+    ("POST", "/api/files/{file_id}/fix", {"text": "teh"}, "editor"),
     ("POST", "/api/files/upload", {"workspace_id": "{workspace_id}", **_UPLOAD}, "editor"),
     ("POST", "/api/files/{file_id}/versions", _UPLOAD, "editor"),
     (
@@ -41,6 +42,9 @@ MUTATING: list[tuple[str, str, dict | None, str]] = [
         "owner",
     ),
     ("POST", "/api/workspaces/{workspace_id}/council/models", {"preset": "groq"}, "owner"),
+    ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/cancel", None, "owner"),
+    ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/resume", {}, "owner"),
+    ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/rerun", {}, "owner"),
 ]
 
 

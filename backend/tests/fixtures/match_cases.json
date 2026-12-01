@@ -1,0 +1,131 @@
+{
+  "description": "Whole-word matching for Fix mistakes. Read by backend/tests/test_fix_matching.py and frontend/src/lib/fix-anchor.test.ts, which must agree. Offsets are UTF-16 units.",
+  "cases": [
+    {
+      "name": "are is not found inside spare",
+      "text": "Each of the spare chairs are stacked.",
+      "part": "are",
+      "starts": [
+        25
+      ]
+    },
+    {
+      "name": "is is not found inside this",
+      "text": "The pots in this shed is cracked.",
+      "part": "is",
+      "starts": [
+        22
+      ]
+    },
+    {
+      "name": "a is not found inside other words",
+      "text": "The apiary needs a extra hive.",
+      "part": "a",
+      "starts": [
+        17
+      ]
+    },
+    {
+      "name": "a word only inside another word is not found",
+      "text": "The spare key.",
+      "part": "are",
+      "starts": []
+    },
+    {
+      "name": "both whole words are found",
+      "text": "teh cat and teh dog",
+      "part": "teh",
+      "starts": [
+        0,
+        12
+      ]
+    },
+    {
+      "name": "a contraction is one word",
+      "text": "It's late and it is cold.",
+      "part": "it",
+      "starts": [
+        14
+      ]
+    },
+    {
+      "name": "a curly apostrophe also joins",
+      "text": "It\u2019s late.",
+      "part": "It",
+      "starts": []
+    },
+    {
+      "name": "the contraction itself is found",
+      "text": "It's late.",
+      "part": "It's",
+      "starts": [
+        0
+      ]
+    },
+    {
+      "name": "quotes around a word do not join it",
+      "text": "He said 'teh' twice.",
+      "part": "teh",
+      "starts": [
+        9
+      ]
+    },
+    {
+      "name": "a hyphen separates words",
+      "text": "An e-mail list.",
+      "part": "mail",
+      "starts": [
+        5
+      ]
+    },
+    {
+      "name": "digits and underscores are word characters",
+      "text": "id_teh teh2 teh.",
+      "part": "teh",
+      "starts": [
+        12
+      ]
+    },
+    {
+      "name": "punctuation needs no word boundary",
+      "text": "Wait,, then go.",
+      "part": ",,",
+      "starts": [
+        4
+      ]
+    },
+    {
+      "name": "a phrase must end on a word boundary",
+      "text": "Send it to teams. Send it to team.",
+      "part": "to team",
+      "starts": [
+        26
+      ]
+    },
+    {
+      "name": "an accented letter continues the word",
+      "text": "a cafe\u0301 and a cafe",
+      "part": "cafe",
+      "starts": [
+        14
+      ]
+    },
+    {
+      "name": "offsets count UTF-16 units",
+      "text": "\ud83d\ude00 teh end",
+      "part": "teh",
+      "starts": [
+        3
+      ]
+    },
+    {
+      "name": "repeated words overlap",
+      "text": "the the the",
+      "part": "the the",
+      "starts": [
+        0,
+        4
+      ]
+    }
+  ]
+}

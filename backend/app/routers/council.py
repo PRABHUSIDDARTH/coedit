@@ -1,9 +1,12 @@
+import secrets
 import uuid
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
+from urllib.parse import urlsplit
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from sqlalchemy import select
@@ -17,8 +20,20 @@ from app.council.adapters.openai_compat import OpenAICompatAdapter
 from app.council.models_list import list_models
 from app.council.presets import get_presets, preset_hosts
 from app.council.seats import SeatConfig
+from app.council.survey import job, outputs, personas
+from app.council.survey.runner import MAX_CONCURRENCY
 from app.deps import CurrentUser, DbSession, require_role
-from app.models import CouncilRun, CouncilStep, Provider, ProviderKey, Role, RunStatus, Stage, User
+from app.models import (
+    CouncilRun,
+    CouncilStep,
+    Provider,
+    ProviderKey,
+    Role,
+    RunStatus,
+    Stage,
+    SurveyRun,
+    User,
+)
 from app.routers.folders import folder_in_workspace
 from app.services import crypto
 
@@ -32,8 +47,17 @@ def get_seat_factory() -> SeatFactory:
     """FastAPI dependency (tests override it): builds the adapter for a custom seat."""
     settings = get_settings()
     return lambda seat: OpenAICompatAdapter(
-        seat, allow_local=settings.council_allow_local_providers, preset_hosts=preset_hosts()
+        seat,
+        allow_local=settings.council_allow_local_providers,
+        preset_hosts=preset_hosts(),
+        local_server=_same_server(seat.base_url, settings.doclm_url),
     )
+
+
+def _same_server(url: str, other: str) -> bool:
+    """Same scheme, host and port. (Two names for one host are not recognised.)"""
+    a, b = urlsplit(url.strip()), urlsplit(other.strip())
+    return bool(b.netloc) and (a.scheme, a.netloc.lower()) == (b.scheme, b.netloc.lower())
 
 
 class SeatIn(BaseModel):
@@ -50,6 +74,22 @@ class SeatIn(BaseModel):
     price_out: Decimal | None = Field(default=None, ge=0, le=10_000)
     token_cap: int = Field(gt=0)
     api_key: SecretStr | None = None
+    #: per attempt; left out = 300 for a local server, 110 for any other
+    timeout_seconds: int | None = Field(default=None, ge=10, le=900)
+
+
+def get_survey_transport() -> httpx.AsyncBaseTransport | None:
+    """FastAPI dependency: how persona calls reach DOCLM_URL (tests override it with a mock)."""
+    return None
+
+
+class SurveyIn(BaseModel):
+    """Run a founder survey before the council. `weights` replaces whole persona attributes."""
+
+    n: int = Field(default=personas.DEFAULT_N, ge=1, le=personas.MAX_N)
+    seed: int | None = Field(default=None, ge=0, le=2**31 - 1)  # None = pick one and store it
+    concurrency: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY)
+    weights: dict[str, dict[str, float]] | None = None
 
 
 class RunIn(BaseModel):
@@ -60,6 +100,34 @@ class RunIn(BaseModel):
     # Larger values are accepted and clamped to the server maximum (200k tokens / $5).
     token_cap: int = Field(gt=0)
     cost_cap_usd: Decimal = Field(gt=0)
+    survey: SurveyIn | None = None
+    #: survey runs only: a seat that does revision, contracts and architecture and NOTHING else
+    #: (no drafts, critiques, final files or personas). The run's cost cap is then at most $1.
+    stage_seat: Annotated[str, StringConstraints(max_length=40)] | None = None
+
+
+#: hard spending cap of a run (or re-run) that uses a stage seat
+STAGE_SEAT_COST_CAP_USD = Decimal(1)
+
+
+def split_stage_seat(
+    adapters: dict[str, LLMAdapter], stage_seat: str | None, synth_provider: str
+) -> tuple[dict[str, LLMAdapter], tuple[str, LLMAdapter] | None]:
+    """(the seats that draft, critique and write, the stage seat or None); 409 if unusable."""
+    if stage_seat is None:
+        return adapters, None
+
+    def refuse(message: str) -> HTTPException:
+        return HTTPException(status.HTTP_409_CONFLICT, message)
+
+    if stage_seat not in adapters:
+        raise refuse("The stage seat is not one of the seats of this run.")
+    if stage_seat == synth_provider:
+        raise refuse("The stage seat cannot also write the final files: pick another seat.")
+    council = {seat: a for seat, a in adapters.items() if seat != stage_seat}
+    if len(council) < 2:
+        raise refuse("Besides the stage seat, the council needs at least two other seats.")
+    return council, (stage_seat, adapters[stage_seat])
 
 
 class StepOut(BaseModel):
@@ -72,6 +140,9 @@ class StepOut(BaseModel):
     ok: bool
     error: str | None
     scores: dict[str, int] | None = None
+    timeout_seconds: int | None = None
+    sdk_retries: int | None = None
+    retry_of: str | None = None
 
 
 class RunOut(BaseModel):
@@ -92,6 +163,17 @@ class RunOut(BaseModel):
     steps: list[StepOut] = []
     #: one line per failed step ("critique by groq: critique scores could not be parsed")
     report: list[str] = []
+    #: this run began with a founder survey (see /survey)
+    has_survey: bool = False
+    #: every seat is one underlying model: not a multi-model debate
+    single_model: bool = False
+    #: calls that ran out of time, and calls repeated (by the pipeline or the client library)
+    timeouts: int = 0
+    retries: int = 0
+    #: a survey run that ended with something missing: what is kept, and where a re-run goes on
+    partial: bool = False
+    failed_stage: str | None = None
+    resume_stages: list[str] = []
 
 
 class ProviderInfo(BaseModel):
@@ -113,6 +195,10 @@ class ConfigOut(BaseModel):
     allow_local_providers: bool
     max_token_cap: int
     max_cost_cap_usd: Decimal
+    survey_available: bool  # DOCLM_URL is set; the URL itself is never sent
+    fix_available: bool  # the same condition: "Fix mistakes" in documents
+    survey_default_n: int
+    survey_max_n: int
 
 
 @router.get("/council/config", response_model=ConfigOut)
@@ -143,6 +229,10 @@ async def council_config(user: CurrentUser, db: DbSession) -> ConfigOut:
         allow_local_providers=settings.council_allow_local_providers,
         max_token_cap=pipeline.HARD_TOKEN_CAP,
         max_cost_cap_usd=pipeline.HARD_COST_CAP_USD,
+        survey_available=bool(settings.doclm_url.strip()),
+        fix_available=bool(settings.doclm_url.strip()),
+        survey_default_n=personas.DEFAULT_N,
+        survey_max_n=personas.MAX_N,
     )
 
 
@@ -198,6 +288,7 @@ async def _validated_seats(seats: list[SeatIn]) -> list[SeatConfig]:
                 seat.price_out,
                 seat.token_cap,
                 key or None,
+                seat.timeout_seconds,
             )
         )
     return out
@@ -262,24 +353,20 @@ async def start_run(
     db: DbSession,
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
     seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],
-) -> CouncilRun:
+    survey_transport: Annotated[httpx.AsyncBaseTransport | None, Depends(get_survey_transport)],
+) -> RunOut:
     await require_role(db, user, workspace_id, Role.owner)
     await folder_in_workspace(db, body.output_folder_id, workspace_id)
-    keys = await _decrypted_keys(db, user)
-    adapters: dict[str, LLMAdapter] = dict(factory(keys))
-    if body.seats:
-        # Custom seats make their own council: native providers take part only with a key of
-        # their own (no demo seats next to real ones), unless the demo mode is switched on.
-        if not get_settings().council_fake:
-            adapters = {p: a for p, a in adapters.items() if Provider(p) in keys}
-        for seat in await _validated_seats(body.seats):
-            adapters[seat.seat_id] = seat_factory(seat)
-    if len(adapters) < 2 or body.synth_provider not in adapters:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "The council needs at least two seats, and the synthesis seat must be one of them. "
-            "Add a provider API key under Settings or add an OpenAI-compatible seat.",
-        )
+    if body.stage_seat is not None and body.survey is None:
+        raise _bad("A stage seat is only for a run with a founder survey.")
+    survey = _survey_row(body.survey) if body.survey else None
+    adapters = await council_adapters(
+        db, user, body.seats, body.synth_provider, factory, seat_factory
+    )
+    adapters, stage = split_stage_seat(adapters, body.stage_seat, body.synth_provider)
+    cost_cap = min(body.cost_cap_usd, pipeline.HARD_COST_CAP_USD)
+    if stage is not None:
+        cost_cap = min(cost_cap, STAGE_SEAT_COST_CAP_USD)
     run = CouncilRun(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -288,16 +375,86 @@ async def start_run(
         brief=body.brief,
         synth_provider=body.synth_provider,
         status=RunStatus.queued,
+        single_model=pipeline.single_model(adapters),
         token_cap=min(body.token_cap, pipeline.HARD_TOKEN_CAP),
-        cost_cap_usd=min(body.cost_cap_usd, pipeline.HARD_COST_CAP_USD),
+        cost_cap_usd=cost_cap,
         tokens_used=0,
         cost_usd=Decimal(0),
     )
     db.add(run)
+    if survey is not None:
+        await db.flush()
+        survey.run_id = run.id
+        db.add(survey)
     await db.commit()
     await db.refresh(run)
-    pipeline.launch(run.id, adapters)  # the decrypted keys live only inside these adapters
-    return run
+    # the decrypted keys live only inside these adapters
+    pipeline.launch(run.id, adapters, survey_transport, stage_seat=stage)
+    return run_summary(run, survey is not None)
+
+
+def run_summary(run: CouncilRun, has_survey: bool) -> RunOut:
+    out = RunOut.model_validate(run)
+    out.has_survey = has_survey
+    return out
+
+
+def require_survey_available() -> None:
+    if not get_settings().doclm_url.strip():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The founder survey is not available: DOCLM_URL is not set.",
+        )
+
+
+def _survey_row(body: SurveyIn) -> SurveyRun:
+    require_survey_available()
+    try:
+        weights = personas.resolve_config(body.weights)
+    except ValueError as exc:
+        raise _bad(f"Survey weights: {exc}") from None
+    seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
+    return SurveyRun(
+        n=body.n,
+        seed=seed,
+        concurrency=body.concurrency or get_settings().survey_concurrency,
+        weights=weights,
+    )
+
+
+async def council_adapters(
+    db: AsyncSession,
+    user: User,
+    seats: list[SeatIn],
+    synth_provider: str,
+    factory: AdapterFactory,
+    seat_factory: SeatFactory,
+) -> dict[str, LLMAdapter]:
+    """The seats a run (or a resumed run) works with; 409 if they cannot make a council."""
+    keys = await _decrypted_keys(db, user)
+    adapters: dict[str, LLMAdapter] = dict(factory(keys))
+    if seats:
+        # Custom seats make their own council: native providers take part only with a key of
+        # their own (no demo seats next to real ones), unless the demo mode is switched on.
+        if not get_settings().council_fake:
+            adapters = {p: a for p, a in adapters.items() if Provider(p) in keys}
+        for seat in await _validated_seats(seats):
+            adapters[seat.seat_id] = seat_factory(seat)
+    if len(adapters) < 2 or synth_provider not in adapters:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The council needs at least two seats, and the synthesis seat must be one of them. "
+            "Add a provider API key under Settings or add an OpenAI-compatible seat.",
+        )
+    return adapters
+
+
+async def _mark_partial(out: RunOut, run: CouncilRun) -> bool:
+    """For a survey run: "partial" is worked out from what is stored; `status` stays as it is."""
+    if resume := await job.resume_point(run):
+        out.partial, out.failed_stage = True, resume.failed_stage
+        out.resume_stages = list(resume.stages)
+    return out.partial
 
 
 async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
@@ -306,7 +463,8 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
             select(CouncilStep).where(CouncilStep.run_id == run.id).order_by(CouncilStep.created_at)
         )
     ).all()
-    out = RunOut.model_validate(run)
+    survey = await db.get(SurveyRun, run.id)
+    out = run_summary(run, survey is not None)
     out.steps = [
         StepOut(
             stage=s.stage,
@@ -318,10 +476,42 @@ async def _run_out(db: AsyncSession, run: CouncilRun) -> RunOut:
             ok=s.error is None,
             error=s.error,
             scores=s.scores,
+            timeout_seconds=s.timeout_seconds,
+            sdk_retries=s.sdk_retries,
+            retry_of=s.retry_of,
         )
         for s in steps
     ]
     out.report = [f"{s.stage.value} by {s.provider}: {s.error}" for s in steps if s.error]
+    out.timeouts = sum(1 for s in steps if (s.error or "").startswith("timed out"))
+    out.retries = sum((s.retry_of is not None) + (s.sdk_retries or 0) for s in steps)
+    if survey is not None and await _mark_partial(out, run):
+        out.report.append(f"partial: failed at {out.failed_stage}")
+    if survey is not None and (dropped := await job.dropped_duplicates(run.id)):
+        out.report.append(
+            f"contracts: {len(dropped)} repeated endpoint or schema left out (the first was "
+            f"kept): {', '.join(dropped)}"
+        )
+    if survey is not None and survey.revised_plan is not None:
+        if not survey.changes:
+            out.report.append("survey did not change the plan")
+        if survey.rejected_changes:
+            counts = outputs.rejected_by_reason(survey.rejected_changes)
+            reasons = ", ".join(f"{k.replace('_', ' ')} x{v}" for k, v in counts.items())
+            out.report.append(f"{len(survey.rejected_changes)} patches rejected: {reasons}")
+    if survey is not None and run.status not in pipeline.ACTIVE:
+        files = await job.artifacts(run.id)
+        if earlier := sorted(n for n, c in files.items() if outputs.is_earlier(c)):
+            out.report.append(
+                f"not regenerated, kept from an earlier plan and marked: {', '.join(earlier)}"
+            )
+        if run.status == RunStatus.done and "PRD.md" not in files:
+            out.report.append("the synthesis stage did not produce PRD.md")
+    if survey is not None:  # files that failed their checks are not saved: say so here
+        for problems in (survey.contract_problems, survey.architecture_problems):
+            out.report += [
+                f"{name} not saved: {'; '.join(found)}" for name, found in (problems or {}).items()
+            ]
     return out
 
 
@@ -334,7 +524,15 @@ async def list_runs(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -
         .order_by(CouncilRun.created_at.desc())
         .limit(10)
     )
-    return [RunOut.model_validate(run) for run in runs]
+    runs = list(runs)
+    surveyed = set(
+        await db.scalars(select(SurveyRun.run_id).where(SurveyRun.run_id.in_([r.id for r in runs])))
+    )
+    out = [run_summary(run, run.id in surveyed) for run in runs]
+    for row, run in zip(out, runs, strict=True):
+        if row.has_survey:  # at most ten rows; each needs a few queries of its own
+            await _mark_partial(row, run)
+    return out
 
 
 @router.get("/council/runs/{run_id}", response_model=RunOut)

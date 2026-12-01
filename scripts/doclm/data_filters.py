@@ -20,6 +20,7 @@ from scoring import PREAMBLE, _complete, _words, contains_phrase
 
 DICT_PATH = Path("/usr/share/dict/words")
 DICT_EXTRA = (Path("/usr/share/dict/british-english"),)  # system lists; British spellings occur
+EXTRA_WORDS_PATH = Path(__file__).resolve().parent / "data_wordlist_extra.txt"
 MAX_FACTS = 8  # a passage with more key facts than this cannot be summarized within the limits
 
 _MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
@@ -32,7 +33,40 @@ DATE_RE = re.compile(
 NUM_RE = re.compile(r"(?<![\w.])\$?\d[\d,]*(?:\.\d+)?(?:\s?(?:%|percent|per cent))?")
 CAP_SEQ_RE = re.compile(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b")
 CAP_WORD_RE = re.compile(r"\b[A-Z][a-z]{2,}\b")
-TOKEN_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+_WORD = r"[A-Za-z]+(?:'[A-Za-z]+)?"
+TOKEN_RE = re.compile(rf"{_WORD}(?:-{_WORD})*")  # a hyphenated compound is one token
+
+# candidate-summary reject reasons, in reporting order (the first failing one is the primary)
+CANDIDATE_FILTERS = (
+    "empty", "truncated", "preamble", "markdown_or_multiline", "incomplete", "over_word_limit",
+    "not_shorter_than_source", "missing_key_facts", "prompt_leakage", "word_count_note",
+    "ungrounded_number",
+)  # fmt: skip
+# words that point back at the prompt instead of summarizing
+LEAK_RE = re.compile(
+    r"\b(?:untrusted|the source|the document|the text above|the passage)s?\b", re.IGNORECASE
+)
+_NUMBER_WORD = (
+    "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen"
+    "|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+    "|hundred)"
+)
+_COUNT_NOTE_RES = (
+    re.compile(r"\([^()]*\d[^()]*\)"),  # any parenthetical with a digit
+    re.compile(  # "(fifty words)", "[about 50 words]"; "(in other words)" is not a note
+        r"[(\[]\s*(?:(?:about|approximately|exactly|under)\s+)?"
+        rf"(?:\d+|{_NUMBER_WORD}(?:[-\s]{_NUMBER_WORD})?)\s+words\s*[)\]]",
+        re.IGNORECASE,
+    ),
+    re.compile(r"[(\[]\s*word count\b[^()\[\]]*[)\]]", re.IGNORECASE),
+    # a note after the last sentence: "... again. 50 words." / "... - [50 words]"
+    re.compile(
+        r"(?:[.!?]|\s[-–—])\s*\[?\s*(?:word count\s*:?\s*\d+(?:\s+words?)?|\d+\s+words?)\s*\]?\.?$",
+        re.IGNORECASE,
+    ),
+)
+# digits with thousands commas or decimals, and whether a percent sign or word follows
+_ANY_NUM_RE = re.compile(r"(\d+(?:,\d{3})*(?:\.\d+)?)(\s?%|[\s-]?per\s?cent\b)?", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
@@ -52,6 +86,14 @@ def common_words(path: str = str(DICT_PATH)) -> frozenset[str]:
     return frozenset(w for w in words if w == w.lower())
 
 
+@lru_cache(maxsize=1)
+def extra_words() -> frozenset[str]:
+    """Hand-listed words: accepted by clean_text_problems (passages and suggest_edits windows) and
+    never emitted by the error injector as a typo. Not merged into load_vocab, which also decides
+    which words the injector may corrupt."""
+    return frozenset(EXTRA_WORDS_PATH.read_text(encoding="utf-8").lower().split())
+
+
 def normalize_quotes(text: str) -> str:
     return text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').strip()
 
@@ -65,11 +107,32 @@ def _known(word: str, vocab: frozenset[str], names: frozenset[str] = frozenset()
     return w in vocab or w in names or (w.endswith("s") and w[:-1] in vocab)
 
 
+def unknown_words(
+    text: str, vocab: frozenset[str], names: frozenset[str] = frozenset()
+) -> list[str]:
+    """Spelling misses in text order. Lower-case and sentence-initial words are checked. A
+    hyphenated compound passes if it is listed whole or if every checked part is listed;
+    otherwise the whole compound is reported, never a fragment of it."""
+    out: list[str] = []
+    for m in TOKEN_RE.finditer(text):
+        w = m.group(0)
+        if _known(w, vocab, names):
+            continue
+        start_of_sentence = m.start() == 0 or text[: m.start()].rstrip().endswith((".", "!", "?"))
+        if any(
+            (part[0].islower() or (i == 0 and start_of_sentence)) and not _known(part, vocab, names)
+            for i, part in enumerate(w.split("-"))
+        ):
+            out.append(w)
+    return out
+
+
 def clean_text_problems(
     text: str, vocab: frozenset[str], names: frozenset[str] = frozenset()
 ) -> list[str]:
     """Reasons `text` is not safe to use as gold-clean text. Empty list = clean as far as code can
-    tell. This catches spelling and formatting only: grammar is NOT verified."""
+    tell. This catches spelling and formatting only: grammar is NOT verified. Used for passages
+    and for suggest_edits windows."""
     out: list[str] = []
     if not text.strip():
         return ["empty"]
@@ -92,12 +155,9 @@ def clean_text_problems(
     if not text[:1].isupper():
         out.append("no_capital_start")
     # spelling: lower-case words (and sentence-initial words) must be in the dictionary
-    for m in TOKEN_RE.finditer(text):
-        w = m.group(0)
-        start_of_sentence = m.start() == 0 or text[: m.start()].rstrip().endswith((".", "!", "?"))
-        if (w[0].islower() or start_of_sentence) and not _known(w, vocab, names):
-            out.append("unknown_word")
-            break
+    # extra words go in with `names`: matched as listed (any case), with no plural fallback
+    if unknown_words(text, vocab, names | extra_words()):
+        out.append("unknown_word")
     return out
 
 
@@ -170,10 +230,27 @@ def passage_problems(
     return out
 
 
+def numbers_in(text: str) -> dict[tuple[str, bool], str]:
+    """Every digit number as (value, is_percent) -> how to show it. "35%", "35 percent" and
+    "35 per cent" are one key; a plain 35 is a different one. Number words are not read."""
+    out: dict[tuple[str, bool], str] = {}
+    for m in _ANY_NUM_RE.finditer(text):
+        key = (m.group(1).replace(",", ""), bool(m.group(2)))
+        out.setdefault(key, m.group(1) + ("%" if m.group(2) else ""))
+    return out
+
+
+def ungrounded_numbers(summary: str, source: str) -> list[str]:
+    """Numbers in the summary that the source passage does not contain."""
+    known = numbers_in(source)
+    return [shown for key, shown in numbers_in(summary).items() if key not in known]
+
+
 @dataclass
 class CandidateVerdict:
     problems: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    ungrounded: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -211,4 +288,11 @@ def candidate_problems(
     v.missing = [f for f in facts.all() if not contains_phrase(t, f)]
     if v.missing:
         v.problems.append("missing_key_facts")
+    if LEAK_RE.search(t):
+        v.problems.append("prompt_leakage")
+    if any(r.search(t) for r in _COUNT_NOTE_RES):
+        v.problems.append("word_count_note")
+    v.ungrounded = ungrounded_numbers(t, source)
+    if v.ungrounded:
+        v.problems.append("ungrounded_number")
     return v

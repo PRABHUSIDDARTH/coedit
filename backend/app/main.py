@@ -19,18 +19,22 @@ from app.routers import (
     canvas,
     council,
     files,
+    fix,
     folders,
     settings,
+    survey,
     tickets,
     workspaces,
 )
 from app.services import storage
+from app.startup_checks import log_warnings
 
 logging_redact.install()
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    log_warnings(get_settings())
     await pipeline.fail_interrupted_runs()
     if get_settings().storage_backend == "nexuscloud":
         # Refuses to start on an unsafe NEXUSCLOUD_BASE_URL (SSRF policy in services/nexuscloud.py).
@@ -64,9 +68,11 @@ for _router in (
     blobs.router,
     canvas.router,
     files.router,
+    fix.router,
     tickets.router,
     settings.router,
     council.router,
+    survey.router,
 ):
     app.include_router(_router)
 app.add_middleware(BodySizeLimitMiddleware)

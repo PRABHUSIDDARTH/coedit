@@ -7,9 +7,10 @@ different machine than the stack. Nothing below has been run in a browser.
 
 ## Setup
 ```bash
-docker compose up -d --build            # or add -f docker-compose.lan.yml for the two-device parts
+docker compose up -d --build            # two-device parts: -f docker-compose.yml -f docker-compose.lan.yml
 docker compose ps                       # db, api, sync, web: healthy
 ```
+Naming files with `-f` skips a local loopback-only `docker-compose.override.yml`: the web app and sync are then open to your network (see [RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md), step 6).
 Open DevTools (F12) before loading each page: **Console** (look for `Refused to ...`, `Content Security Policy`)
 and **Network** (look for red/blocked requests). Use a private window for user B, or `127.0.0.1` vs `localhost`
 (separate cookie jars). Use throwaway test accounts (e.g. `a@example.com`, `b@example.com`).
