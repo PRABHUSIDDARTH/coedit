@@ -99,7 +99,7 @@ Every sentence and number in the copy maps to a FACT, as an explicit visual labe
 | "What works today and what does not yet" / "Here is the honest line." | Section framing |
 | "Realtime docs and sheets" / "Multi-user editing with live sync, and comments in docs. The canvas is single-user." | Docs and sheets sync live; comments in docs; the canvas is single-user |
 | "An AI council" / "Model seats draft, critique each other and synthesise one handoff pack. All seats may share one underlying model unless you configure different ones." | AI council with caveat |
-| "One task: suggest_edits" / "An open base model (Phi-4-mini, MIT licence) with a small LoRA adapter, returning strict JSON edits..." Up to 4,000 characters per request. | docLM model card; the Fix mistakes limit of 4,000 characters. These features are not yet on `main` |
+| "One task: suggest_edits" / "An open base model (Phi-4-mini, MIT licence) with a small LoRA adapter, returning strict JSON edits..." Up to 4,000 characters per request. | docLM model card; the Fix mistakes limit of 4,000 characters. These features are on `main` |
 | "Not a general writing model" / "On the separate held-out multi-task set docLM did not improve: 0.591 vs base 0.597. That is why it is used only for suggest_edits." | Held-out multi-task 0.591 vs 0.597 (required in Honest Limits) |
 | "Unseen error types" / "0.530 on unseen error types, and that gain is not statistically significant. Spurious edits on clean text are 11.1% (base 97.8%), not zero." | Unseen 0.530 not significant; spurious 11.1% vs 97.8% |
 | "Founder survey is simulated" | Founder survey uses simulated respondents |

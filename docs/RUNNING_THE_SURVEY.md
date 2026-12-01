@@ -2,7 +2,9 @@
 
 > **Simulated respondents - hypotheses to test, not market evidence.**
 
-Run every command from the repository root, on the `docllm-feature` branch. Follow the order: **the database backup comes before anything that starts the API.**
+**Back up the database before starting the API from this code: migrations `0010` and `0011` are one-way.**
+
+Run every command from the repository root, on the `main` branch. Follow the order: **the database backup comes before anything that starts the API.**
 
 ## 0. Why the order matters
 
@@ -66,7 +68,7 @@ Read this now. Keep a copy of this page: the older code does not contain it.
 
    ```bash
    docker compose stop api sync web
-   git switch --detach f666afb          # newest commit that stops at 0009 (`main` also does, but has none of the docLM work)
+   git switch --detach f666afb          # newest commit that stops at 0009
    make db
    ```
 
@@ -80,7 +82,7 @@ Read this now. Keep a copy of this page: the older code does not contain it.
 
    This deletes everything written since the backup.
 
-3. Rebuild the old code: `docker compose up --build -d`. Return to this branch only when you want to migrate again: `git switch docllm-feature`.
+3. Rebuild the old code: `docker compose up --build -d`. Return to this branch only when you want to migrate again: `git switch main`.
 
 Never run `docker compose down -v` on this project: it deletes the volumes with your data.
 
