@@ -1,5 +1,7 @@
-# Nightly database backup. Install (docs/DEPLOY.md): copy to /etc/cron.d/coedit-backup, owned by
-# root, mode 644, after editing the two paths. Times are UTC on a cloud image.
+# Nightly backup. Install (docs/DEPLOY.md): copy to /etc/cron.d/coedit-backup, owned by root,
+# mode 644, after checking the paths. Times are UTC on a cloud image.
+# /etc/coedit-backup.env (root, mode 600; see backup.env.example) holds the off-VM settings. If it
+# is missing the job fails: it does not quietly fall back to local dumps.
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-17 2 * * * root BACKUP_DIR=/var/backups/coedit KEEP_DAYS=14 /opt/coedit/deploy/prod/scripts/backup.sh 2>&1 | logger -t coedit-backup
+17 2 * * * root { set -a && . /etc/coedit-backup.env && set +a && BACKUP_DIR=/var/backups/coedit KEEP_DAYS=14 /opt/coedit/deploy/prod/scripts/backup.sh; } 2>&1 | logger -t coedit-backup

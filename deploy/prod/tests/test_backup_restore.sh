@@ -12,7 +12,9 @@ PROD=$(cd "$(dirname "$0")/.." && pwd)
 REPO=$(cd "$PROD/../.." && pwd)
 work=$(mktemp -d /tmp/coedit-brt.XXXXXX)  # short: a socket path has a length limit
 started=0
+mock=
 cleanup() {
+  [ -z "$mock" ] || kill "$mock" 2>/dev/null || true
   [ "$started" = 0 ] || "$PGBIN/pg_ctl" -D "$work/data" -m immediate -w stop >/dev/null || true
   rm -rf "$work"
 }
@@ -21,6 +23,9 @@ trap cleanup EXIT
 export PATH="$PGBIN:$PATH" PGHOST="$work" PGPORT=5499 PG_LOCAL=1 PGSUPER=coedit
 export BACKUP_DIR="$work/backups"
 unset PGPASSWORD PGDATABASE PGUSER PGSERVICE
+# nothing from the caller's environment may point a test at a real bucket
+unset "${!BACKUP_S3_@}" BACKUP_ENCRYPTION_KEY BACKUP_OFFSITE BACKUP_REMOTE_KEEP_DAYS BACKUP_REMOTE_KEEP_MIN
+export UPLOADS_DIR="$work/blobs"
 
 initdb -D "$work/data" -U coedit --auth=trust >/dev/null
 pg_ctl -D "$work/data" -o "-c listen_addresses='' -k $work -p $PGPORT" -l "$work/log" -w start >/dev/null
@@ -54,8 +59,24 @@ fingerprint() {  # every table with its row count, plus the migration version
     from information_schema.tables where table_schema='public' and table_type='BASE TABLE') s"
   q "$1" "select version_num from alembic_version" 2>/dev/null || true
 }
+# one uploaded file, in the database and in the uploads directory, as the API stores it
+blob_body='an uploaded file'
+blob=$(printf '%s' "$blob_body" | sha256sum | cut -d' ' -f1)
+mkdir -p "$UPLOADS_DIR/${blob:0:2}" "$UPLOADS_DIR/tmp"
+printf '%s' "$blob_body" >"$UPLOADS_DIR/${blob:0:2}/$blob"
+echo half-written >"$UPLOADS_DIR/tmp/in-progress"
+q coedit "with w as (insert into workspaces (id, name, owner_id) select gen_random_uuid(), 'w', id from users limit 1 returning id, owner_id),
+  f as (insert into files (id, workspace_id, name, kind, created_by, current_version) select gen_random_uuid(), id, 'a.txt', 'blob', owner_id, 1 from w returning id, created_by)
+  insert into file_versions (id, file_id, version_no, storage_key, sha256, size_bytes, mime, created_by)
+  select gen_random_uuid(), id, 1, '$blob', '$blob', ${#blob_body}, 'text/plain', created_by from f" >/dev/null
 before=$(fingerprint coedit)
 
+local_only=$("$PROD/scripts/backup.sh")
+check "without off-VM settings it says there is no off-VM copy" \
+  "$(grep -c 'NO OFF-VM COPY' <<<"$local_only")" 1
+refused "BACKUP_OFFSITE=required fails when the settings are missing" \
+  env BACKUP_OFFSITE=required "$PROD/scripts/backup.sh"
+sleep 1; rm -f "$BACKUP_DIR"/*.dump
 "$PROD/scripts/backup.sh" >/dev/null
 coedit_dump=$(ls "$BACKUP_DIR"/coedit-*.dump)
 nexus_dump=$(ls "$BACKUP_DIR"/nexuscloud-*.dump)
@@ -78,7 +99,7 @@ refused "a truncated dump is refused" "$PROD/scripts/restore.sh" "$work/coedit-t
 check "and leaves no database behind" "$(q postgres "select count(*) from pg_database where datname='coedit_trunc'")" 0
 
 # swap: change the live data, then put the dump back in its place
-q coedit "delete from users" >/dev/null
+q coedit "delete from file_versions; delete from files; delete from workspaces; delete from users" >/dev/null
 PGAPPNAME=holder psql -X -U coedit -d coedit -c "select pg_sleep(20)" >/dev/null 2>&1 &
 holder=$!
 for _ in $(seq 50); do [ "$(q postgres "select count(*) from pg_stat_activity where application_name='holder'")" = 1 ] && break; sleep 0.1; done
@@ -103,6 +124,49 @@ sleep 1
 KEEP_DAYS=14 "$PROD/scripts/backup.sh" >/dev/null
 check "a good backup prunes old dumps" "$([ -e "$old" ] || echo gone)" gone
 check "and keeps recent ones" "$([ -e "$coedit_dump" ] && echo kept)" kept
+
+# --- the off-VM copy, against a mock bucket on loopback ---------------------------------------
+python3 "$PROD/tests/mock_s3.py" "$work/port" & mock=$!
+for _ in $(seq 100); do [ -s "$work/port" ] && break; sleep 0.1; done
+mockvar() { python3 -c "import sys; sys.path.insert(0, '$PROD/tests'); import mock_s3; print(getattr(mock_s3, '$1'))"; }
+export BACKUP_S3_ENDPOINT="http://127.0.0.1:$(cat "$work/port")" BACKUP_S3_BUCKET=$(mockvar BUCKET)
+export BACKUP_S3_ACCESS_KEY_ID=$(mockvar KEY_ID) BACKUP_S3_SECRET_ACCESS_KEY=$(mockvar SECRET)
+export BACKUP_ENCRYPTION_KEY="end-to-end-key-SENTINEL-0123456789abcdef" BACKUP_OFFSITE=required
+
+sleep 1
+if ! "$PROD/scripts/backup.sh" >"$work/offsite.log" 2>&1; then cat "$work/offsite.log"; echo "FAIL the off-VM backup"; exit 1; fi
+check "the off-VM copy was uploaded" "$(grep -c '^offsite: uploaded coedit-backup-' "$work/offsite.log")" 1
+check "no archive is left on this machine" "$(find "$BACKUP_DIR" -name '*.tar.gpg*' | wc -l)" 0
+check "neither the key nor the S3 secret is in the output" \
+  "$(grep -c -e "$BACKUP_ENCRYPTION_KEY" -e "$BACKUP_S3_SECRET_ACCESS_KEY" "$work/offsite.log" || true)" 0
+check "the bucket lists it" "$("$PROD/scripts/restore.sh" --list-offsite | grep -c '^coedit-backup-')" 1
+
+# the disaster: the VM's files and data are gone
+"$PROD/scripts/restore.sh" --fetch latest "$work/fetched" >/dev/null
+check "no downloaded archive is left behind" "$(find "$work" -maxdepth 1 -name '*.tar.gpg*' | wc -l)" 0
+"$PROD/scripts/restore.sh" "$(ls "$work"/fetched/db/coedit-*.dump)" coedit_offsite >/dev/null
+check "the database comes back from the off-VM copy" "$(fingerprint coedit_offsite)" "$before"
+check "both databases are in it" "$(ls "$work/fetched/db" | sed 's/-.*//' | tr '\n' ' ')" "coedit nexuscloud "
+rm -r "$UPLOADS_DIR"; mkdir -p "$UPLOADS_DIR"; chmod 755 "$UPLOADS_DIR"
+"$PROD/scripts/restore.sh" --uploads "$work/fetched/uploads" >/dev/null
+check "the uploaded file comes back" "$(cat "$UPLOADS_DIR/${blob:0:2}/$blob")" "$blob_body"
+check "half-written uploads were not copied" "$([ -e "$UPLOADS_DIR/tmp" ] || echo absent)" absent
+check "the uploads directory keeps its permissions" "$(stat -c %a "$UPLOADS_DIR")" 755
+echo changed >"$UPLOADS_DIR/${blob:0:2}/$blob"
+"$PROD/scripts/restore.sh" --uploads "$work/fetched/uploads" >/dev/null
+check "a file that is there is not overwritten" "$(cat "$UPLOADS_DIR/${blob:0:2}/$blob")" changed
+refused "a wrong key opens nothing" \
+  env BACKUP_ENCRYPTION_KEY="wrong-key-0123456789abcdef0123456789abcdef" "$PROD/scripts/restore.sh" --fetch latest "$work/wrong"
+check "and leaves nothing behind" "$(find "$work" -maxdepth 1 -name '*wrong*' | wc -l)" 0
+refused "a directory that is not a restored uploads directory is refused" \
+  "$PROD/scripts/restore.sh" --uploads "$work/fetched"
+
+# an upload that the database knows is gone from disk: no off-VM copy, local dumps still made
+rm "$UPLOADS_DIR/${blob:0:2}/$blob"; rm -f "$BACKUP_DIR"/*.dump; sleep 1
+refused "a missing uploaded file fails the backup" "$PROD/scripts/backup.sh"
+check "the local dumps are made all the same" "$(ls "$BACKUP_DIR"/*.dump | wc -l)" 2
+check "and no archive is left" "$(find "$BACKUP_DIR" -name '*.tar.gpg*' | wc -l)" 0
+check "and nothing new reached the bucket" "$("$PROD/scripts/restore.sh" --list-offsite | wc -l)" 1
 
 echo
 [ "$fails" = 0 ] && echo "backup/restore: all checks passed" || { echo "backup/restore: $fails check(s) failed"; exit 1; }

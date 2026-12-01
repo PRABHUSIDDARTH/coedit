@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# Restore one dump into a NEW database; optionally put it in the place of a live one.
+# Restore one dump into a NEW database; optionally put it in the place of a live one. Also gets
+# an off-VM backup back, and puts uploaded files back.
 #
+#   restore.sh --list-offsite                   # the backups in the bucket
+#   restore.sh --fetch NAME|latest NEW_DIR      # download, decrypt: NEW_DIR/db and /uploads
+#   restore.sh --uploads NEW_DIR/uploads        # add those files; existing ones are kept
 #   restore.sh DUMP NEW_DB                      # restore beside the live data (a rehearsal)
 #   restore.sh DUMP NEW_DB --swap-into LIVE_DB  # then rename LIVE_DB aside and NEW_DB to LIVE_DB
 #
@@ -10,6 +14,38 @@ set -euo pipefail
 . "$(dirname "$0")/pg.sh"
 
 die() { echo "restore: $*" >&2; exit 1; }
+offsite() { python3 "$(dirname "$0")/offsite.py" "$@"; }
+
+case ${1:-} in
+  --list-offsite)
+    [ $# -eq 1 ] || die "usage: restore.sh --list-offsite"
+    offsite list
+    exit 0
+    ;;
+  --fetch)
+    [ $# -eq 3 ] || die "usage: restore.sh --fetch NAME|latest NEW_DIR"
+    umask 077  # the unpacked dumps hold password hashes and encrypted keys
+    holding=$(mktemp -d "$(dirname "$3")/.fetch.XXXXXX")
+    trap 'rm -rf "$holding"' EXIT
+    offsite fetch "$2" "$holding/archive.tar.gpg"
+    offsite open "$holding/archive.tar.gpg" "$3"
+    echo "restore: the dumps are in $3/db and the uploaded files in $3/uploads."
+    echo "restore: they are NOT encrypted there: delete $3 when you are done."
+    exit 0
+    ;;
+  --uploads)
+    [ $# -eq 2 ] || die "usage: restore.sh --uploads RESTORED_DIR/uploads"
+    [ -d "$2" ] || die "no such directory: $2"
+    # only two-character folders of content-named files, as --fetch writes them
+    odd=$(cd "$2" && find . -mindepth 1 ! -regex '\./[0-9a-f][0-9a-f]' \
+      ! -regex '\./[0-9a-f][0-9a-f]/[0-9a-f]+' -print -quit)
+    [ -z "$odd" ] || die "$2 is not a restored uploads directory"
+    # files only: no directory entry that could change the permissions of an existing directory
+  (cd "$2" && find . -type f -print0 | tar --null --no-recursion -T - -cf -) | uploads_write
+    echo "restore: uploaded files added from $2"
+    exit 0
+    ;;
+esac
 usage="usage: restore.sh DUMP NEW_DB [--swap-into LIVE_DB]"
 [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$3" = --swap-into ]; } || die "$usage"
 dump=$1 target=$2 live=${4:-}
