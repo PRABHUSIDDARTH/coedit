@@ -1,3 +1,11 @@
+> **This file is a snapshot from before [PR #25](https://github.com/PRABHUSIDDARTH/coedit/pull/25) merged into `main` (merge commit `d987ee9`).** These statements below no longer hold:
+> - **`main` has no CI workflow.** The merge brought the workflow to `main`.
+> - **`main` is at `9cdb900`.** The merge moved it to `d987ee9`.
+> - **The pull request is not yet opened,** including the open decision whether to open it. The `docllm-feature` work reached `main` through PR #25, from `nexus-integration`. This does not settle the licence check named in that decision.
+> - **The `launch-site/README.md` correction is pending.** It was made together with this banner.
+>
+> For current state, see [BETA_TASKS.md](BETA_TASKS.md) and [the merged PR](https://github.com/PRABHUSIDDARTH/coedit/pull/25). Other statements below were not rechecked.
+
 # Handoff: core beta, docLM v3 and the draft pull request
 
 ## Core beta, branch `docllm-beta` (2026-11-30)
@@ -13,7 +21,7 @@ Cut from `docllm-feature` at `6bcb174`, worktree `~/coedit-beta`, pushed. `docll
 | `334346d` | CI workflow, `.gitleaksignore`, and a fix for a sync-test race on a new database |
 | after these | documents only (this file among them) |
 
-- **CI has run on GitHub:** [run 46444640553](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46444640553) on `334346d`, all six jobs passed (923 backend, 22 sync, 203 frontend tests). [Run 46445846272](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46445846272) on `b42f048` passed too. **Its `launch-site` job found no `launch-site/` and did nothing**; that build ran only locally, on a merge with `main`. The `pull_request` trigger has never run. No check is required for merging.
+- **CI has run on GitHub:** [run 46444640553](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46444640553) on `334346d`, all six jobs passed (923 backend, 22 sync, 203 frontend tests). [Run 46445846272](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46445846272) on `b42f048` passed too. **Its `launch-site` job found no `launch-site/` and did nothing**; that build ran only locally, on a merge with `main`. The `pull_request` trigger ran later, on [PR #25](https://github.com/PRABHUSIDDARTH/coedit/pull/25): in [run 46578320023](https://github.com/PRABHUSIDDARTH/coedit/actions/runs/46578320023) on `ab78fe2`, all six jobs passed. GitGuardian, a separate check, reported one finding there; the alert was then tagged a false positive. No check is required for merging.
 - **`main` gets no workflow** until this branch, or the workflow, is merged.
 - **Behaviour change in this branch's code:** even with `DOCLM_FALLBACK` set, the app would not fall back at all, because the editor sends no consent flag.
 - **Nothing is deployed:** your four containers were not rebuilt or recreated, the v2 server on 8009 was not restarted, and the proxy is not running. They have none of these changes.
