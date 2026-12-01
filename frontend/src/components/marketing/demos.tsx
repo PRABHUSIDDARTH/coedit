@@ -37,7 +37,7 @@ export function DocDemo({ className }: { className?: string }) {
     >
       <div className="relative space-y-3 p-6 text-sm leading-relaxed text-ink-2">
         <h3 className="text-xl font-semibold tracking-tight text-ink">Goal</h3>
-        <p>Move trial-to-paid conversion from 9% to 13% by the end of the quarter, without raising support load.</p>
+        <p>Raise the share of new workspaces that finish setup from 9% to 13% by the end of the quarter, without raising support load.</p>
         <p className="relative">
           We still need a <mark className="rounded-sm bg-warning/25 px-0.5 text-ink">written stop condition</mark> for the cohort release.
           <CursorTag name="Marcus" seat={2} className="left-[78%] top-4" />
@@ -46,21 +46,23 @@ export function DocDemo({ className }: { className?: string }) {
           <div className="mb-1 flex items-center gap-2 font-medium text-ink"><SeatAvatar name="Inés Duarte" seat={3} size={18} /> Inés Duarte</div>
           Can we say how many accounts would make us stop? Even a rough number helps.
         </div>
-        <p className="relative">The billing sync is the most likely place to break.<CursorTag name="Inés" seat={3} className="left-[46%] top-3" /></p>
+        <p className="relative">The data import is the most likely place to break.<CursorTag name="Inés" seat={3} className="left-[46%] top-3" /></p>
       </div>
     </Window>
   );
 }
 
 const CELLS: [string, string, string, string][] = [
-  ["Team", "640", "$12", "$7,680"],
-  ["Business", "210", "$29", "$6,090"],
-  ["Enterprise", "24", "$210", "$5,040"],
+  ["Design review", "6", "3", "18"],
+  ["Testing", "12", "4", "48"],
+  ["Docs", "5", "2", "10"],
 ];
+
+const columnSum = (column: number) => CELLS.reduce((sum, row) => sum + Number(row[column]), 0);
 
 export function SheetDemo({ className }: { className?: string }) {
   return (
-    <Window title="Q3 revenue model" className={className}>
+    <Window title="Q3 release estimate" className={className}>
       <div className="relative">
         <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 font-mono text-xs">
           <span className="rounded bg-raised px-1.5 py-0.5 text-ink-2">D2</span>
@@ -70,7 +72,7 @@ export function SheetDemo({ className }: { className?: string }) {
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="bg-raised text-left text-xs text-ink-3">
-              {["Plan", "Seats", "Price", "MRR"].map((h, i) => <th key={h} className={cn("border-b border-r border-border px-3 py-1.5 font-medium", i > 0 && "text-right")}>{h}</th>)}
+              {["Work", "Tasks", "Hours each", "Hours"].map((h, i) => <th key={h} className={cn("border-b border-r border-border px-3 py-1.5 font-medium", i > 0 && "text-right")}>{h}</th>)}
             </tr>
           </thead>
           <tbody className="font-mono text-xs">
@@ -85,7 +87,7 @@ export function SheetDemo({ className }: { className?: string }) {
                 ))}
               </tr>
             ))}
-            <tr className="bg-raised font-semibold"><td className="border-r border-border px-3 py-1.5 font-sans text-ink">Total</td><td className="border-r border-border px-3 py-1.5 text-right">874</td><td className="border-r border-border" /><td className="px-3 py-1.5 text-right">$18,810</td></tr>
+            <tr className="bg-raised font-semibold"><td className="border-r border-border px-3 py-1.5 font-sans text-ink">Total</td><td className="border-r border-border px-3 py-1.5 text-right">{columnSum(1)}</td><td className="border-r border-border" /><td className="px-3 py-1.5 text-right">{columnSum(3)}</td></tr>
           </tbody>
         </table>
       </div>
@@ -127,7 +129,7 @@ export function CouncilDemo({ className }: { className?: string }) {
     <div className={cn("space-y-3", className)}>
       <div className="rounded-xl border border-border bg-panel p-4 text-sm text-ink-2">
         <span className="text-xs font-medium text-ink-3">Question</span>
-        <p className="mt-1 text-ink">Should we ship the new pricing to everyone, or to a cohort first?</p>
+        <p className="mt-1 text-ink">Should we ship the new editor to everyone, or to a cohort first?</p>
       </div>
       <div className="grid gap-2 sm:grid-cols-3">
         {SEAT_LINES.map((s) => (
