@@ -1,0 +1,5 @@
+region           = "REPLACE-home-region"
+tenancy_ocid     = "ocid1.tenancy.oc1..REPLACE"
+compartment_ocid = "ocid1.compartment.oc1..REPLACE"
+ssh_source_cidr  = "203.0.113.10/32" # REPLACE with your public address, /32
+alert_emails     = "ops@example.com"
