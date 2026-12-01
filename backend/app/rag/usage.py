@@ -1,4 +1,5 @@
-"""The daily question cap, and the record of each question's model use (table rag_usage)."""
+"""The daily cap on questions that reach a model, and the record of each one's use (table
+rag_usage). A question refused before any model call has no row."""
 
 import uuid
 
@@ -19,8 +20,8 @@ async def reserve(
     model: str,
     limit: int,
 ) -> uuid.UUID | None:
-    """Count this question against today's cap and return its row, or None if the cap is
-    reached. Commits. The lock makes one user's concurrent questions take turns here, so they
+    """Call this immediately before the model call. Counts the question against today's cap and
+    returns its row, or None if the cap is reached. Commits. The lock makes one user's concurrent questions take turns here, so they
     cannot all pass the same count."""
     await db.execute(
         text("select pg_advisory_xact_lock(hashtextextended(:key, 0))"),

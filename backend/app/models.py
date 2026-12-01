@@ -413,7 +413,7 @@ class RagChunk(Base):
 
 
 class RagUsage(Base):
-    """One workspace question (see rag/usage.py). Mirrors the spend fields of CouncilStep; it
+    """One workspace question that reached a model (see rag/usage.py). Mirrors the spend fields of CouncilStep; it
     holds no question or answer text."""
 
     __tablename__ = "rag_usage"

@@ -205,15 +205,6 @@ async def ask(
             "This model has no listed price, so its spend cannot be recorded. Add it to "
             "COUNCIL_PRICES or choose another provider.",
         ) from None
-    # from here on the question counts, whether or not a model ends up being called
-    limit = get_settings().rag_daily_questions
-    usage_id = await usage.reserve(db, user_id, workspace_id, provider, adapter.model, limit)
-    if usage_id is None:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            f"You have reached today's limit of {limit} questions. It resets at 00:00 UTC.",
-        )
-
     await refresh_workspace(db, workspace_id, embedder)
     (vector,) = await asyncio.to_thread(embedder.embed, [body.question])
     hits = await retrieve(db, user_id, workspace_id, body.question, vector, embedder, rag.TOP_K)
@@ -221,7 +212,15 @@ async def ask(
         return await _with_notes(db, user_id, workspace_id, _refusal("weak_evidence"))
     if not demo:  # again, just before anything is sent: indexing can take a while
         await _require_hosted_allowed(db, workspace_id)
-    await db.commit()  # no transaction is held while the model works
+    # Counted here, with nothing left that can refuse before the call: a refusal before any
+    # model call costs the user nothing. It commits, so no transaction is held meanwhile.
+    limit = get_settings().rag_daily_questions
+    usage_id = await usage.reserve(db, user_id, workspace_id, provider, adapter.model, limit)
+    if usage_id is None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"You have reached today's limit of {limit} questions. It resets at 00:00 UTC.",
+        )
 
     try:
         completion = await asyncio.wait_for(
