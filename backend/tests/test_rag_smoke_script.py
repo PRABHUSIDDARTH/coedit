@@ -80,7 +80,12 @@ def test_the_key_leaves_the_environment_and_the_settings_hide_it(environment) ->
     environment.setenv("ANTHROPIC_BASE_URL", "http://elsewhere.invalid")
     environment.setenv("OPENAI_LOG", "debug")
     environment.setenv("ANTHROPIC_LOG", "debug")
+    # the app reads its own base-URL settings from the environment, in any letter case
+    environment.setenv("GOOGLE_BASE_URL", "http://elsewhere.invalid")
+    environment.setenv("google_base_url", "http://elsewhere.invalid")
+    environment.setenv("Openai_Base_Url", "http://elsewhere.invalid")
     smoke.main([], look)
+    assert not [name for name in seen["env"] if name.upper().endswith("_BASE_URL")]
     assert CANARY not in " ".join(seen["env"].values()) and CANARY not in seen["repr"]
     for name in ("RAG_SMOKE_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_LOG", "ANTHROPIC_LOG"):
         assert name not in seen["env"]

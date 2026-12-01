@@ -1,6 +1,7 @@
 """Ask a REAL model five fixed questions through "Ask workspace", with your own provider key.
 
-This calls a paid provider (5 questions at most, 4 of them expected to reach the model). It
+This calls a paid provider: five questions, each expected to reach the model (up to five
+paid calls). It
 runs the real route, indexer, permissions and embedding model in this process, against a
 throwaway database. It does not use or need your running Coedit.
 
@@ -57,7 +58,9 @@ UNSET = (
     "OPENAI_LOG",
     "GOOGLE_API_KEY",
     "GEMINI_API_KEY",
+    "GOOGLE_BASE_URL",  # the app's own setting for Google
     "GOOGLE_GEMINI_BASE_URL",
+    "GOOGLE_VERTEX_BASE_URL",
     "GOOGLE_GENAI_USE_VERTEXAI",
     "SSLKEYLOGFILE",
 )
@@ -152,8 +155,8 @@ class CannotRun(Exception):
 def read_setup(arguments: list[str]) -> Setup:
     """Takes the key out of the environment, so nothing started later inherits it."""
     key = os.environ.pop("RAG_SMOKE_API_KEY", "").strip()
-    for name in UNSET:
-        os.environ.pop(name, None)
+    for name in [n for n in os.environ if n.upper() in UNSET]:  # settings ignore letter case
+        os.environ.pop(name)
     if arguments:
         raise CannotRun("This script takes no arguments. Never put a key on a command line.")
     if len(key) < 8:
