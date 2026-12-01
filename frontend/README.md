@@ -24,7 +24,7 @@ flag and swap `@tailwindcss/postcss` for the Turbopack loader, but nothing requi
 
 | Route | What it is |
 |---|---|
-| `/` | Marketing site: hero, product tour, pricing |
+| `/` | Marketing site: hero and product tour |
 | `/login`, `/signup` | Sign-in and sign-up (UI only; any valid-looking details continue) |
 | `/app` | Workspace home: recent files and quick actions |
 | `/app/doc/[id]` | Doc editor (TipTap): slash menu, tables, code, comments, live carets, Ask Council |
