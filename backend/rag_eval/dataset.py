@@ -35,7 +35,7 @@ def parse(path: Path) -> list[dict]:
             if not gold:
                 raise ValueError(f"{path.name}:{number}: a question needs a gold phrase")
             workspaces[-1]["answerable"].append({"q": question, "file": file["name"], "gold": gold})
-        elif line.startswith("! ") and file:
+        elif line.startswith("! ") and file and file["kind"] == "doc":
             file["comments"].append(line[2:])
         elif file and not line.startswith(("#", "?", "-", "!", "=")):
             file["lines"].append(line)
@@ -68,12 +68,9 @@ def chunks_of(file: dict) -> list:
     from app.rag.chunk import chunk_segments
     from app.rag.extract import doc_segments, sheet_segments
 
-    data = state(file)
-    if file["kind"] == "sheet":
-        return chunk_segments(
-            sheet_segments(data) + [s for s in doc_segments(data) if s.kind == "comment"]
-        )
-    return chunk_segments(doc_segments(data))
+    # as the indexer does it (comments exist on documents only)
+    extract = sheet_segments if file["kind"] == "sheet" else doc_segments
+    return chunk_segments(extract(state(file)))
 
 
 def is_gold(content: str, gold: str) -> bool:
