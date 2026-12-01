@@ -8,6 +8,9 @@ export function Exchange({ question, result }: { question: string; result: AskRe
       <p className="font-medium">{question}</p>
       <p className="whitespace-pre-wrap break-words">{result.answer}</p>
       {result.demo && <p className="text-muted-foreground">Demo mode: canned text, not a real answer.</p>}
+      {result.notes.map((n) => (
+        <p key={n.file_id} className="break-words text-muted-foreground">{`Note: ${n.note}: ${n.file_name}. Only its first part was searched.`}</p>
+      ))}
       {result.citations.length > 0 && (
         <ol className="space-y-1">
           {result.citations.map((c, i) => (

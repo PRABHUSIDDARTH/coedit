@@ -21,7 +21,7 @@ from app.rag import answer as rag
 from app.rag import usage
 from app.rag.embed import Embedder
 from app.rag.index import refresh_workspace
-from app.rag.retrieve import all_readable, retrieve
+from app.rag.retrieve import all_readable, retrieve, truncated_files
 from app.ratelimit import limiter
 from app.routers.council import (
     SeatFactory,
@@ -77,12 +77,21 @@ class CitationOut(BaseModel):
     quote: str
 
 
+class NoteOut(BaseModel):
+    """Something that limits the answer, about a file the caller can read."""
+
+    file_id: uuid.UUID
+    file_name: str
+    note: str  # "document truncated": only the first part of the file is searched
+
+
 class AskOut(BaseModel):
     found: bool
     answer: str
     #: why there is no answer: weak_evidence | model_said_not_found | uncited | access_changed
     reason: str | None = None
     citations: list[CitationOut] = []
+    notes: list[NoteOut] = []
     provider: str | None = None  # None = no model was called
     model: str | None = None
     demo: bool = False
@@ -90,6 +99,17 @@ class AskOut(BaseModel):
 
 def _refusal(reason: str) -> AskOut:
     return AskOut(found=False, answer=rag.NOT_FOUND, reason=reason)
+
+
+async def _with_notes(
+    db: DbSession, user_id: uuid.UUID, workspace_id: uuid.UUID, out: AskOut
+) -> AskOut:
+    """Refusals carry them too: what was asked for may be in a part that was not searched."""
+    out.notes = [
+        NoteOut(file_id=file_id, file_name=name, note="document truncated")
+        for file_id, name in await truncated_files(db, user_id, workspace_id)
+    ]
+    return out
 
 
 async def _adapter(
@@ -165,9 +185,9 @@ async def ask(
     await refresh_workspace(db, workspace_id, embedder)
     (vector,) = await asyncio.to_thread(embedder.embed, [body.question])
     hits = await retrieve(db, user_id, workspace_id, body.question, vector, embedder, rag.TOP_K)
-    await db.commit()  # no transaction is held while the model works
     if rag.weak_evidence(hits, embedder.min_similarity):
-        return _refusal("weak_evidence")
+        return await _with_notes(db, user_id, workspace_id, _refusal("weak_evidence"))
+    await db.commit()  # no transaction is held while the model works
 
     try:
         completion = await asyncio.wait_for(
@@ -198,7 +218,7 @@ async def ask(
     # was sent, so all of them must still be readable, not only the cited ones.
     await require_role(db, user, workspace_id, Role.viewer)
     if not await all_readable(db, user_id, workspace_id, [h.chunk_id for h in hits]):
-        return _refusal("access_changed")
+        return await _with_notes(db, user_id, workspace_id, _refusal("access_changed"))
     parsed = rag.parse_reply(completion.text, hits)
     if isinstance(parsed, str):
         out = _refusal(parsed)
@@ -220,4 +240,4 @@ async def ask(
             ],
         )
     out.provider, out.model, out.demo = provider, completion.model, demo
-    return out
+    return await _with_notes(db, user_id, workspace_id, out)

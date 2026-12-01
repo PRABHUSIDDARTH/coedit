@@ -16,6 +16,8 @@ export interface AskResult {
   answer: string;
   reason: "weak_evidence" | "model_said_not_found" | "uncited" | "access_changed" | null;
   citations: Citation[];
+  /** Limits of the search, e.g. "document truncated" for a file that is only partly indexed. */
+  notes: { file_id: string; file_name: string; note: string }[];
   provider: string | null;
   model: string | null;
   demo: boolean;

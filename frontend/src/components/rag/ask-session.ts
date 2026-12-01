@@ -31,7 +31,7 @@ export function sessionReducer(session: Session, action: SessionAction): Session
       return { ...session, error: "" };
     case "answered": {
       const earlier = action.turn.result.reason === "access_changed" ? [] : session.turns;
-      const cited = action.turn.result.citations.map((c) => c.file_id);
+      const cited = [...action.turn.result.citations, ...action.turn.result.notes].map((c) => c.file_id);
       return {
         turns: [...earlier, action.turn],
         error: "",

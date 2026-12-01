@@ -65,6 +65,15 @@ WHERE c.id = ANY(:ids)
 """  # noqa: S608
 
 
+_TRUNCATED = f"""
+WITH {_READABLE}
+SELECT r.id, r.name FROM readable r
+JOIN rag_files i ON i.file_id = r.id AND i.truncated
+ORDER BY r.name, r.id
+LIMIT :k
+"""  # noqa: S608
+
+
 @dataclass(frozen=True)
 class Hit:
     chunk_id: uuid.UUID
@@ -125,3 +134,13 @@ async def all_readable(
         {"user_id": user_id, "workspace_id": workspace_id, "ids": chunk_ids},
     )
     return found == len(set(chunk_ids))
+
+
+async def truncated_files(
+    db: AsyncSession, user_id: uuid.UUID, workspace_id: uuid.UUID, k: int = 20
+) -> list[tuple[uuid.UUID, str]]:
+    """(id, name) of readable files that are only partly indexed."""
+    rows = await db.execute(
+        text(_TRUNCATED), {"user_id": user_id, "workspace_id": workspace_id, "k": k}
+    )
+    return [(row.id, row.name) for row in rows]

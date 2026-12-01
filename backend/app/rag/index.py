@@ -88,10 +88,11 @@ async def _reindex(
     if row is None:
         return
     chunks: list[chunk.Chunk] = []
+    truncated = False
     if row.state is not None:
         try:
             segments = await asyncio.to_thread(_EXTRACTORS[row.kind], row.state)
-            chunks = chunk.chunk_segments(segments)
+            chunks, truncated = chunk.limit(chunk.chunk_segments(segments))
         except BadState as exc:
             log.warning("rag: file %s not indexed: %s", file_id, exc)
             stats.unreadable += 1
@@ -124,9 +125,8 @@ async def _reindex(
         for ordinal, (c, vector) in enumerate(zip(chunks, vectors, strict=True))
     )
     stamp = _stamp(row.name, row.updated_at, embedder)
-    upsert = insert(RagFile).values(file_id=file_id, stamp=stamp)
-    await db.execute(
-        upsert.on_conflict_do_update(index_elements=["file_id"], set_={"stamp": stamp})
-    )
+    values = {"stamp": stamp, "truncated": truncated}
+    upsert = insert(RagFile).values(file_id=file_id, **values)
+    await db.execute(upsert.on_conflict_do_update(index_elements=["file_id"], set_=values))
     await db.commit()
     stats.indexed += 1

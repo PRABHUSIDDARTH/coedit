@@ -7,6 +7,7 @@ import { Exchange } from "./ask-view";
 
 const found: AskResult = {
   found: true, answer: "12 March.", reason: null, provider: "anthropic", model: "m1", demo: false,
+  notes: [],
   citations: [{ file_id: "f1", file_name: "Launch notes", chunk_id: "c1", chunk: 2, kind: "doc", locator: "block 3", quote: "launch date is 12 March" }],
 };
 
@@ -29,6 +30,16 @@ describe("workspace question panel", () => {
     expect(html).not.toContain("<img");
     expect([...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1])).toEqual(["/app/doc/f1"]);
     expect(html).toContain("&lt;img");
+  });
+
+  it("says which documents were truncated, on answers and refusals", () => {
+    const notes = [{ file_id: "f9", file_name: "Huge <b>log</b>", note: "document truncated" }];
+    for (const r of [{ ...found, notes }, { ...found, notes, found: false, citations: [] }]) {
+      const html = render(r);
+      expect(html).toContain("document truncated");
+      expect(html).toContain("Huge &lt;b&gt;log&lt;/b&gt;");
+    }
+    expect(render(found)).not.toContain("truncated");
   });
 
   it("shows a refusal without citations", () => {

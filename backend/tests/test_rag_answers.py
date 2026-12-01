@@ -144,6 +144,7 @@ async def test_unrelated_questions_are_refused_without_calling_a_model(
         "answer": NOT_FOUND,
         "reason": "weak_evidence",
         "citations": [],
+        "notes": [],
         "provider": None,
         "model": None,
         "demo": False,

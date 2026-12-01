@@ -380,6 +380,8 @@ class RagFile(Base):
         ForeignKey("files.id", ondelete="CASCADE"), primary_key=True
     )
     stamp: Mapped[str] = mapped_column(Text)
+    #: the file had more chunks than are indexed: answers say "document truncated"
+    truncated: Mapped[bool] = mapped_column(default=False, server_default=false())
     indexed_at: Mapped[datetime] = _created_at()
 
 

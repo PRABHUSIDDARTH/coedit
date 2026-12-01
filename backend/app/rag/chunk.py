@@ -8,7 +8,7 @@ from app.rag.extract import Segment
 MAX_CHARS = 800
 OVERLAP = 100
 MAX_CHUNKS_PER_FILE = 1_000
-VERSION = "1"
+VERSION = "2"
 
 
 @dataclass(frozen=True)
@@ -76,4 +76,9 @@ def chunk_segments(segments: list[Segment]) -> list[Chunk]:
         else:
             pending.append(segment)
     flush()
-    return out[:MAX_CHUNKS_PER_FILE]
+    return out
+
+
+def limit(chunks: list[Chunk]) -> tuple[list[Chunk], bool]:
+    """(the chunks that are indexed, whether any were left out)."""
+    return chunks[:MAX_CHUNKS_PER_FILE], len(chunks) > MAX_CHUNKS_PER_FILE
