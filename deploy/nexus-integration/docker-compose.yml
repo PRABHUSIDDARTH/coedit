@@ -16,7 +16,7 @@ x-nexuscloud: &nexuscloud
   network_mode: host
   environment:
     ENVIRONMENT: development
-    DATABASE_URL: postgresql+asyncpg://nexuscloud:${NC_POSTGRES_PASSWORD:?}@127.0.0.1:18432/nexuscloud
+    DATABASE_URL: ${NC_DATABASE_URL:?run make_env.py, see README.md}
     REDIS_URL: redis://127.0.0.1:18379/0
     SECRET_KEY: ${NC_SECRET_KEY:?}
     ENCRYPTION_KEY: ${NC_ENCRYPTION_KEY:?}

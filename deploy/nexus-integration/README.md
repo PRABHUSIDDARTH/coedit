@@ -25,6 +25,11 @@ $STACK down -v                      # removes containers and data
 rm -r ~/.local/state/nexus-integration
 ```
 
+Every value the Compose file needs comes from `stack.env`, including NexusCloud's database URL
+(`NC_DATABASE_URL`). A `stack.env` written before that variable existed no longer works: remove
+the stack with its volumes (`$STACK down -v` needs the file to be complete, so run
+`docker compose -p nexusit down -v`), delete the old directory and run `make_env.py` again.
+
 The backend tests still need a database. To use the scratch one, set `DATABASE_URL` to port 18433
 with the password from `stack.env`, and run `make -o db test`. Without `STORAGE_CONTRACT_STACK`
 the NexusCloud cases are skipped.

@@ -37,6 +37,10 @@ def main(argv: list[str]) -> int:
     target = folder / "stack.env"
     lines = [f"{name}={secrets.token_hex(24)}" for name in NAMES]  # hex: safe inside a URL
     lines.append(f"MINIO_ROOT_USER=scratch{secrets.token_hex(4)}")
+    generated = dict(line.split("=", 1) for line in lines)
+    # The API's database URL is built here, so that the Compose file holds no URL with a login.
+    login = ":".join(("nexuscloud", generated["NC_POSTGRES_PASSWORD"]))
+    lines.append("NC_DATABASE_URL=postgresql+asyncpg://" + login + "@127.0.0.1:18432/nexuscloud")
     try:
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
