@@ -105,7 +105,8 @@ async def _reindex(
         .with_for_update(key_share=True)
     )
     if live is None:
-        await db.rollback()
+        # nothing was written; a rollback would expire the caller's loaded objects (the user)
+        await db.commit()
         return
     await db.execute(delete(RagChunk).where(RagChunk.file_id == file_id))
     db.add_all(

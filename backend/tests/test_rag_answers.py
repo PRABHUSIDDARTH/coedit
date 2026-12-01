@@ -4,12 +4,15 @@ The models here are scripts. They show what the server sends and what it accepts
 including from a "model" that does whatever the injected text says. They cannot show that a
 real model resists an injection."""
 
+import asyncio
 import json
+import os
 import re
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+import asyncpg
 import pytest
 
 from app.council import prompts
@@ -397,3 +400,33 @@ async def test_question_length_is_limited(team: World, question: str) -> None:
 async def test_questions_are_rate_limited(team: World) -> None:
     codes = [(await ask(team.owner, team.workspace_id, "zzz")).status_code for _ in range(11)]
     assert codes == [200] * 10 + [429]
+
+
+async def test_a_file_deleted_while_it_is_being_indexed_does_not_break_the_question(
+    team: World, model: Scripted
+) -> None:
+    gone = await new_file(
+        team.owner, team.workspace_id, "Going", doc_state("Falcon launch date is secretly April.")
+    )
+
+    class DeletesMidway(FakeEmbedder):
+        def embed(self, texts: list[str]) -> list[list[float]]:
+            if any(t.startswith("Going\n") for t in texts):
+                # runs in the indexer's worker thread, so it needs its own loop and connection
+                async def delete() -> None:
+                    conn = await asyncpg.connect(os.environ["DATABASE_URL"].replace("+asyncpg", ""))
+                    try:
+                        await conn.execute(
+                            "update files set deleted_at = now() where id = $1", uuid.UUID(gone)
+                        )
+                    finally:
+                        await conn.close()
+
+                asyncio.run(delete())
+            return super().embed(texts)
+
+    app.dependency_overrides[get_embedder] = DeletesMidway
+    resp = await ask(team.viewer, team.workspace_id, "Falcon launch date")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["found"] and "April" not in resp.text
+    assert all("April" not in user for _, user in model.calls)
