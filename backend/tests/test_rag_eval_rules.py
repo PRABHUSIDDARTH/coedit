@@ -1,5 +1,9 @@
 """The rule selection of rag_eval/PROTOCOL.md, on made-up scores."""
 
+import json
+from pathlib import Path
+
+from app.rag.onnx_embedder import OnnxEmbedder
 from rag_eval.rules import Question, counts, decide, fit, select, wilson
 
 
@@ -62,3 +66,12 @@ def test_wilson_interval() -> None:
     low, high = wilson(11, 46)
     assert 0.13 < low < 0.14 and 0.37 < high < 0.39
     assert wilson(0, 10)[0] == 0 and wilson(10, 10)[1] == 1
+
+
+def test_the_app_uses_the_rule_that_calibration_chose() -> None:
+    chosen = json.loads(
+        (Path(__file__).parents[1] / "rag_eval" / "calibration_result.json").read_text()
+    )["chosen"]
+    # the app's gate is family A; another family would need code in rag/answer.py first
+    assert chosen["family"] == "A"
+    assert OnnxEmbedder.min_similarity == chosen["params"]["t"]

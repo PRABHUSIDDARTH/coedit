@@ -23,8 +23,9 @@ class ModelFilesError(Exception):
 
 class OnnxEmbedder:
     id = f"all-MiniLM-L6-v2@{REVISION[:8]}"
-    #: chosen on backend/rag_eval/calibration.json, never on the frozen questions
-    min_similarity = 0.34
+    #: chosen on rag_eval/calibration.txt by rag_eval/PROTOCOL.md. No rule reached the
+    #: protocol's 85% refusal target on held-out workspaces; see docs/RAG.md for the cost
+    min_similarity = 0.43
 
     def __init__(self, directory: str) -> None:
         root = Path(directory).expanduser()
