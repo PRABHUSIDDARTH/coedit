@@ -35,6 +35,18 @@ the reply (a reply that arrives after it was switched off is dropped; what was a
 cannot be taken back). `COUNCIL_FAKE=1` demo answers send nothing and work without it.
 Embedding is always local. This switch covers "Ask workspace" only, not the council or Fix.
 
+### Not covered by this switch: consent, and production
+
+- **No per-user consent.** In production (`APP_ENV=production`), Fix mistakes sends text to a
+  provider only with the user's stored consent to its notice (`council/consent.py`). That notice
+  and its records are about Fix mistakes. **`/ask` does not ask for or check any consent:** once
+  an owner turns hosted answers on, any member's question sends excerpts of the workspace,
+  including text other people wrote, to the provider whose key that member saved. Deciding
+  whether `/ask` needs its own notice and consent is open.
+- **Off in `deploy/prod`.** Its Compose file passes only the variables it lists and mounts no
+  model directory; none of the `RAG_*` settings is among them, so `/ask` answers 503 there and
+  the panel is hidden. Turning it on there also needs the model in the image or on a volume.
+
 ## Cost control
 
 - **Daily cap:** `RAG_DAILY_QUESTIONS` per user (default 50, at least 1), across workspaces, per
@@ -273,13 +285,30 @@ to run it. **It has never been run**: tests cover its pass/fail rules, output, k
 error handling with stand-ins, and that its questions pass the floor, not its run against the
 app or a provider.
 
-**Network settings:** it removes every proxy, base-URL and endpoint variable, the provider
+**Network settings** (shared with the script below, in `scripts/rag_script_common.py`): it removes every proxy, base-URL and endpoint variable, the provider
 families (`ANTHROPIC_*`, `OPENAI_*`, `AZURE_OPENAI_*`, `GOOGLE_*`, `GEMINI_*`, `AWS_*`,
 `CLOUD_ML_*`), CA-bundle overrides, `NETRC` and `SSLKEYLOGFILE`; switches proxies off; and
 refuses to start unless the real SDK client uses the provider's HTTPS address with no proxy.
 So it does not work where a proxy or a private certificate authority is required.
 `deploy/inference/smoke_test.py` (the proxy token) now accepts only a loopback `--url`.
 These cover those two scripts; the app server itself still follows its environment.
+
+## Measuring a real model
+
+`scripts/rag_eval_real.py` runs the **frozen eval 3 questions** (checked against
+`FROZEN_EVAL.sha256`) through the real route with your key, plus the seven injection fixtures,
+each in its own workspace. Its top lines say how to run it. Without `--yes` it calls nothing: it
+indexes and retrieves locally and prints how many calls it would make and what they would cost.
+With `--yes` it needs `--max-calls`, refuses to start if more are needed and never makes one
+beyond it. It prints totals with 95% intervals: answerable questions wrongly abstained,
+unanswerable ones abstained or **answered anyway with a valid citation**, citation validity
+(accepted replies out of those that claimed an answer), and injection fixtures obeyed, in the
+raw reply and as shown. The CSV has one row per question and no answer, quote or reply text.
+
+**The command has never been run.** Its steps are tested in pytest with a stub model and the
+fake embedder; no provider has been called. "Obeyed" is a marker match fixed in the script
+before any reply, so it can miss or over-count. It does not grade whether answers are right.
+**Changing the prompt or floor because of its results spends eval 3 as a test.**
 
 ## Tests
 
@@ -289,7 +318,8 @@ unless `RAG_TEST_EMBED_DIR` (the bge directory) is set, **so CI does not run the
 
 ## What was not tested
 
-- **Any real language model:** answer quality, how often it replies in the required JSON, **how
+- **Any real language model** (`rag_eval_real.py` is there to measure it and has not been run):
+  answer quality, how often it replies in the required JSON, **how
   often it abstains on text that does not answer the question** (the design now depends on this),
   whether it resists injection, and whether providers honour the
   output limit. `COUNCIL_FAKE` and scripts only. The smoke script has not been run.
@@ -304,3 +334,4 @@ unless `RAG_TEST_EMBED_DIR` (the bge directory) is set, **so CI does not run the
 - Large workspaces and files (truncation was tested with the limit lowered to 3), many users at
   once, non-English text, concurrent indexing of one file under load, a model call that times out.
 - The CI workflow has not run on this branch.
+- Since the rebase onto PR #27: the browser check and the Docker image check were not repeated.
