@@ -16,6 +16,12 @@ x-defaults: &defaults
     driver: json-file
     options: { max-size: "10m", max-file: "3" }
 
+# NEXUSCLOUD PIN. The source is whatever is checked out at NEXUSCLOUD_SRC; this file cannot check it.
+#   Today: nexus-hardening 941e7c5. Enough to run NexusCloud while STORAGE_BACKEND=local.
+#   >>> POOL-GUARD PIN: NOT SET (placeholder POOL_GUARD_COMMIT_NOT_YET_ON_ORIGIN). <<<
+#   The free-tier guard is not on NexusCloud's origin yet. 941e7c5 has NO guard and silently
+#   ignores BACKEND_LIMITS_FILE: do not connect real buckets with it. docs/DEPLOY.md,
+#   "Connect the storage pool".
 x-nexuscloud: &nexuscloud
   <<: *defaults
   image: coedit-prod/nexuscloud:${NEXUSCLOUD_TAG:-941e7c5}
@@ -40,6 +46,12 @@ x-nexuscloud-env: &nexuscloud-env
   TRUSTED_PROXIES: "127.0.0.1"
   # keep false: after restoring a database backup, a sweep would delete newer objects
   ORPHAN_SWEEP_DELETE: "false"
+  # the free-tier guard (pool-guard builds only). Empty = no guard. The path is inside the
+  # container: /etc/nexus-limits/<file>, from deploy/prod/nexus-limits/ on this machine.
+  BACKEND_LIMITS_FILE: ${NEXUS_BACKEND_LIMITS_FILE:-}
+
+x-nexus-limits: &nexus-limits
+  - ./nexus-limits:/etc/nexus-limits:ro
 
 services:
   caddy:
@@ -132,7 +144,11 @@ services:
       NEXUSCLOUD_ALLOW_PRIVATE: "0"
       # "local" = the blobs volume. See docs/DEPLOY.md before choosing "nexuscloud".
       STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
-      NEXUSCLOUD_BASE_URL: ${NEXUSCLOUD_BASE_URL:-}
+      # Fixed: the NexusCloud in this file, over the private "data" network, by name. The
+      # second line lets API calls reach that one name:port over plain http at a private
+      # address; upload and download links stay https and public. Unused while "local".
+      NEXUSCLOUD_BASE_URL: http://nexus-api:7575
+      NEXUSCLOUD_INTERNAL_HOST: nexus-api:7575
       NEXUSCLOUD_TOKEN: ${NEXUSCLOUD_TOKEN:-}
       # Fix mistakes: a provider by default (the text is sent to it, with the user's own key);
       # "doclm" uses a model server you run, set in DOCLM_URL
@@ -240,7 +256,11 @@ services:
   nexus-api:
     <<: *nexuscloud
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7575", "--no-access-log"]
-    environment: *nexuscloud-env
+    environment:
+      <<: *nexuscloud-env
+      # user ids that may read GET /api/v1/admin/backends; empty = nobody
+      ADMIN_USER_IDS: ${NEXUS_ADMIN_USER_IDS:-}
+    volumes: *nexus-limits
     networks: [data, nexus, egress]
     mem_limit: 768m
     memswap_limit: 768m
@@ -259,6 +279,7 @@ services:
     <<: *nexuscloud
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker", "--loglevel=info", "--concurrency=2", "--max-tasks-per-child=100"]
     environment: *nexuscloud-env
+    volumes: *nexus-limits
     networks: [data, nexus, egress]
     mem_limit: 1g
     memswap_limit: 1g
@@ -276,6 +297,7 @@ services:
     <<: *nexuscloud
     command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat", "--loglevel=info", "-s", "/tmp/celerybeat-schedule", "--pidfile=/tmp/celerybeat.pid"]
     environment: *nexuscloud-env
+    volumes: *nexus-limits
     networks: [nexus]
     mem_limit: 256m
     memswap_limit: 256m

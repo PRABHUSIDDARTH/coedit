@@ -67,7 +67,8 @@ by Docker bypass `ufw` and ordinary `INPUT` rules, so never add `ports:` to anot
   **no instance principal or service account**, and on OCI require the v2 metadata endpoint.
 - These are fixed in the compose file and must stay so on a public host:
   `APP_ENV=production`, `COUNCIL_ALLOW_LOCAL_PROVIDERS=0`, `NEXUSCLOUD_ALLOW_PRIVATE=0`, `COUNCIL_FAKE=0`,
-  `DOCLM_FALLBACK=none`.
+  `DOCLM_FALLBACK=none`, and the address of NexusCloud: `NEXUSCLOUD_BASE_URL` and
+  `NEXUSCLOUD_INTERNAL_HOST` (see [Connect the storage pool](#connect-the-storage-pool)).
 
 ## Access and limits
 
@@ -187,7 +188,7 @@ git clone https://github.com/PRABHUSIDDARTH/coedit.git /opt/coedit
 git clone --branch nexus-hardening https://github.com/NexusCloud-Orchestra/NexusCloud-Orchestra.git /opt/nexuscloud
 git -C /opt/nexuscloud checkout 941e7c51fae294abc4270eb20bd4f4a350e5a6aa
 cd /opt/coedit
-git checkout <the commit you are deploying>   # these files are on branch deploy-vm until merged
+git checkout <the commit you are deploying>
 cp deploy/prod/.env.example deploy/prod/.env && chmod 600 deploy/prod/.env
 nano deploy/prod/.env
 ```
@@ -435,28 +436,264 @@ The founder survey and local council seats are otherwise off here.
 
 ## NexusCloud on this VM
 
-NexusCloud **runs, but nothing uses it, and the integration is not built.** Coedit's files stay on
-the `blobs` volume (`STORAGE_BACKEND=local`). **What the integration depends on:**
-
-| Dependency | State |
-|---|---|
-| An address Coedit's client accepts: `https` and a public IP. `http://nexus-api:7575` is refused unless `NEXUSCLOUD_ALLOW_PRIVATE=1`, which also relaxes the checks on the upload and download links NexusCloud returns and **must stay off** | Needs either a public host name for NexusCloud (DNS, certificate, Caddy route, a new exposed service) or a **narrower code setting** that trusts exactly one internal address |
-| A storage provider connection in NexusCloud, with **real cloud credentials** and a bucket (its local storage is off in production mode) | Not created |
-| NexusCloud's `nexus-hardening` work (API keys) | Pinned at `941e7c5`; **not merged** there |
-| An API key for Coedit with `storage:read`, `write` and `delete`, and a way to **renew it**: keys last a year at most and Coedit gives no warning | Manual |
-| The one storage-contract case that failed, and the limits recorded in the [test results](NEXUSCLOUD_CONTRACT.md) (against MinIO only) | Open |
-| Moving existing uploads: each version records its backend, so old ones stay local | No migration tool |
-| Backups: the off-VM job reads only local uploads. Files in NexusCloud need their own protection, with `NEXUS_ENCRYPTION_KEY` kept safe | Not covered |
-| Storage caps count NexusCloud files too, although they take no local disk | Review when connecting |
-| Real mail settings, if anyone is to reset a NexusCloud password | Placeholders |
+NexusCloud **runs, but nothing uses it** until you choose `STORAGE_BACKEND=nexuscloud`
+([Connect the storage pool](#connect-the-storage-pool)). By default Coedit's files stay on the
+`blobs` volume.
 
 It has no web interface here and no public route. Production mode demands `https` addresses and mail
 settings: the compose file gives it `.invalid` names, so **its password-reset mail does not work**
 (set `NEXUS_SMTP_HOST` and `NEXUS_SMTP_FROM` only if you have a mail relay; NexusCloud may need
-further mail settings the compose file does not pass). Administer it from the VM, for example
-`dc exec nexus-api python`, calling `http://127.0.0.1:7575`. If you never connect it, you can leave
-it stopped and free about 2 GB of the budget:
+further mail settings the compose file does not pass). Administer it from the VM with
+[`nexus_admin.py`](../deploy/prod/scripts/nexus_admin.py). **While you do not use it**, you can
+leave it stopped and free about 2 GB of the budget:
 `dc stop nexus-beat nexus-worker nexus-api redis` (the next `dc up -d` starts it again).
+
+## Connect the storage pool
+
+"The pool" is your own buckets at Cloudflare R2 and Backblaze B2, filled through NexusCloud. New
+uploads go there; Coedit's API sends and fetches the bytes.
+
+> **Status: never done.** No real R2 or B2 account, key or bucket has been used with any of this,
+> and this compose file has never been started. Read
+> [What is not verified here](#what-is-not-verified-here). **Nothing here guarantees a zero
+> bill.** NexusCloud's guard works from its own records, so every usage figure is an estimate.
+
+### What limits the pool
+
+The smallest of these applies. With the caps below, **the first two stop uploads long before the
+buckets' caps do**.
+
+| Limit | Value | Notes |
+|---|---|---|
+| Coedit's `STORAGE_TOTAL_QUOTA_BYTES` | 4 GiB by default, for everyone | Counts pool files too. 500 MiB per user. |
+| NexusCloud's free plan | **5 GiB and 2 bucket connections** per NexusCloud account | Coedit uses one account. Its API refuses plan upgrades. R2 plus B2 uses both connections. |
+| Your guard caps below | 5.5 GB (decimal) per account | |
+
+**The pool only grows.** Deleting a file in Coedit marks it deleted and keeps the stored object
+([Access and limits](#access-and-limits)).
+
+A user who meets the NexusCloud plan limit or a guard cap is told **"The storage pool is full."**
+Coedit's own caps keep their own messages.
+
+### 1. Pin NexusCloud to a build with the guard
+
+> **PIN NOT SET.** The free-tier guard (NexusCloud branch `pool-guard`) was not on NexusCloud's
+> origin when this was written, and had no pull request. Replace
+> `POOL_GUARD_COMMIT_NOT_YET_ON_ORIGIN` below with the full hash of the `pool-guard` commit on
+> origin once its pull request exists. **Until then, stop here.** The `941e7c5` build of the first
+> deployment has no guard, and it **silently ignores** the limits file.
+
+```bash
+git -C /opt/nexuscloud fetch origin
+git -C /opt/nexuscloud checkout POOL_GUARD_COMMIT_NOT_YET_ON_ORIGIN   # fails until you replace it
+```
+
+Take a backup first, set `NEXUSCLOUD_TAG` in `.env` to the new short hash, and
+`dc build nexus-migrate`. The guard adds a NexusCloud database migration (`0009_free_tier_guard`),
+so going back means [restoring the database](#updating-and-rolling-back) too.
+
+### 2. Write the limits file
+
+Create `deploy/prod/nexus-limits/limits.toml` (git ignores it; it holds no secret and must be
+readable by the containers). Each cap is `limit - margin`. These caps are **55% of each free
+limit**; stay between 50% and 60%.
+
+```toml
+# Figures read 2026-12-01 from the providers' pages. They change: check before you rely on them.
+# "refuse": no uploads go to a provider that has no table below. Keep it.
+unlisted_providers = "refuse"
+
+# Cloudflare R2, Standard storage. Free each month: 10 GB-month, 1 million Class A (write)
+# and 10 million Class B (read) operations.  https://developers.cloudflare.com/r2/pricing/
+[backends.r2]
+stored_bytes = { limit = 10_000_000_000, margin = 4_500_000_000 }        # cap 5.5 GB
+write_ops_per_month = { limit = 1_000_000, margin = 450_000 }            # cap 550,000
+read_ops_per_month = { limit = 10_000_000, margin = 4_500_000 }          # cap 5,500,000
+
+# Backblaze B2, pay as you go. First 10 GB free. The pages listed Class A, B and C calls as
+# free with no count, so there is nothing to take 55% of.
+# https://www.backblaze.com/cloud-storage/transaction-pricing
+[backends.b2]
+stored_bytes = { limit = 10_000_000_000, margin = 4_500_000_000 }        # cap 5.5 GB
+write_ops_per_month = "unlimited"
+read_ops_per_month = "unlimited"
+```
+
+The setting that blocks other providers is spelled `"refuse"`. **`"block"` is not a value**: a file
+with it does not load, and the NexusCloud API does not start. If your B2 account shows operation
+limits of its own (an account without a payment method may), replace `"unlimited"` with a
+`limit` and `margin` too. The guard counts by month and cannot express a daily limit. Set a
+billing alert at each provider as well.
+
+In `.env`:
+
+```bash
+NEXUS_BACKEND_LIMITS_FILE=/etc/nexus-limits/limits.toml   # the path inside the containers
+```
+
+Then `dc up -d --no-build nexus-api nexus-worker nexus-beat`, and again after any change to the
+file. `STORAGE_BACKEND` stays `local` for now.
+
+### 3. Make the NexusCloud account, and check that the guard is on
+
+NexusCloud publishes nothing, so run the helper inside its container. It asks for secrets without
+showing them.
+
+```bash
+dc cp deploy/prod/scripts/nexus_admin.py nexus-api:/tmp/nexus_admin.py
+nx() { dc exec nexus-api python /tmp/nexus_admin.py "$@"; }
+nx register      # one account, for Coedit alone: a long random password, kept in your password manager
+nx whoami        # prints its user id
+```
+
+Put the id in `.env` as `NEXUS_ADMIN_USER_IDS=<id>`, run `dc up -d --no-build nexus-api`, copy the
+script in again (a new container has no `/tmp` file), then:
+
+```bash
+nx guard
+```
+
+**Do not go on unless** it shows `"guard_enabled": true`, `"unlisted_providers": "refuse"`, and
+under `"configured"` the caps from your file (`5500000000` bytes for `r2` and `b2`).
+**HTTP 404 means this build has no guard** (step 1). `403` means the user id is not in
+`NEXUS_ADMIN_USER_IDS`.
+
+### 4. Create the buckets and their keys
+
+You create these; nothing in this repository does. Use buckets **only for the pool**.
+
+**Never create or use an account-wide key**: not R2's Admin permissions, not B2's master
+application key. If a bucket-scoped key is refused, stop and find out why. Do not widen it.
+
+**Cloudflare R2**
+
+- [ ] A new bucket, **Standard** storage class (Infrequent Access has no free tier), with public
+      access off: no `r2.dev` address and no custom domain.
+- [ ] No jurisdiction (such as EU). NexusCloud only calls
+      `https://<account id>.r2.cloudflarestorage.com`.
+- [ ] An R2 API token with **Object Read & Write**, **Apply to specific buckets only**: this bucket
+      alone ([Cloudflare's page](https://developers.cloudflare.com/r2/api/tokens/)).
+- [ ] No CORS policy (see below).
+
+**Backblaze B2**
+
+- [ ] A new **private** bucket. Object Lock off.
+- [ ] Lifecycle setting **Keep only the last version of the file**. Without it B2
+      [keeps old versions for ever](https://www.backblaze.com/docs/cloud-storage-lifecycle-rules):
+      an S3 delete only hides the file, the guard stops counting it, and you go on storing it.
+      With the rule, a hidden version is deleted about a day later.
+- [ ] An application key **restricted to this bucket**, read and write, with
+      **Allow List All Bucket Names** (`listAllBucketNames`). Backblaze
+      [says restricted keys need it](https://www.backblaze.com/docs/cloud-storage-s3-compatible-app-keys)
+      for S3 clients. It shows the key the **names** of your other buckets, not their contents.
+- [ ] **One key per B2 account** in NexusCloud: the guard tells B2 accounts apart by key id, so two
+      keys would each get a full cap.
+- [ ] No CORS rules.
+
+**The backups share the free allowance.** If the [off-VM backup](#backups) bucket is in the same R2
+or B2 account as a pool bucket, both draw on that account's free 10 GB, and **the guard cannot see
+the backups**. Keep them at a provider the pool does not use, or lower that provider's
+`stored_bytes` cap by what the backups take (about seven full copies). Anything else stored in the
+account counts too. Either way, the backups keep their own bucket and key.
+
+Connect each bucket. A connection NexusCloud cannot check (it calls `HeadBucket`) is refused with
+`HTTP 502`:
+
+```bash
+nx connect-r2
+nx connect-b2
+nx guard          # one entry per connected account under "backends"
+```
+
+### 5. Make a scoped API key and switch Coedit over
+
+```bash
+nx key
+```
+
+This makes a key with exactly `storage:read`, `storage:write` and `storage:delete`, valid for 365
+days (the longest NexusCloud allows) and 600 requests a minute, and **shows it once**. It cannot
+make keys, manage connections or read the guard page. Do not paste it anywhere but `.env`:
+
+```bash
+STORAGE_BACKEND=nexuscloud
+NEXUSCLOUD_TOKEN=<the nct_ key>
+```
+
+`dc up -d --no-build --wait api`. Then upload a file, download it, compare the two, look for the
+object in a bucket's console, and run `nx guard` to see the counts move. Close the terminal that
+showed the key, or clear it.
+
+- **The address is fixed in the compose file**: `NEXUSCLOUD_BASE_URL=http://nexus-api:7575`, with
+  `NEXUSCLOUD_INTERNAL_HOST=nexus-api:7575`. The second is empty (off) in the code. It lets
+  NexusCloud **API calls** use plain http to exactly that name and port, while every address the
+  name resolves to is a private IPv4 one (10/8, 172.16/12, 192.168/16). Upload and download links
+  from NexusCloud must still be public https, and `NEXUSCLOUD_ALLOW_PRIVATE` stays 0
+  ([tests](../backend/tests/test_nexuscloud_internal_host.py)). The key travels unencrypted on a Docker
+  network that `api` and `nexus-api` share. They share two: `data` (internal; sync and Postgres
+  are on it too) and `egress` (which `nexus-worker` is on too). Which one the name `nexus-api`
+  leads to has not been checked.
+- **NexusCloud must now stay up.** The API checks the address when it starts and will not start
+  while the name `nexus-api` does not resolve; Docker restarts it until it does. Do not stop the
+  NexusCloud services.
+- **Renew the key before it expires.** Nothing warns you; uploads and downloads of pool files just
+  start failing. Make a new one (`nx key`), put it in `.env`, `dc up -d --no-build api`, check a
+  download, then `nx keys` and `nx revoke` for the old one.
+- **Older files stay where they are.** Each version records its backend, and nothing migrates.
+  **Going back to `local`**: change `STORAGE_BACKEND` only and **keep the token**, or files already
+  in the pool cannot be downloaded.
+- **Pool files are not in the [off-VM backup](#backups)**, which reads local uploads only. It does
+  hold NexusCloud's database; keep `NEXUS_ENCRYPTION_KEY` safe or the stored bucket keys in it
+  cannot be read. A restored database does not know about objects uploaded after the backup.
+
+### Do browsers upload directly to the providers? No
+
+**No bucket needs CORS rules. Set none.** Read from the code:
+
+| Step | Where |
+|---|---|
+| The browser posts the file to Coedit's own origin, `/api/files/upload` | [`frontend/src/api/workspaces.ts`](../frontend/src/api/workspaces.ts) |
+| Next.js passes `/api/*` to the Coedit API | [`route.ts`](../frontend/src/app/api/%5B...path%5D/route.ts) |
+| The API hands the stream to the storage backend | [`routers/blobs.py`](../backend/app/routers/blobs.py) |
+| **The API container** gets a presigned URL from NexusCloud and sends the `PUT` itself | [`services/nexuscloud.py`](../backend/app/services/nexuscloud.py) (`_send`) |
+| A download is fetched by the API and streamed to the browser | `download_version` in `routers/blobs.py` |
+
+No route returns a presigned URL to the browser (`share_link` exists and nothing calls it), and the
+web app's Content-Security-Policy lets the browser connect only to its own origin and the sync
+socket ([`security-headers.ts`](../frontend/src/lib/security-headers.ts)). CORS governs requests
+from browsers only. Every uploaded and downloaded byte therefore **passes through your VM**.
+
+### What the guard counts, and what it cannot
+
+An upload counts 1 write and 2 reads, a download link 1 read. **Uploads that would pass a cap are
+refused; downloads never are**, so reads can go past their cap. NexusCloud's own background
+listings count as writes and are not refused. Not seen at all: other use of the same account,
+reuse of a presigned link, bytes downloaded (B2 charges egress past three times what you store),
+and retries inside the cloud SDK. R2 bills storage on the average of daily peaks, and a
+provider's month may not be the UTC calendar month. Details: `docs/BACKEND_RUNBOOK.md` in
+NexusCloud's `pool-guard` branch, "Free-tier guard".
+
+### What is not verified here
+
+- **Anything with a real R2 or B2 account.** That either accepts NexusCloud's requests and
+  presigned URLs, counts operations or bills storage the way the guard does, or still has the free
+  limits quoted above.
+- **Whether bucket-scoped keys pass the `HeadBucket` check** made on connect. For R2, Cloudflare's
+  page describes object read, write and list and does not mention it. For B2, Backblaze says
+  `listAllBucketNames` is needed; [another project reports](https://github.com/nextcloud/server/issues/60791)
+  `HeadBucket` failing with restricted keys without it. A
+  [Cloudflare community thread](https://community.cloudflare.com/t/r2-object-read-write-tokens-fail-with-403-accessdenied-on-writes-admin-read-wr/928498)
+  also reports bucket-scoped R2 tokens refused on writes. If yours is refused, do not use a wider key.
+- The B2 lifecycle rule's effect through the S3 API, and the console labels above.
+- **The internal link as deployed**: this compose file has never been started, so Coedit reaching
+  `nexus-api:7575` by name on a Docker network has not been seen. The rule itself is tested with a
+  fake resolver and no network. The [integration tests](NEXUSCLOUD_CONTRACT.md) use loopback,
+  which this setting refuses, so they run with `NEXUSCLOUD_ALLOW_PRIVATE` instead.
+- Start order after a reboot, and `up --wait` while the API waits for `nexus-api`.
+- `nexus_admin.py` against NexusCloud in production mode; `connect-r2` and `connect-b2` against
+  anything but a stub.
+- The mount of `nexus-limits/` and the guard inside these containers.
+- Memory and speed with every byte passing through the VM; files over 50 MB are refused by Coedit.
 
 ## Architectures
 

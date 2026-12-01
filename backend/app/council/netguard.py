@@ -14,6 +14,7 @@ resolves to must be public unless that flag is on. The check is made twice:
 
 import asyncio
 import ipaddress
+import re
 import socket
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
@@ -23,6 +24,19 @@ import httpx
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 MAX_REDIRECTS = 3
 MAX_ADDRESSES = 4
+
+#: one internal service, as (name, port); see `parse_internal_host`
+InternalHost = tuple[str, int]
+# One label, starting with a letter: a service name on a private network. No dots (a dotted name
+# can be a public one, or a cloud's metadata name) and no way to write an address as a number.
+_SERVICE_PORT = re.compile(r"([a-z][a-z0-9-]{0,62}):([0-9]{1,5})")
+_RESERVED_NAMES = frozenset({"localhost", "metadata"})
+# The only addresses an internal host may have (RFC 1918). `ipaddress.is_private` is far wider:
+# it includes loopback and link-local, and the cloud metadata addresses with them. All IPv6 is
+# left out, because some clouds serve metadata inside the private IPv6 range.
+_INTERNAL_NETWORKS = tuple(
+    ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
 
 
 class UnsafeURL(Exception):
@@ -43,6 +57,22 @@ def is_public(address: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped  # ::ffff:127.0.0.1 is loopback
     return ip.is_global and not ip.is_multicast
+
+
+def parse_internal_host(value: str) -> InternalHost:
+    """`name:port` of one service on a private network. Raises ValueError for anything else."""
+    match = _SERVICE_PORT.fullmatch(value.strip().lower())
+    if not match or match[1] in _RESERVED_NAMES or not 0 < int(match[2]) < 65536:
+        raise ValueError(
+            "give one service name and port, like nexus-api:7575 (no address, dot, scheme, "
+            "path or list)"
+        )
+    return match[1], int(match[2])
+
+
+def _is_internal(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%")[0])
+    return any(ip in network for network in _INTERNAL_NETWORKS)
 
 
 def _host_port(url: str) -> tuple[str, str, int]:
@@ -66,8 +96,16 @@ async def check_host(
     preset_hosts: frozenset[str],
     resolver: Resolver,
     any_host: bool = False,
+    internal: InternalHost | None = None,
 ) -> list[str]:
     """Return the addresses `host` may be reached at, or raise UnsafeURL."""
+    if internal is not None and (host, port) == internal:
+        addresses = await resolver(host, port)
+        if not addresses:
+            raise UnsafeURL("The provider host could not be resolved.")
+        if not all(_is_internal(a) for a in addresses):
+            raise UnsafeURL("The internal host must resolve to private network addresses only.")
+        return addresses
     # any_host: the name is not restricted (e.g. cloud presigned URLs) but every address must
     # still be public unless allow_local.
     if not allow_local and not any_host and host not in preset_hosts:
@@ -92,6 +130,7 @@ async def validate_base_url(
     allow_local: bool,
     preset_hosts: frozenset[str] = frozenset(),
     resolver: Resolver | None = None,
+    internal: InternalHost | None = None,
 ) -> str:
     """Validate and normalise (strip trailing slash). Raises UnsafeURL."""
     _, host, port = _host_port(url)
@@ -101,6 +140,7 @@ async def validate_base_url(
         allow_local=allow_local,
         preset_hosts=preset_hosts,
         resolver=resolver or system_resolver,  # looked up at call time, so tests can replace it
+        internal=internal,
     )
     return url.strip().rstrip("/")
 
@@ -116,8 +156,10 @@ class GuardedTransport(httpx.AsyncBaseTransport):
         resolver: Resolver = system_resolver,
         inner: httpx.AsyncBaseTransport | None = None,
         any_host: bool = False,
+        internal: InternalHost | None = None,
     ) -> None:
         self._any_host = any_host
+        self._internal = internal
         self._allow_local = allow_local
         self._preset_hosts = preset_hosts
         self._resolver = resolver
@@ -134,6 +176,7 @@ class GuardedTransport(httpx.AsyncBaseTransport):
                 preset_hosts=self._preset_hosts,
                 resolver=self._resolver,
                 any_host=self._any_host,
+                internal=self._internal,
             )
         except UnsafeURL as exc:
             raise httpx.ConnectError(str(exc), request=request) from None

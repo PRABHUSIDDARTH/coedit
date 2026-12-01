@@ -52,6 +52,10 @@ class StorageQuotaExceeded(StorageError):
     """There is no room for the object."""
 
 
+#: what a user is told when StorageQuotaExceeded reaches them
+POOL_FULL = "The storage pool is full."
+
+
 class StorageUnsupported(StorageError):
     """This backend cannot honour the request as asked."""
 

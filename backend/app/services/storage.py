@@ -145,6 +145,7 @@ def backend_named(name: str) -> StorageBackend:
                 settings.nexuscloud_base_url,
                 settings.nexuscloud_token.get_secret_value(),
                 allow_private=settings.nexuscloud_allow_private,
+                internal_host=settings.nexuscloud_internal_host,
             )
         else:
             raise StorageError

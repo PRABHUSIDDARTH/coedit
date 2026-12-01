@@ -19,6 +19,7 @@ from app.routers.files import load_file
 from app.routers.folders import folder_in_workspace
 from app.routers.workspaces import FileOut
 from app.services import quota, storage
+from app.services.storage_contract import POOL_FULL, StorageQuotaExceeded
 
 router = APIRouter(prefix="/api/files", tags=["blobs"])
 
@@ -57,6 +58,8 @@ async def _store(upload: UploadFile) -> storage.Stored:
             status.HTTP_413_CONTENT_TOO_LARGE,
             f"File is too large (limit {limit // (1024 * 1024)} MB)",
         ) from None
+    except StorageQuotaExceeded:  # a StorageError too, so it is caught first
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, POOL_FULL) from None
     except storage.StorageError:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Storage is unavailable") from None
 
