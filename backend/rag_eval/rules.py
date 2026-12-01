@@ -62,3 +62,10 @@ def wilson(successes: int, total: int, z: float = 1.96) -> tuple[float, float]:
     low = (centre - spread) / (1 + z * z / total)
     high = (centre + spread) / (1 + z * z / total)
     return (0.0 if successes == 0 else low, 1.0 if successes == total else high)
+
+
+def choose_model(reach: dict[str, int], incumbent: str) -> str:
+    """The candidate that lets the fewest unanswerable questions reach the model, each at its
+    own floor. A tie keeps the incumbent."""
+    best = min(reach.values())
+    return incumbent if reach[incumbent] == best else min(reach, key=reach.__getitem__)

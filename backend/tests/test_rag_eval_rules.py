@@ -2,7 +2,14 @@
 
 import pytest
 
-from rag_eval.rules import Question, choose_floor, counts, held_out_wrong, wilson
+from rag_eval.rules import (
+    Question,
+    choose_floor,
+    choose_model,
+    counts,
+    held_out_wrong,
+    wilson,
+)
 
 
 def questions(answerable: list[float], unanswerable: list[float], workspace="w") -> list[Question]:
@@ -51,3 +58,15 @@ def test_wilson_interval() -> None:
     low, high = wilson(11, 46)
     assert 0.13 < low < 0.14 and 0.37 < high < 0.39
     assert wilson(0, 10)[0] == 0 and wilson(10, 10)[1] == 1
+
+
+@pytest.mark.parametrize(
+    ("reach", "winner"),
+    [
+        ({"current": 20, "other": 19}, "other"),
+        ({"current": 20, "other": 20}, "current"),  # a tie keeps the current model
+        ({"current": 20, "other": 31}, "current"),
+    ],
+)
+def test_the_better_embedder_lets_fewer_unanswerable_reach_the_model(reach, winner) -> None:
+    assert choose_model(reach, incumbent="current") == winner
