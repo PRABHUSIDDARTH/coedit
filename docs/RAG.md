@@ -50,6 +50,27 @@ Embedding is always local. This switch covers "Ask workspace" only, not the coun
   per-question or daily money cap.
 - 10 questions per user per minute (in memory, per API process), as before.
 
+### Rebasing the migrations
+
+| File | `revision` | `down_revision` | What it adds |
+|---|---|---|---|
+| `0013_rag.py` | `0013` | `0012` | `rag_files`, `rag_chunks`, trigger on `files` |
+| `0014_rag_usage.py` | `0014` | `0013` | `rag_usage` |
+| `0015_rag_truncated.py` | `0015` | `0014` | `rag_files.truncated` |
+| `0016_rag_hosted_optin.py` | `0016` | `0015` | `workspaces.rag_hosted_answers` |
+
+**Collision:** branch `deploy-vm` (at `dc84e4f`) has `0013_fix_consents.py` with `revision =
+"0013"`, `down_revision = "0012"` (it creates `fix_consents`). `origin/main` and the other
+branches have nothing above `0012`. Nothing is renumbered yet.
+
+The four are one chain with a single link to the outside: the first one's `down_revision`.
+If `deploy-vm` lands first, give these four new ids (for example `0014` to `0017`), point the
+first at `deploy-vm`'s id, and rename the files and `Revision ID:` headers to match. Only these
+four files and this table name the ids; no application code does. `tests/test_migration_chain.py`
+fails on a duplicate id, a branch or a second head. A database that already ran one side's
+`0013` records only the id, so check any such database before upgrading it: Alembic would
+treat the other `0013` as applied.
+
 ## Who can see what
 
 Read access in Coedit is **membership of the file's workspace (any role)** on a file that is not

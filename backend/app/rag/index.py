@@ -4,7 +4,7 @@ There is no event from the sync server, so a file is re-indexed when its stamp (
 write time, its name, the chunker and the embedder) differs from the one it was indexed with.
 This runs for a workspace before each question, so an answer never comes from an older version
 than the one stored when it was asked. Deletion does not wait for this: a database trigger
-removes the chunks (migration 0013)."""
+removes the chunks (the first workspace-search migration)."""
 
 import asyncio
 import logging
