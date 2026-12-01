@@ -57,6 +57,9 @@ def _kwargs(body: dict | None, ids: dict[str, str]) -> dict:
 
 # Mutating routes with no workspace resource behind them, and why they are exempt.
 EXEMPT = {
+    # Read-level: any member, viewers included, may ask about files they can read. POST only
+    # because the question is a body. Non-members: tests/test_rag_answers.py.
+    ("POST", "/api/workspaces/{workspace_id}/ask"),
     ("POST", "/api/auth/register"),  # public
     ("POST", "/api/auth/login"),  # public
     ("POST", "/api/auth/logout"),  # own session only

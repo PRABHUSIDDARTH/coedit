@@ -34,6 +34,22 @@ _FAKE_CONTRACTS = json.dumps(
 )
 
 
+def _fake_rag(user: str) -> str:
+    first = re.search(
+        r'<untrusted_source id="S1">\n[^\n]*\n(.*?)\n</untrusted_source>', user, re.DOTALL
+    )
+    if not first:
+        return json.dumps({"found": False})
+    quote = first[1][:80]
+    return json.dumps(
+        {
+            "found": True,
+            "answer": f"Demo output from the fake provider. First source says: {quote}",
+            "citations": [{"source": "S1", "quote": quote}],
+        }
+    )
+
+
 def _fake_revision(user: str, name: str, digest: str) -> str:
     cited = re.findall(r'"id": "([A-Z]\d+)"', user)[:1]
     plan = re.search(r'<untrusted_source id="plan">\n(.*?)\n</untrusted_source>', user, re.DOTALL)
@@ -97,6 +113,8 @@ class FakeAdapter:
         digest = hashlib.sha256(user.encode()).hexdigest()[:8]
         if stage in self.stage_text:
             text = self.stage_text[stage]
+        elif stage == "rag":
+            text = _fake_rag(user)
         elif stage == "revision":
             text = _fake_revision(user, self.name, digest)
         elif stage == "contracts":

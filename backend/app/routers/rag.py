@@ -1,0 +1,182 @@
+"""Questions about a workspace. Any member may ask; retrieval itself limits what is searched
+to files the asking user can read (rag/retrieve.py)."""
+
+import asyncio
+import logging
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, StringConstraints
+
+from app.council import pipeline
+from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
+from app.council.adapters.base import LLMAdapter
+from app.deps import CurrentUser, DbSession, require_role
+from app.models import Provider, Role
+from app.rag import answer as rag
+from app.rag.embed import Embedder
+from app.rag.index import refresh_workspace
+from app.rag.retrieve import all_readable, retrieve
+from app.ratelimit import limiter
+from app.routers.council import (
+    SeatFactory,
+    SeatIn,
+    _decrypted_keys,
+    _validated_seats,
+    get_seat_factory,
+)
+
+router = APIRouter(prefix="/api", tags=["rag"])
+log = logging.getLogger(__name__)
+
+RATE_LIMIT = 10  # questions per user ...
+RATE_WINDOW_SECONDS = 60.0  # ... in this long; in memory, per API process
+
+
+def get_embedder() -> Embedder | None:
+    """FastAPI dependency (tests override it). None = search is not configured."""
+    return None
+
+
+class AskIn(BaseModel):
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+    ]
+    provider: Provider | None = None  # None = the first one the caller has a key for
+    seat: SeatIn | None = None  # an OpenAI-compatible seat instead; owners only
+
+
+class CitationOut(BaseModel):
+    file_id: uuid.UUID
+    file_name: str
+    chunk_id: uuid.UUID
+    chunk: int  # position of the chunk in its file, from 0
+    kind: str
+    locator: str
+    quote: str
+
+
+class AskOut(BaseModel):
+    found: bool
+    answer: str
+    #: why there is no answer: weak_evidence | model_said_not_found | uncited | access_changed
+    reason: str | None = None
+    citations: list[CitationOut] = []
+    provider: str | None = None  # None = no model was called
+    model: str | None = None
+    demo: bool = False
+
+
+def _refusal(reason: str) -> AskOut:
+    return AskOut(found=False, answer=rag.NOT_FOUND, reason=reason)
+
+
+async def _adapter(
+    db: DbSession,
+    user: CurrentUser,
+    workspace_id: uuid.UUID,
+    body: AskIn,
+    factory: AdapterFactory,
+    seat_factory: SeatFactory,
+) -> tuple[str, LLMAdapter, bool]:
+    """(provider, adapter, is demo). The caller's own key only; a canned "demo" seat answers
+    only when COUNCIL_FAKE is on."""
+    if body.seat is not None:
+        # as with the council: pointing the server at a URL is for owners
+        await require_role(db, user, workspace_id, Role.owner)
+        (config,) = await _validated_seats([body.seat])
+        return config.seat_id, seat_factory(config), False
+    keys = await _decrypted_keys(db, user)
+    modes = provider_modes(set(keys))
+    wanted = [body.provider] if body.provider else list(Provider)
+    for provider in wanted:
+        mode = modes[provider]
+        # without COUNCIL_FAKE, "demo" means "no key of yours": never an answer
+        if mode == "live" or (mode == "demo" and _fake_mode()):
+            return provider.value, factory(keys)[provider], mode == "demo"
+    raise HTTPException(
+        status.HTTP_409_CONFLICT,
+        "Add your own API key for this provider under Settings to ask questions.",
+    )
+
+
+def _fake_mode() -> bool:
+    from app.config import get_settings
+
+    return get_settings().council_fake
+
+
+@router.post("/workspaces/{workspace_id}/ask", response_model=AskOut)
+async def ask(
+    workspace_id: uuid.UUID,
+    body: AskIn,
+    user: CurrentUser,
+    db: DbSession,
+    embedder: Annotated[Embedder | None, Depends(get_embedder)],
+    factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
+    seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],
+) -> AskOut:
+    await require_role(db, user, workspace_id, Role.viewer)
+    user_id = user.id
+    wait = limiter.hit(f"rag:{user_id}", RATE_LIMIT, RATE_WINDOW_SECONDS)
+    if wait:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many questions. Try again shortly.",
+            headers={"Retry-After": str(wait)},
+        )
+    if embedder is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Workspace search is not configured."
+        )
+    provider, adapter, demo = await _adapter(db, user, workspace_id, body, factory, seat_factory)
+
+    await refresh_workspace(db, workspace_id, embedder)
+    (vector,) = await asyncio.to_thread(embedder.embed, [body.question])
+    hits = await retrieve(db, user_id, workspace_id, body.question, vector, embedder, rag.TOP_K)
+    await db.commit()  # no transaction is held while the model works
+    if rag.weak_evidence(hits, embedder.min_similarity):
+        return _refusal("weak_evidence")
+
+    try:
+        completion = await asyncio.wait_for(
+            adapter.complete(
+                rag.prompts.RAG_SYSTEM, rag.user_prompt(body.question, hits), rag.MAX_TOKENS
+            ),
+            pipeline.seat_timeout(adapter) + pipeline.TIMEOUT_MARGIN_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001  (a provider message can quote the key)
+        reason = pipeline.safe_error(exc)
+        log.warning("rag: model call failed: %s", reason)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"The model call failed: {reason}"
+        ) from None
+
+    # Access may have changed while the model worked. The answer may draw on any source it
+    # was sent, so all of them must still be readable, not only the cited ones.
+    await require_role(db, user, workspace_id, Role.viewer)
+    if not await all_readable(db, user_id, workspace_id, [h.chunk_id for h in hits]):
+        return _refusal("access_changed")
+    parsed = rag.parse_reply(completion.text, hits)
+    if isinstance(parsed, str):
+        out = _refusal(parsed)
+    else:
+        out = AskOut(
+            found=True,
+            answer=parsed.answer,
+            citations=[
+                CitationOut(
+                    file_id=c.hit.file_id,
+                    file_name=c.hit.file_name,
+                    chunk_id=c.hit.chunk_id,
+                    chunk=c.hit.ordinal,
+                    kind=c.hit.kind,
+                    locator=c.hit.locator,
+                    quote=c.quote,
+                )
+                for c in parsed.citations
+            ],
+        )
+    out.provider, out.model, out.demo = provider, completion.model, demo
+    return out
