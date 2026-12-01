@@ -37,8 +37,10 @@ export interface CouncilConfig {
   max_cost_cap_usd: string;
   /** False when the server has no DOCLM_URL: the founder-survey step is then hidden. */
   survey_available: boolean;
-  /** The same condition: the "Fix mistakes" button in documents. */
+  /** "Fix mistakes" has a backend: the button in documents. */
   fix_available: boolean;
+  /** The provider "Fix mistakes" sends text to, which the editor must say; null = docLM or off. */
+  fix_provider: string | null;
   survey_default_n: number;
   survey_max_n: number;
 }

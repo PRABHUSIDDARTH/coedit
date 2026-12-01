@@ -32,7 +32,7 @@ import { seatForUser } from "@/lib/seats";
 import { cn, timeAgo } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
 import { Comment, SlashCommand } from "./extensions";
-import { FixPanel } from "./fix-panel";
+import { FixNotice, FixPanel } from "./fix-panel";
 import { SlashMenu } from "./slash-menu";
 import { useFix } from "./use-fix";
 import "./editor.css";
@@ -94,8 +94,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     editorProps: { attributes: { class: "doc-prose", role: "textbox", "aria-multiline": "true", "aria-label": `${file.name}, document` } },
   }, [session]);
 
-  const fix = useFix(file.id, editor);
   const config = useCouncilConfig();
+  const fixProvider = config.data?.fix_provider ?? null;
+  const fix = useFix(file.id, editor, fixProvider);
   const canFix = !!config.data?.fix_available && !session.readOnly;
 
   // TipTap's useEditorState stays null until the first transaction, so it must never gate rendering.
@@ -171,10 +172,11 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
             {live ? (synced ? "Live" : "Loading…") : status === "connecting" ? "Connecting…" : "Offline, changes will sync when you reconnect"}
           </span>
         </div>
+        {canFix && <FixNotice provider={fixProvider} className="border-b border-border bg-raised px-3 py-1" />}
         <div className="min-h-0 flex-1 overflow-y-auto"><div className="page-x py-10"><EditorContent editor={editor} /></div></div>
       </div>
 
-      {canFix && fix.state && <FixPanel state={fix.state} notice={fix.notice} onAccept={fix.accept} onReject={fix.reject} onAcceptAll={fix.acceptAll} onRetry={() => void fix.check()} onClose={fix.close} />}
+      {canFix && fix.state && <FixPanel state={fix.state} provider={fixProvider} notice={fix.notice} onAccept={fix.accept} onReject={fix.reject} onAcceptAll={fix.acceptAll} onRetry={() => void fix.check()} onClose={fix.close} />}
 
       <aside aria-label="Comments" className={cn("hidden w-72 shrink-0 overflow-y-auto border-l border-border bg-raised p-4", !(canFix && fix.state) && "xl:block")}>
         <h2 className="mb-3 text-xs font-medium text-ink-3">Comments</h2>

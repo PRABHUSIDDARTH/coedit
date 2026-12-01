@@ -70,7 +70,7 @@ export default function Settings() {
 
         <TabsContent value="keys">
           <div className="max-w-xl space-y-3">
-            <p className="text-sm text-ink-2">Keys the Council uses when you start a run. They belong to you, are encrypted on the server, and only the last four characters are ever shown.</p>
+            <p className="text-sm text-ink-2">Keys the Council uses when you start a run, and Fix mistakes uses when this server sends it to a provider. They belong to you, are encrypted on the server, and only the last four characters are ever shown.</p>
             <ProviderKeys />
           </div>
         </TabsContent>
