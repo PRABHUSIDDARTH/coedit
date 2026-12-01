@@ -168,5 +168,25 @@ check "the local dumps are made all the same" "$(ls "$BACKUP_DIR"/*.dump | wc -l
 check "and no archive is left" "$(find "$BACKUP_DIR" -name '*.tar.gpg*' | wc -l)" 0
 check "and nothing new reached the bucket" "$("$PROD/scripts/restore.sh" --list-offsite | wc -l)" 1
 
+# the command in the cron file itself, with its paths pointed at this run
+cron_job() {  # ENV_FILE BACKUP_DIR: what cron would run, without the pipe into syslog
+  sed -n 's/^17 2 \* \* \* root //p' "$PROD/coedit-backup.cron" |
+    sed -e 's/ 2>&1 | logger -t coedit-backup$//' -e "s#/etc/coedit-backup.env#$1#g" \
+      -e "s#BACKUP_DIR=/var/backups/coedit#BACKUP_DIR=$2#" -e "s#/opt/coedit/deploy/prod#$PROD#"
+}
+printf '%s' "$blob_body" >"$UPLOADS_DIR/${blob:0:2}/$blob"
+sleep 1
+# cron starts with none of the BACKUP_* settings in its environment
+no_settings=(env -u BACKUP_OFFSITE -u BACKUP_ENCRYPTION_KEY -u BACKUP_S3_ENDPOINT -u BACKUP_S3_BUCKET
+  -u BACKUP_S3_ACCESS_KEY_ID -u BACKUP_S3_SECRET_ACCESS_KEY)
+refused "cron without the settings file reports failure" \
+  "${no_settings[@]}" bash -c "$(cron_job "$work/no-such.env" "$work/cron-a")"
+check "and still makes the local dumps" "$(find "$work/cron-a" -name '*.dump' 2>/dev/null | wc -l)" 2
+( umask 077; for name in OFFSITE ENCRYPTION_KEY S3_ENDPOINT S3_BUCKET S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY; do
+    var="BACKUP_$name"; printf "%s='%s'\n" "$var" "${!var}"; done >"$work/cron.env" )
+sleep 1
+"${no_settings[@]}" bash -c "$(cron_job "$work/cron.env" "$work/cron-b")" >"$work/cron.log" 2>&1 || true
+check "cron with the settings file sends the off-VM copy" "$(grep -c '^offsite: uploaded' "$work/cron.log")" 1
+
 echo
 [ "$fails" = 0 ] && echo "backup/restore: all checks passed" || { echo "backup/restore: $fails check(s) failed"; exit 1; }

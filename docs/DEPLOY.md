@@ -163,6 +163,8 @@ plan. These files have never been validated.
   subnet's), no dynamic-group or instance-principal policy, metadata v2 only. Google Cloud:
   network tag `coedit-vm`, `--no-service-account --no-scopes`, and do not use the `default` network
   (delete it if nothing else needs it).
+- The backup job runs on the host, not in a container: it needs **Python 3.11 or newer**, `gpg` and
+  `gpgconf`, besides `bash`, GNU `tar` and `flock`.
 - Install Docker Engine with the Buildx plugin (`docker-buildx-plugin`; some distribution packages
   leave it out) and the Compose plugin (`config` was checked with **2.29.2**; use that or
   newer) and Git, from Docker's instructions for your architecture. Turn on automatic security
