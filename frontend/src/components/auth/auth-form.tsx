@@ -18,7 +18,7 @@ type Errors = Partial<Record<"name" | "email" | "password" | "invite" | "form", 
 
 const COPY = {
   login: { title: "Sign in to Coedit", sub: "Pick up where your team left off.", cta: "Sign in", alt: "New to Coedit?", altLink: "/signup", altText: "Create an account" },
-  signup: { title: "Create your account", sub: "Free for up to three people. No card needed.", cta: "Create account", alt: "Already have an account?", altLink: "/login", altText: "Sign in" },
+  signup: { title: "Create your account", sub: "Use your email address and a password.", cta: "Create account", alt: "Already have an account?", altLink: "/login", altText: "Sign in" },
 } as const;
 
 export function AuthForm({ mode }: { mode: Mode }) {
