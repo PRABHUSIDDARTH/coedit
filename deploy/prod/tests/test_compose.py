@@ -32,6 +32,15 @@ REQUIRED = {
     },
 }
 
+#: how Coedit's API reaches the NexusCloud beside it: fixed in the compose file
+NEXUS_LINK = {
+    "NEXUSCLOUD_BASE_URL": "http://nexus-api:7575",
+    "NEXUSCLOUD_INTERNAL_HOST": "nexus-api:7575",
+    "NEXUSCLOUD_ALLOW_PRIVATE": "0",
+}
+#: the NexusCloud services that load the free-tier guard's limits
+LIMITED = ("nexus-api", "nexus-worker", "nexus-beat")
+
 
 def available() -> bool:
     return bool(shutil.which("docker")) and (
@@ -116,6 +125,69 @@ class ProductionCompose(unittest.TestCase):
             (api["APP_ENV"], api["COUNCIL_ALLOW_LOCAL_PROVIDERS"], api["NEXUSCLOUD_ALLOW_PRIVATE"]),
             ("production", "0", "0"),
         )
+
+    def test_selecting_nexuscloud_takes_one_setting_and_a_token(self) -> None:
+        api = self.services()["api"]["environment"]
+        self.assertEqual((api["STORAGE_BACKEND"], api["NEXUSCLOUD_TOKEN"]), ("local", ""))
+        api = self.services(STORAGE_BACKEND="nexuscloud", NEXUSCLOUD_TOKEN="fake-token")["api"][
+            "environment"
+        ]
+        self.assertEqual(
+            {k: api[k] for k in NEXUS_LINK} | {"STORAGE_BACKEND": api["STORAGE_BACKEND"]},
+            NEXUS_LINK | {"STORAGE_BACKEND": "nexuscloud"},
+        )
+
+    def test_the_env_file_cannot_point_or_widen_the_internal_exception(self) -> None:
+        api = self.services(
+            NEXUSCLOUD_INTERNAL_HOST="db:5432",
+            NEXUSCLOUD_BASE_URL="http://db:5432",
+            NEXUSCLOUD_ALLOW_PRIVATE="1",
+        )["api"]["environment"]
+        self.assertEqual({k: api[k] for k in NEXUS_LINK}, NEXUS_LINK)
+
+    def test_only_coedits_api_gets_the_internal_exception_and_the_key(self) -> None:
+        for name, service in self.services(NEXUSCLOUD_TOKEN="fake-token").items():
+            if name == "api":
+                continue
+            with self.subTest(service=name):
+                env = service.get("environment") or {}
+                self.assertFalse([k for k in env if k.startswith("NEXUSCLOUD_")])
+
+    def test_nexuscloud_stays_private_and_the_api_reaches_it_internally(self) -> None:
+        done = resolve()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        config = json.loads(done.stdout)
+        services, networks = config["services"], config["networks"]
+        for name in ("nexus-api", "nexus-worker", "nexus-beat", "nexus-migrate", "redis"):
+            with self.subTest(service=name):
+                self.assertFalse(services[name].get("ports"))
+                self.assertNotIn("network_mode", services[name])
+                self.assertFalse({"edge", "front"} & set(services[name]["networks"]))
+        shared = set(services["api"]["networks"]) & set(services["nexus-api"]["networks"])
+        self.assertTrue(any(networks[n].get("internal") for n in shared), shared)
+        self.assertNotIn("nexus", services["api"]["networks"])  # Redis has no password
+
+    def test_no_limits_file_is_loaded_until_one_is_named(self) -> None:
+        services = self.services()
+        for name in LIMITED:
+            with self.subTest(service=name):
+                self.assertEqual(services[name]["environment"]["BACKEND_LIMITS_FILE"], "")
+        self.assertEqual(services["nexus-api"]["environment"]["ADMIN_USER_IDS"], "")
+
+    def test_the_limits_file_reaches_all_three_that_enforce_or_count(self) -> None:
+        path = "/etc/nexus-limits/limits.toml"
+        services = self.services(
+            NEXUS_BACKEND_LIMITS_FILE=path, NEXUS_ADMIN_USER_IDS="fake-user-id"
+        )
+        for name in LIMITED:
+            with self.subTest(service=name):
+                self.assertEqual(services[name]["environment"]["BACKEND_LIMITS_FILE"], path)
+                [mount] = [
+                    v for v in services[name]["volumes"] if v["target"] == "/etc/nexus-limits"
+                ]
+                self.assertEqual(Path(mount["source"]), COMPOSE.parent / "nexus-limits")
+                self.assertTrue(mount["read_only"])
+        self.assertEqual(services["nexus-api"]["environment"]["ADMIN_USER_IDS"], "fake-user-id")
 
     def test_every_required_value_is_enforced(self) -> None:
         for name in REQUIRED:

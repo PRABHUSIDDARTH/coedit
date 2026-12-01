@@ -1,0 +1,3 @@
+# The NexusCloud free-tier limits file goes here (docs/DEPLOY.md). It stays on the machine.
+*
+!.gitignore
