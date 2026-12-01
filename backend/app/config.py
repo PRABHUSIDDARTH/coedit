@@ -106,6 +106,11 @@ class Settings(BaseSettings):
     # Base URL of scripts/doclm/serve_doclm.py, e.g. http://127.0.0.1:8009. Empty = docLM is off.
     # Operator setting only (never user input), so it does not pass the seat SSRF guard.
     doclm_url: str = ""
+    # Who answers "Fix mistakes". "doclm" (default) = the server at DOCLM_URL; without one the
+    # feature is off. "anthropic", "openai" or "google" = that provider is sent the text, with the
+    # requesting user's own saved key, and the editor says so. "off" = no Fix mistakes.
+    # deploy/prod defaults this to a provider.
+    fix_backend: Literal["doclm", "anthropic", "openai", "google", "off"] = "doclm"
     # Model names Fix accepts from DOCLM_URL besides docLM-v2 and docLM-v3, comma-separated
     # and exact, e.g. "docLM-v3-Q8_0" (llama-server --alias). A name proves nothing about the
     # weights behind it: add only builds that have passed a gate.
@@ -157,6 +162,17 @@ class Settings(BaseSettings):
         return value
 
     @property
+    def fix_provider(self) -> str | None:
+        """The provider "Fix mistakes" sends text to; None with docLM or with the feature off."""
+        return None if self.fix_backend in ("doclm", "off") else self.fix_backend
+
+    @property
+    def fix_available(self) -> bool:
+        return self.fix_provider is not None or (
+            self.fix_backend == "doclm" and bool(self.doclm_url.strip())
+        )
+
+    @property
     def trusted_proxy_networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
         return [
             ipaddress.ip_network(p.strip(), strict=False)
@@ -179,6 +195,7 @@ class Settings(BaseSettings):
         "council_model_openai",
         "council_model_google",
         "doclm_fallback",
+        "fix_backend",
         mode="before",
     )
     @classmethod

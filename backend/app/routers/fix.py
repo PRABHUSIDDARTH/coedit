@@ -1,19 +1,26 @@
-"""Fix mistakes: suggestions for a document from docLM. Nothing is applied here.
+"""Fix mistakes: suggestions for a document. Nothing is applied here.
 
 The text comes from the editor: the API only holds the sync server's binary Yjs state, which it
 does not read and which lags behind the screen. It is only ever sent as the document to check.
 
-It goes to DOCLM_URL, which the operator runs. It goes to a third-party provider only when
-DOCLM_FALLBACK names one AND the request carries allow_fallback: true.
+FIX_BACKEND chooses who reads it. Both kinds are one FixBackend:
+
+- "doclm" (default): DOCLM_URL, which the operator runs. The text goes to a third-party
+  provider only when DOCLM_FALLBACK names one AND the request carries allow_fallback: true.
+- a provider: the text goes to it, with the caller's own saved key, and only for a request
+  whose noticed_provider names it, so a page loaded before the operator changed the setting
+  cannot send text under an old notice. That is NOT a record of the user's consent.
 """
 
 import hashlib
 import hmac
 import logging
 import math
+import re
 import time
 import uuid
-from typing import Annotated, Literal
+from dataclasses import replace
+from typing import Annotated, Literal, Protocol
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -24,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.council import doclm, fix, pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
-from app.council.adapters.base import Completion
+from app.council.adapters.base import Completion, LLMAdapter
 from app.deps import CurrentUser, DbSession
 from app.models import FileKind, Provider, Role, User
 from app.ratelimit import limiter
@@ -35,6 +42,11 @@ router = APIRouter(prefix="/api", tags=["fix"])
 
 UNAVAILABLE = "docLM unavailable. Nothing was sent to any other provider."
 DOCLM = "docLM"  # the "backend" of an answer from DOCLM_URL; otherwise a provider's name
+#: a provider's thinking tokens count against its output limit, so docLM's 512 is too few
+PROVIDER_MAX_TOKENS = 4_096
+LABELS = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google"}
+#: one code fence around the WHOLE reply, which some providers add although told not to
+_FENCED = re.compile(r"\s*```(?:json)?[ \t]*\n(.*)\n[ \t]*```\s*", re.DOTALL)
 
 # One line per request. The app sets no log level of its own, so this logger brings its handler.
 logger = logging.getLogger("coedit.fix")
@@ -56,6 +68,8 @@ class FixIn(BaseModel):
     #: consent, for this request only, to send the text to the DOCLM_FALLBACK provider if
     #: docLM fails. A real boolean: "true" or 1 are refused.
     allow_fallback: StrictBool = False
+    #: FIX_BACKEND is a provider: the one the editor's notice named when the user asked
+    noticed_provider: str | None = Field(default=None, max_length=40)
 
 
 class Position(BaseModel):
@@ -142,6 +156,62 @@ class _NoFallback:
         )
 
 
+async def _own_adapter(
+    name: str, db: AsyncSession, user: User, factory: AdapterFactory
+) -> LLMAdapter | None:
+    """The provider's adapter with the caller's own saved key and no other; None without one.
+    "live" only: a demo seat would answer with canned text."""
+    provider = Provider(name)
+    key = (await _decrypted_keys(db, user)).get(provider)
+    if key is None or provider_modes({provider})[provider] != "live":
+        return None
+    return factory({provider: key})[provider]
+
+
+class FixBackend(Protocol):
+    """Whatever reads a document and answers with a suggest_edits reply (checked afterwards
+    by fix.parse_reply, whoever wrote it)."""
+
+    async def suggest_edits(self, document: str) -> Completion: ...
+
+
+class _DocLMBackend:
+    """The server at DOCLM_URL, with the configured fallback."""
+
+    def __init__(self, fallback: "_Noted", transport: httpx.AsyncBaseTransport | None) -> None:
+        self._fallback, self._transport = fallback, transport
+
+    async def suggest_edits(self, document: str) -> Completion:
+        return await doclm.suggest_edits(document, self._fallback, transport=self._transport)
+
+
+class _ProviderBackend:
+    """A provider as the backend itself, with the same prompt and wrapping as docLM."""
+
+    def __init__(self, name: str, adapter: LLMAdapter, seen: dict) -> None:
+        self._name, self._adapter, self._seen = name, adapter, seen
+
+    async def suggest_edits(self, document: str) -> Completion:
+        # from here the text counts as gone, even if the call then fails
+        self._seen["sent_to"] = self._name
+        try:
+            answer = await self._adapter.complete(
+                doclm.SYSTEM_PROMPT,
+                doclm.build_messages(document)[1]["content"],
+                PROVIDER_MAX_TOKENS,
+            )
+        except Exception as exc:  # noqa: BLE001 - never repeat the provider's own message
+            raise _unavailable(
+                f"The check failed: {pipeline.safe_error(exc)}. "
+                f"The text had been sent to {LABELS[self._name]}.",
+                "provider_failed",
+                self._name,
+            ) from None
+        if fenced := _FENCED.fullmatch(answer.text):
+            answer = replace(answer, text=fenced[1])
+        return answer
+
+
 class _ProviderFallback:
     """The operator's chosen provider, with the caller's own saved key and no other."""
 
@@ -150,15 +220,12 @@ class _ProviderFallback:
         self._seen = seen
 
     async def complete(self, system: str, user: str, max_tokens: int) -> Completion:
-        provider = Provider(self._name)
-        key = (await _decrypted_keys(self._db, self._user)).get(provider)
-        # "live" only: a demo seat would answer with canned text
-        if key is None or provider_modes({provider})[provider] != "live":
+        adapter = await _own_adapter(self._name, self._db, self._user, self._factory)
+        if adapter is None:
             raise _unavailable(
                 f"docLM unavailable, and there is no saved key for the fallback ({self._name}).",
                 "fallback_no_key",
             )
-        adapter = self._factory({provider: key})[provider]
         # from here the text counts as gone, even if the call then fails
         self._seen["sent_to"] = self._name
         try:
@@ -235,9 +302,19 @@ async def _fix(
     if file.kind is not FileKind.doc:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only documents can be checked.")
     settings = get_settings()
-    if not settings.doclm_url.strip():
+    if settings.fix_backend == "off":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Fix mistakes is turned off on this server.")
+    if not settings.fix_available:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Fix mistakes is not available: DOCLM_URL is not set."
+        )
+    provider = settings.fix_provider
+    if provider is not None and body.noticed_provider != provider:
+        raise FixError(
+            status.HTTP_409_CONFLICT,
+            f"Nothing was sent. Fix mistakes now sends the text to {LABELS[provider]}. "
+            f"Reload the page to see the notice, then try again.",
+            "notice_out_of_date",
         )
     wait = limiter.hit(f"fix:user:{user.id}", fix.RATE_LIMIT, fix.RATE_WINDOW_SECONDS)
     if wait:
@@ -249,16 +326,29 @@ async def _fix(
     if not body.text.strip():
         return FixOut(changes=[], model=None, truncated=False, backend=None, data_left_system=False)
     sent, truncated = fix.truncate(body.text)
-    inner: _NoFallback | _ProviderFallback
-    if settings.doclm_fallback == "none":
-        inner = _NoFallback()
-    elif not body.allow_fallback:  # the setting alone never sends the text anywhere
-        inner = _NoFallback(needs_consent_for=settings.doclm_fallback)
+    backend: FixBackend
+    if provider is not None:
+        # the key is read before the transaction closes
+        adapter = await _own_adapter(provider, db, user, factory)
+        if adapter is None:
+            raise FixError(
+                status.HTTP_409_CONFLICT,
+                f"Nothing was sent. Fix mistakes uses {LABELS[provider]} with your own API key: "
+                f"save one in Settings.",
+                "provider_no_key",
+            )
+        backend = _ProviderBackend(provider, adapter, seen)
     else:
-        inner = _ProviderFallback(settings.doclm_fallback, db, user, factory, seen)
-    fallback = _Noted(inner, seen)
+        inner: _NoFallback | _ProviderFallback
+        if settings.doclm_fallback == "none":
+            inner = _NoFallback()
+        elif not body.allow_fallback:  # the setting alone never sends the text anywhere
+            inner = _NoFallback(needs_consent_for=settings.doclm_fallback)
+        else:
+            inner = _ProviderFallback(settings.doclm_fallback, db, user, factory, seen)
+        backend = _DocLMBackend(_Noted(inner, seen), transport)
     await db.commit()  # do not hold a transaction open while the model works
-    answer = await doclm.suggest_edits(sent, fallback, transport=transport)
+    answer = await backend.suggest_edits(sent)
     seen["model"] = "".join(str(answer.model).split())[:60] or "-"
     try:
         changes = fix.parse_reply(answer.text)
