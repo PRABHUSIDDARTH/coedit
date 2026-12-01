@@ -116,18 +116,23 @@ def reused(sets: dict[str, list[str]]) -> list[tuple[str, str, str, str]]:
     return found
 
 
-def check(paths: list[Path]) -> None:
+def check(paths: list[Path], min_chunks: dict[str, int] | None = None) -> None:
+    """Gold phrases are unique, no question repeats (eval 1, eval 2 and `paths`), and each
+    workspace of a file named in `min_chunks` has at least that many chunks."""
     old_questions, old_names = v1_questions()
-    sets = {"eval1": old_questions}
-    names = list(old_names)
+    second = parse(HERE / "v2" / "eval.txt")
+    sets = {"eval1": old_questions, "eval2": questions_of(second)}
+    names = list(old_names) + [w["name"] for w in second]
     for path in paths:
         workspaces = parse(path)
-        sets[path.stem] = questions_of(workspaces)
+        sets[path.stem if path.stem != "eval" else "eval3"] = questions_of(workspaces)
         names += [w["name"] for w in workspaces]
-        chunks = answerable = unanswerable = 0
+        sizes, answerable, unanswerable = [], 0, 0
         for w in workspaces:
             files = {f["name"]: chunks_of(f) for f in w["files"]}
-            chunks += sum(map(len, files.values()))
+            if len(files) != len(w["files"]):
+                raise SystemExit(f"{path.name}: two files of {w['name']} share a name")
+            sizes.append(sum(map(len, files.values())))
             for item in w["answerable"]:
                 matching = [c for c in files[item["file"]] if is_gold(c.text, item["gold"])]
                 if len(matching) != 1:
@@ -135,11 +140,16 @@ def check(paths: list[Path]) -> None:
             answerable += len(w["answerable"])
             unanswerable += len(w["near"]) + len(w["unrelated"])
         print(
-            f"{path.name}: {len(workspaces)} workspaces, {chunks} chunks, {answerable} answerable"
-            f" + {unanswerable} unanswerable = {answerable + unanswerable} questions"
+            f"{path.name}: {len(workspaces)} workspaces, chunks per workspace {sizes}, "
+            f"{answerable} answerable + {unanswerable} unanswerable = "
+            f"{answerable + unanswerable} questions"
         )
+        if min(sizes) < (min_chunks or {}).get(path.name, 0):
+            raise SystemExit(
+                f"{path.name}: a workspace has fewer than {min_chunks[path.name]} chunks"
+            )
     if len(set(names)) != len(names):
         raise SystemExit("a workspace name is used twice")
     if repeats := reused(sets):
         raise SystemExit("reused questions:\n" + "\n".join(map(str, repeats)))
-    print("no question is repeated, within or across eval 1 and these files")
+    print("no question is repeated, within or across eval 1, eval 2 and these files")
