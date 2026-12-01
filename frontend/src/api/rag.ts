@@ -25,6 +25,10 @@ export interface AskResult {
 
 export const MAX_QUESTION = 1000;
 
+/** Owner only. */
+export const setHostedAnswers = (workspaceId: string, on: boolean): Promise<unknown> =>
+  api(`/workspaces/${workspaceId}/rag-settings`, { method: "PATCH", body: { hosted_answers: on } });
+
 export const askWorkspace = (workspaceId: string, question: string): Promise<AskResult> =>
   api<AskResult>(`/workspaces/${workspaceId}/ask`, { method: "POST", body: { question } });
 
