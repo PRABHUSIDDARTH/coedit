@@ -257,8 +257,9 @@ unless `RAG_TEST_EMBED_DIR` is set, **so CI does not run them**.
   membership and on a deleted file (about 9 s), and the settings switch for owner and viewer.
   **Not** checked: layout or overlap with editor controls, keyboard and screen reader use,
   other browsers, small screens, the truncation note, switching workspace from the sidebar.
-- Docker: the backend image was built and imports checked at an earlier commit on this branch
-  (Python 3.12.16). The Compose stack was not run, and the web image was not built.
+- Docker: the backend image was built with this branch's code and `app.main` and the embedder
+  module imported in it (Python 3.12.16). The Compose stack was not run, no model was loaded in a
+  container, and the web image was not built.
 - Large workspaces and files (truncation was tested with the limit lowered to 3), many users at
   once, non-English text, concurrent indexing of one file under load, a model call that times out.
 - The CI workflow has not run on this branch.
