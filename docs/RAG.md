@@ -174,7 +174,9 @@ unless `RAG_TEST_EMBED_DIR` is set, **so CI does not run them**.
 - Real provider keys or custom seats end to end.
 - The panel in a browser (layout, overlap with editor controls, keyboard and screen reader use).
   It was type-checked, linted, built and tested by server rendering.
-- Docker: the images were not built or run with these changes.
+- Docker: the backend image was built and `app.main` and the embedder module imported in it
+  (Python 3.12.16). The Compose stack was not run with these changes, no model was loaded in a
+  container, and the web image was not built.
 - Large workspaces, large files, many users at once, and non-English text.
 - Concurrent indexing of the same file under load (the row lock is not exercised by a test).
 - A model call that times out.
