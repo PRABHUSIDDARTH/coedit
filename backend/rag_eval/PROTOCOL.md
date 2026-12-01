@@ -68,6 +68,11 @@ may be repeated after fixing the crash; that is then listed under "Deviations".
   alone under (a) family A as fitted on all calibration data and (b) the first eval's rule
   (cosine >= 0.34).
 
+- **Second secondary, added after the eval questions were written and before any calibration:**
+  the workspaces are small (the eval set has 35 chunks, 8 to 10 each) and the gate uses a
+  maximum over chunks, so size should matter. The same questions are also scored by the gate
+  with all eval documents put in one workspace. It is used for no choice.
+
 ## Limits known in advance
 One author wrote the code, both data sets and all questions, in one style, so calibration and
 eval resemble each other more than either resembles real use. Questions in one workspace are
