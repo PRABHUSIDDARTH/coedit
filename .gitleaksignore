@@ -12,9 +12,9 @@ f7807ab5df30cc4c03e3f1a9ab83d3ceeb190675:deploy/prod/tests/test_backup_restore.s
 
 # Not a secret: the published SHA-256 of the public tokenizer.json of the embedding model, pinned
 # in the code that checks the download. Flagged because its key contains "token".
-b2bd55d62f046aec417589745499c21f31077df7:backend/app/rag/onnx_embedder.py:generic-api-key:14
+bd1a266d52cda6a269d2df8866df2b0e52c55921:backend/app/rag/onnx_embedder.py:generic-api-key:14
 
 # Not secrets: the published SHA-256 hashes of the two embedding models public tokenizer.json
 # files (all-MiniLM-L6-v2 and bge-small-en-v1.5), pinned in the code that checks the download.
-e68abd8fa77f0a6c87f8801a07ce68e82f1cc39c:backend/app/rag/onnx_embedder.py:generic-api-key:33
-e68abd8fa77f0a6c87f8801a07ce68e82f1cc39c:backend/app/rag/onnx_embedder.py:generic-api-key:45
+6a3f997e3cb5f4adde0384aca17c7fb1cbd93172:backend/app/rag/onnx_embedder.py:generic-api-key:33
+6a3f997e3cb5f4adde0384aca17c7fb1cbd93172:backend/app/rag/onnx_embedder.py:generic-api-key:45
