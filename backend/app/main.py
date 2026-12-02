@@ -38,7 +38,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await pipeline.fail_interrupted_runs()
     if get_settings().storage_backend == "nexuscloud":
         # Refuses to start on an unsafe NEXUSCLOUD_BASE_URL (SSRF policy in services/nexuscloud.py).
-        await storage.get_backend().check_config()  # type: ignore[attr-defined]
+        backend = storage.get_backend()
+        await backend.check_config()  # type: ignore[attr-defined]
+        # Refuses to start on a NexusCloud without its free-tier guard, or without a limits file.
+        await backend.check_guard(get_settings().nexuscloud_limits_file)  # type: ignore[attr-defined]
     yield
 
 
