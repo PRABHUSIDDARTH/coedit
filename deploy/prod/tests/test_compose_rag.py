@@ -81,11 +81,16 @@ class RagInProduction(unittest.TestCase):
 class RagFilesAndDocs(unittest.TestCase):
     """Needs no Docker."""
 
-    def test_the_model_directory_is_not_committed(self) -> None:
-        done = subprocess.run(
-            ["git", "check-ignore", "-q", "deploy/prod/rag-model/model.onnx"], cwd=ROOT
-        )
-        self.assertEqual(done.returncode, 0, "deploy/prod/rag-model/ must be gitignored")
+    def test_the_model_directory_exists_in_the_checkout_but_holds_nothing_committed(self) -> None:
+        """The bind mount is there even with RAG off: if the directory were missing, Docker
+        would create it as root and the download step, run as the deploy user, could not write."""
+        tracked = subprocess.run(
+            ["git", "ls-files", "deploy/prod/rag-model"], cwd=ROOT, capture_output=True, text=True
+        ).stdout.split()
+        self.assertEqual(tracked, ["deploy/prod/rag-model/.gitignore"])
+        for name in ("model.onnx", "tokenizer.json", "model.onnx.partial"):
+            done = subprocess.run(["git", "check-ignore", "-q", f"deploy/prod/rag-model/{name}"], cwd=ROOT)
+            self.assertEqual(done.returncode, 0, f"{name} must be ignored")
 
     def test_the_env_example_documents_the_settings_and_leaves_them_off(self) -> None:
         text = (PROD / ".env.example").read_text()
@@ -102,7 +107,7 @@ class RagFilesAndDocs(unittest.TestCase):
     def test_the_guide_gives_the_measured_memory_figures(self) -> None:
         guide = (ROOT / "docs" / "DEPLOY.md").read_text()
         section = guide[guide.index("## Ask workspace") :]
-        for part in ("API_MEM_LIMIT=2g", "245 MB", "1.1 GB", "RAG_EMBED_DIR=/models/rag"):
+        for part in ("API_MEM_LIMIT=2g", "245 MB", "960 MB", "one batch at a time", "RAG_EMBED_DIR=/models/rag"):
             self.assertIn(part, section)
 
 

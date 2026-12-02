@@ -474,7 +474,7 @@ huggingface.co at one pinned revision and **checks the SHA-256 of both files aga
 in the script**. A file that does not match is deleted and the script exits 1; running it again
 when the files are right prints "already there". The API checks the same hashes again each time it
 loads the model and refuses a directory that does not match, so a swapped file never runs: the
-button still shows, and questions get "Workspace search is not configured". The directory is gitignored.
+button still shows, and questions get "Workspace search is not configured". The directory is in the checkout (so Docker never creates it as root) and everything in it is gitignored.
 
 **2. Set two lines in `deploy/prod/.env`** (they are commented out in `.env.example`):
 
@@ -503,21 +503,33 @@ tables and the index stay in the database; the migrations still run on every sta
 ### Extra memory
 
 **Measured on a development machine (x86, CPU only, ONNX Runtime 1.32), not on this VM.** The
-API process alone was about 180 MB after importing the app.
+API process alone was about 180 MB after importing the app. The embedding model works on batches
+of 32 passages (800 characters at most), and a batch's memory depends on how many tokens its
+passages have:
 
-| What | Resident memory, on top of that |
+| What | Resident memory, on top of the 180 MB |
 |---|---|
 | The model loaded | about **245 MB** (the file is 133 MB) |
-| Indexing, 32 typical passages (up to 800 characters) in one batch | up to about **+175 MB** more |
-| The same, if every passage is at the model's 512-token limit | up to about **1.1 GB** more (measured with 3,000-character texts, longer than the app makes; ordinary text stays near the line above) |
+| A batch of 32 ordinary English passages (about 170 tokens each) | about **+140 MB** |
+| The same of numbers and punctuation (about 230 tokens each) | about **+220 MB** |
+| The same of Chinese-style text, where one character is about one token, so every passage hits the model's 512-token limit | about **+960 MB** |
 
-Memory is not given back after a large batch, so plan for the peak: the API alone needs about
-0.2 + 0.25 + 1.1 = **1.6 GB** in the worst case, which is why `API_MEM_LIMIT=2g` is the setting to
-use (the default 1g could be exceeded and the API restarted). Sum of all limits with it: 7680 MB
-of the 12 GB ([budget](#what-runs-and-the-memory-budget); a test keeps the total, with the one-off
-migrate container, under 9 GB). Disk: 133 MB of
-model plus the index in Postgres (a 384-number vector, the passage text and a search index per
-passage: not measured), which is part of every backup.
+**The memory is kept**, not given back: after the 512-token batch, a following ordinary batch left
+the process at the same size. So one process's peak is what counts: about 0.18 + 0.25 + 0.96 =
+**1.4 GB** for one worst-case batch, which is why `API_MEM_LIMIT=2g` is the setting to use (the
+default 1g would be exceeded for that text and the API killed and restarted).
+
+**2g assumes one batch at a time, and nothing enforces that.** Indexing locks one file at a time,
+not the whole model, and each batch runs in a thread, so several people's first questions in
+different workspaces can embed at once. With ordinary text that stays well inside 2g; several
+worst-case batches at once (a lot of non-Latin text indexed by several people in the same
+minute) could pass it. A limit on concurrent embedding is not built. Watch `docker stats` in the
+first days.
+
+Sum of all limits with `API_MEM_LIMIT=2g`: 7680 MB of the 12 GB ([budget](#what-runs-and-the-memory-budget);
+a test keeps the total, with the one-off migrate container, under 9 GB). Disk: 133 MB of model
+plus the index in Postgres (a 384-number vector, the passage text and a search index per passage:
+not measured), which is part of every backup.
 
 **Speed on 2 Ampere cores is not measured.** On the development machine 32 passages took about
 0.5 s. A first question in a workspace waits while its files are indexed.

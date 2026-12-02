@@ -1,0 +1,4 @@
+# The embedding model for Ask workspace goes here (docs/DEPLOY.md). It stays on the machine.
+# The directory is in the checkout so that Docker does not create it as root.
+*
+!.gitignore
