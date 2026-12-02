@@ -1,15 +1,18 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useReducer, useState } from "react";
 import { ApiError } from "@/api/client";
 import { useCouncilConfig } from "@/api/council";
-import { askWorkspace, MAX_QUESTION } from "@/api/rag";
+import { askConsent, askWorkspace, giveAskConsent, MAX_QUESTION } from "@/api/rag";
 import type { FileEntry, Workspace } from "@/api/workspaces";
+import { ConsentBody } from "@/components/editors/doc/fix-consent";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useCurrentWorkspace } from "@/hooks/use-workspace";
+import { needsAskConsent } from "./ask-consent";
 import { emptySession, sessionReducer } from "./ask-session";
 import { Exchange } from "./ask-view";
 
@@ -32,6 +35,10 @@ function WorkspaceAsk({ workspace, files }: { workspace: Workspace; files: FileE
   const [session, dispatch] = useReducer(sessionReducer, emptySession);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
+  const consent = useQuery({ queryKey: ["ask-consent", workspace.id], queryFn: () => askConsent(workspace.id), enabled: open });
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [noticeError, setNoticeError] = useState("");
 
   const fileIds = files?.map((f) => f.id).sort().join(" ");
   useEffect(() => {
@@ -49,10 +56,7 @@ function WorkspaceAsk({ workspace, files }: { workspace: Workspace; files: FileE
     return () => clearInterval(timer);
   }, [open, queries, workspace.id]);
 
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const asked = question.trim();
-    if (!asked || busy) return;
+  const ask = async (asked: string) => {
     setBusy(true);
     dispatch({ type: "asked" });
     try {
@@ -63,8 +67,38 @@ function WorkspaceAsk({ workspace, files }: { workspace: Workspace; files: FileE
       const status = e instanceof ApiError ? e.status : 0;
       dispatch({ type: "failed", status, message: e instanceof Error ? e.message : "The question could not be answered" });
       if (status === 403 || status === 404) void queries.invalidateQueries({ queryKey: ["workspaces"] });
+      if (status === 409) void consent.refetch(); // e.g. the notice changed: show it on the next try
     } finally {
       setBusy(false);
+    }
+  };
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const asked = question.trim();
+    if (!asked || busy) return;
+    if (needsAskConsent(consent.data)) {
+      setNoticeError("");
+      setNoticeOpen(true); // nothing is sent until the user agrees
+      return;
+    }
+    void ask(asked);
+  };
+
+  const agree = async () => {
+    const notice = consent.data?.notice;
+    if (!notice) return;
+    setSaving(true);
+    setNoticeError("");
+    try {
+      await giveAskConsent(notice);
+      setNoticeOpen(false);
+      void ask(question.trim());
+    } catch (e) {
+      setNoticeError(e instanceof Error ? e.message : "Your answer could not be saved.");
+    } finally {
+      setSaving(false);
+      void consent.refetch(); // the notice may be a newer one by now
     }
   };
 
@@ -90,6 +124,14 @@ function WorkspaceAsk({ workspace, files }: { workspace: Workspace; files: FileE
           </form>
         </div>
       </SheetContent>
+      <Dialog open={noticeOpen && !!consent.data?.notice} onOpenChange={(next) => !next && setNoticeOpen(false)}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogHeader><DialogTitle>Send workspace text to a provider?</DialogTitle></DialogHeader>
+          {consent.data?.notice && (
+            <ConsentBody notice={consent.data.notice} busy={saving} error={noticeError} agreeLabel="Agree and ask" onAgree={() => void agree()} onCancel={() => setNoticeOpen(false)} />
+          )}
+        </DialogContent>
+      </Dialog>
     </Sheet>
   );
 }

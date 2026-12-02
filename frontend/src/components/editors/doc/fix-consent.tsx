@@ -14,9 +14,11 @@ interface Props {
   error: string;
   onAgree: () => void;
   onCancel: () => void;
+  /** The agree button's words. Fix mistakes: "Agree and check". */
+  agreeLabel?: string;
 }
 
-export function ConsentBody({ notice, busy, error, onAgree, onCancel }: Props) {
+export function ConsentBody({ notice, busy, error, onAgree, onCancel, agreeLabel = "Agree and check" }: Props) {
   return (
     <div className="space-y-3">
       <p className="break-words text-sm text-ink">{notice.text}</p>
@@ -24,7 +26,7 @@ export function ConsentBody({ notice, busy, error, onAgree, onCancel }: Props) {
       {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button onClick={onAgree} disabled={busy}>{busy ? "Saving…" : "Agree and check"}</Button>
+        <Button onClick={onAgree} disabled={busy}>{busy ? "Saving…" : agreeLabel}</Button>
       </div>
     </div>
   );

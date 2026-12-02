@@ -32,5 +32,18 @@ export const setHostedAnswers = (workspaceId: string, on: boolean): Promise<unkn
 export const askWorkspace = (workspaceId: string, question: string): Promise<AskResult> =>
   api<AskResult>(`/workspaces/${workspaceId}/ask`, { method: "POST", body: { question } });
 
+/** What to show before the first question. The server owns the text and decides what is required. */
+export interface AskConsent {
+  required: boolean;
+  consented: boolean;
+  notice: { provider: string; version: number; text: string } | null;
+}
+
+export const askConsent = (workspaceId: string): Promise<AskConsent> => api<AskConsent>(`/workspaces/${workspaceId}/ask-consent`);
+
+/** Records the signed-in user's consent to the notice that was on screen. */
+export const giveAskConsent = (notice: NonNullable<AskConsent["notice"]>): Promise<unknown> =>
+  api("/rag/consent", { method: "POST", body: { provider: notice.provider, notice_version: notice.version } });
+
 export const citationHref = (citation: Pick<Citation, "kind" | "file_id">): string =>
   `/app/${citation.kind === "sheet" ? "sheet" : "doc"}/${encodeURIComponent(citation.file_id)}`;
