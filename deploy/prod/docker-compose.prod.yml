@@ -17,14 +17,14 @@ x-defaults: &defaults
     options: { max-size: "10m", max-file: "3" }
 
 # NEXUSCLOUD PIN. The source is whatever is checked out at NEXUSCLOUD_SRC; this file cannot check it.
-#   Today: nexus-hardening 941e7c5. Enough to run NexusCloud while STORAGE_BACKEND=local.
-#   >>> POOL-GUARD PIN: NOT SET (placeholder POOL_GUARD_COMMIT_NOT_YET_ON_ORIGIN). <<<
-#   The free-tier guard is not on NexusCloud's origin yet. 941e7c5 has NO guard and silently
-#   ignores BACKEND_LIMITS_FILE: do not connect real buckets with it. docs/DEPLOY.md,
-#   "Connect the storage pool".
+#   f580ac7eb4c9c8525ddbe2675a3c5719325543d0 (on NexusCloud's origin/dev and pool-guard): has the
+#   free-tier guard. Older builds, 941e7c5 included, have NO guard and silently ignore
+#   BACKEND_LIMITS_FILE: Coedit refuses STORAGE_BACKEND=nexuscloud on them (it asks NexusCloud for
+#   its guard route at startup, and wants NEXUSCLOUD_LIMITS_FILE). docs/DEPLOY.md, "Connect the
+#   storage pool".
 x-nexuscloud: &nexuscloud
   <<: *defaults
-  image: coedit-prod/nexuscloud:${NEXUSCLOUD_TAG:-941e7c5}
+  image: coedit-prod/nexuscloud:${NEXUSCLOUD_TAG:-f580ac7}
   # built by nexus-migrate only (one tag, one build); never pulled from a registry
   pull_policy: never
 
@@ -49,6 +49,11 @@ x-nexuscloud-env: &nexuscloud-env
   # the free-tier guard (pool-guard builds only). Empty = no guard. The path is inside the
   # container: /etc/nexus-limits/<file>, from deploy/prod/nexus-limits/ on this machine.
   BACKEND_LIMITS_FILE: ${NEXUS_BACKEND_LIMITS_FILE:-}
+  # Free plan limits, raised for the pool (NexusCloud's own: 2 connections, 5 GiB; it takes only
+  # higher values). Per NexusCloud user, and Coedit uses one. The guard's per-bucket caps in the
+  # limits file and Coedit's STORAGE_TOTAL_QUOTA_BYTES still apply, whichever is smaller.
+  FREE_PLAN_MAX_CONNECTIONS: ${FREE_PLAN_MAX_CONNECTIONS:-6}
+  FREE_PLAN_MAX_BYTES: ${FREE_PLAN_MAX_BYTES:-42949672960}
 
 x-nexus-limits: &nexus-limits
   - ./nexus-limits:/etc/nexus-limits:ro
@@ -150,6 +155,9 @@ services:
       NEXUSCLOUD_BASE_URL: http://nexus-api:7575
       NEXUSCLOUD_INTERNAL_HOST: nexus-api:7575
       NEXUSCLOUD_TOKEN: ${NEXUSCLOUD_TOKEN:-}
+      # Fail closed: "nexuscloud" starts only with this set (and NexusCloud's guard route
+      # answering). The same variable gives NexusCloud its file, so the two cannot disagree.
+      NEXUSCLOUD_LIMITS_FILE: ${NEXUS_BACKEND_LIMITS_FILE:-}
       # Fix mistakes: a provider by default (the text is sent to it, with the user's own key);
       # "doclm" uses a model server you run, set in DOCLM_URL
       FIX_BACKEND: ${FIX_BACKEND:-anthropic}
@@ -242,7 +250,7 @@ services:
   nexus-migrate:
     <<: *nexuscloud
     build:
-      # a checkout of NexusCloud's nexus-hardening branch at the commit in docs/DEPLOY.md
+      # a checkout of NexusCloud at the commit in docs/DEPLOY.md
       context: ${NEXUSCLOUD_SRC:?set NEXUSCLOUD_SRC to the pinned NexusCloud checkout}
     command: ["alembic", "upgrade", "head"]
     restart: "no"

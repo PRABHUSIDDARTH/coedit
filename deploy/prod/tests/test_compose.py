@@ -189,6 +189,31 @@ class ProductionCompose(unittest.TestCase):
                 self.assertTrue(mount["read_only"])
         self.assertEqual(services["nexus-api"]["environment"]["ADMIN_USER_IDS"], "fake-user-id")
 
+    def test_the_free_plan_limits_default_to_6_connections_and_40_gib(self) -> None:
+        services = self.services()
+        for name in (*LIMITED, "nexus-migrate"):
+            with self.subTest(service=name):
+                env = services[name]["environment"]
+                self.assertEqual(env["FREE_PLAN_MAX_CONNECTIONS"], "6")
+                self.assertEqual(env["FREE_PLAN_MAX_BYTES"], str(40 * 1024**3))
+
+    def test_the_free_plan_limits_can_be_set_in_the_env_file(self) -> None:
+        services = self.services(FREE_PLAN_MAX_CONNECTIONS="3", FREE_PLAN_MAX_BYTES="12345678")
+        for name in (*LIMITED, "nexus-migrate"):
+            with self.subTest(service=name):
+                env = services[name]["environment"]
+                self.assertEqual(env["FREE_PLAN_MAX_CONNECTIONS"], "3")
+                self.assertEqual(env["FREE_PLAN_MAX_BYTES"], "12345678")
+
+    def test_coedit_is_told_the_limits_file_nexuscloud_loads(self) -> None:
+        # one variable feeds both, so Coedit cannot be told "guarded" while NexusCloud has no file
+        self.assertEqual(self.services()["api"]["environment"]["NEXUSCLOUD_LIMITS_FILE"], "")
+        path = "/etc/nexus-limits/limits.toml"
+        services = self.services(NEXUS_BACKEND_LIMITS_FILE=path)
+        self.assertEqual(services["api"]["environment"]["NEXUSCLOUD_LIMITS_FILE"], path)
+        for name in LIMITED:
+            self.assertEqual(services[name]["environment"]["BACKEND_LIMITS_FILE"], path)
+
     def test_every_required_value_is_enforced(self) -> None:
         for name in REQUIRED:
             with self.subTest(name=name):
