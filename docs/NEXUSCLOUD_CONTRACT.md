@@ -22,8 +22,8 @@ all kinds of the existing `StorageError`.
 `storage:write` and `storage:delete`. Make it in NexusCloud with a login token
 (`POST /api/v1/api-keys`); it is shown once. **Keys always expire, after a year at most**, so
 put the renewal in a calendar. Nothing in Coedit warns before expiry: storage then answers
-"unavailable" to users. This needs `nexus-hardening` or later; NexusCloud's `dev` has no API
-keys. Each key has a rate limit (600 a minute unless set otherwise); over it, Coedit reports
+"unavailable" to users. This needs `nexus-hardening` or later, which NexusCloud's `dev` now contains
+(as of 2026-12-02). Each key has a rate limit (600 a minute unless set otherwise); over it, Coedit reports
 storage as unavailable.
 
 The tests now make a key for each test user and run NexusCloud with its normal 15-minute
@@ -119,7 +119,7 @@ script that is not part of the suite.
 ## What still limits real use
 
 1. API keys expire (a year at most), with no warning in Coedit and no automatic rotation.
-2. NexusCloud's `dev` branch has none of this; `nexus-hardening` is not merged.
+2. (Resolved: `nexus-hardening` is in NexusCloud's `dev`, checked 2026-12-02.)
 3. With one connection, one failed upload blocks new uploads for at least 30 seconds.
 4. No share link shorter than an hour, and no revoking one.
 

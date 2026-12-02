@@ -185,15 +185,16 @@ certificate authority's rate limits. No AAAA record: IPv6 is not set up.
 ```bash
 sudo mkdir -p /opt/coedit /opt/nexuscloud && sudo chown "$USER" /opt/coedit /opt/nexuscloud
 git clone https://github.com/PRABHUSIDDARTH/coedit.git /opt/coedit
-git clone --branch nexus-hardening https://github.com/NexusCloud-Orchestra/NexusCloud-Orchestra.git /opt/nexuscloud
-git -C /opt/nexuscloud checkout 941e7c51fae294abc4270eb20bd4f4a350e5a6aa
+git clone https://github.com/NexusCloud-Orchestra/NexusCloud-Orchestra.git /opt/nexuscloud
+git -C /opt/nexuscloud checkout f580ac7eb4c9c8525ddbe2675a3c5719325543d0
 cd /opt/coedit
 git checkout <the commit you are deploying>
 cp deploy/prod/.env.example deploy/prod/.env && chmod 600 deploy/prod/.env
 nano deploy/prod/.env
 ```
 
-NexusCloud's `dev` branch has no API keys, so the pin is on `nexus-hardening`, which is not merged.
+That commit is on NexusCloud's `dev` branch and is the first build with the free-tier guard
+([Connect the storage pool](#1-pin-nexuscloud-to-a-build-with-the-guard)).
 Fill in every required value with the command written above it, **generating fresh values**. Set
 `NEXUSCLOUD_SRC=/opt/nexuscloud` and `COEDIT_TAG=$(git rev-parse --short HEAD)` (write the result,
 not the command). Then **store a copy of `.env` somewhere off the VM**, such as a password manager.
@@ -460,14 +461,14 @@ uploads go there; Coedit's API sends and fetches the bytes.
 
 ### What limits the pool
 
-The smallest of these applies. With the caps below, **the first two stop uploads long before the
-buckets' caps do**.
+The smallest of these applies. With the caps below, **Coedit's own total cap stops uploads long
+before NexusCloud's plan or the buckets' caps do**.
 
 | Limit | Value | Notes |
 |---|---|---|
 | Coedit's `STORAGE_TOTAL_QUOTA_BYTES` | 4 GiB by default, for everyone | Counts pool files too. 500 MiB per user. |
-| NexusCloud's free plan | **5 GiB and 2 bucket connections** per NexusCloud account | Coedit uses one account. Its API refuses plan upgrades. R2 plus B2 uses both connections. |
-| Your guard caps below | 5.5 GB (decimal) per account | |
+| NexusCloud's free plan | 2 bucket connections and 5 GiB per NexusCloud account **in NexusCloud itself; this compose raises them to 6 and 40 GiB** | Set with `FREE_PLAN_MAX_CONNECTIONS` and `FREE_PLAN_MAX_BYTES` in `.env` (6 and `42949672960`). NexusCloud takes only values at or above its own and stops starting below them. Coedit uses one account, and its API refuses plan upgrades. R2 plus B2 use two of the six connections. |
+| Your guard caps below | 5.5 GB (decimal) per provider account | What stops the pool in practice once `STORAGE_TOTAL_QUOTA_BYTES` is raised. |
 
 **The pool only grows.** Deleting a file in Coedit marks it deleted and keeps the stored object
 ([Access and limits](#access-and-limits)).
@@ -477,20 +478,29 @@ Coedit's own caps keep their own messages.
 
 ### 1. Pin NexusCloud to a build with the guard
 
-> **PIN NOT SET.** The free-tier guard (NexusCloud branch `pool-guard`) was not on NexusCloud's
-> origin when this was written, and had no pull request. Replace
-> `POOL_GUARD_COMMIT_NOT_YET_ON_ORIGIN` below with the full hash of the `pool-guard` commit on
-> origin once its pull request exists. **Until then, stop here.** The `941e7c5` build of the first
-> deployment has no guard, and it **silently ignores** the limits file.
+The pin is NexusCloud commit **`f580ac7eb4c9c8525ddbe2675a3c5719325543d0`** ("chore(deps): upgrade
+packages with published advisories"). On 2026-12-02 it was an ancestor of NexusCloud's `origin/dev`
+(`git merge-base --is-ancestor`), and that build has the free-tier guard, the limits file and the
+`FREE_PLAN_MAX_*` settings. The first deployment already checks it out
+([step 4 above](#4-code-and-settings)). **Do not use an older build** (`941e7c5`, the first pin,
+included): it has no guard and **silently ignores** the limits file.
 
-```bash
-git -C /opt/nexuscloud fetch origin
-git -C /opt/nexuscloud checkout POOL_GUARD_COMMIT_NOT_YET_ON_ORIGIN   # fails until you replace it
-```
+Coedit enforces this. With `STORAGE_BACKEND=nexuscloud` it **refuses to start** unless
 
-Take a backup first, set `NEXUSCLOUD_TAG` in `.env` to the new short hash, and
-`dc build nexus-migrate`. The guard adds a NexusCloud database migration (`0009_free_tier_guard`),
-so going back means [restoring the database](#updating-and-rolling-back) too.
+1. `NEXUSCLOUD_LIMITS_FILE` is set (the compose file takes it from the same
+   `NEXUS_BACKEND_LIMITS_FILE` that gives NexusCloud its file, so one setting feeds both), and
+2. NexusCloud answers its guard route, `GET /api/v1/admin/backends`. A build without the guard
+   has no such route and answers 404; a guard build answers 401.
+
+The route is for operators and refuses API keys, which is all Coedit holds, so Coedit asks it
+**without any credential** and sees only whether the route exists. It **cannot** see that the guard
+is switched on or which caps it loaded: `nx guard` in step 3 does. And it checks at startup only: a
+NexusCloud replaced later by an older build is not noticed until Coedit restarts. While Coedit
+refuses, `api` restarts in a loop and the log says why.
+
+Upgrading from an older build: take a backup first, check out the pin, set `NEXUSCLOUD_TAG` in
+`.env` to its short hash and `dc build nexus-migrate`. The guard adds one NexusCloud database
+migration (`0009_free_tier_guard`), so going back means [restoring the database](#updating-and-rolling-back) too.
 
 ### 2. Write the limits file
 
@@ -556,7 +566,7 @@ nx guard
 **Do not go on unless** it shows `"guard_enabled": true`, `"unlisted_providers": "refuse"`, and
 under `"configured"` the caps from your file (`5500000000` bytes for `r2` and `b2`).
 **HTTP 404 means this build has no guard** (step 1). `403` means the user id is not in
-`NEXUS_ADMIN_USER_IDS`.
+`NEXUS_ADMIN_USER_IDS`. Coedit's own startup check cannot do this one for you (step 1).
 
 ### 4. Create the buckets and their keys
 
@@ -590,7 +600,7 @@ application key. If a bucket-scoped key is refused, stop and find out why. Do no
       keys would each get a full cap.
 - [ ] No CORS rules.
 
-**The backups share the free allowance.** If the [off-VM backup](#backups) bucket is in the same R2
+**The backups share the free allowance** (see [Keep the backups apart from the pool](#keep-the-backups-apart-from-the-pool-and-do-not-treat-the-pool-as-a-backup)). If the [off-VM backup](#backups) bucket is in the same R2
 or B2 account as a pool bucket, both draw on that account's free 10 GB, and **the guard cannot see
 the backups**. Keep them at a provider the pool does not use, or lower that provider's
 `stored_bytes` cap by what the backups take (about seven full copies). Anything else stored in the
@@ -620,7 +630,8 @@ STORAGE_BACKEND=nexuscloud
 NEXUSCLOUD_TOKEN=<the nct_ key>
 ```
 
-`dc up -d --no-build --wait api`. Then upload a file, download it, compare the two, look for the
+`dc up -d --no-build --wait api`. If `api` will not start, read its log: it refuses without
+`NEXUS_BACKEND_LIMITS_FILE` in `.env` or when NexusCloud has no guard. Then upload a file, download it, compare the two, look for the
 object in a bucket's console, and run `nx guard` to see the counts move. Close the terminal that
 showed the key, or clear it.
 
@@ -673,6 +684,32 @@ and retries inside the cloud SDK. R2 bills storage on the average of daily peaks
 provider's month may not be the UTC calendar month. Details: `docs/BACKEND_RUNBOOK.md` in
 NexusCloud's `pool-guard` branch, "Free-tier guard".
 
+### Keep the backups apart from the pool, and do not treat the pool as a backup
+
+**The pool is not a backup.** It only grows and keeps no old versions of anything. A file in the
+pool lives in one bucket at one provider (or is split over two), and **the nightly archive does
+not contain it**: `backup.sh` collects only uploads stored on the VM (`storage_backend = 'local'`).
+What the archive does hold is the database rows that point at pool files, and NexusCloud's own
+database with its encrypted connection keys. That lets you reconnect after a loss of the VM, **not**
+get back a bucket that was deleted, emptied or lost its key.
+
+**Where the backups go.** Pool: R2 and B2, each capped at 55% (5.5 GB) by the guard, which leaves
+4.5 GB of each account's free 10 GB. The backups are **full copies** and **the guard cannot see
+them** (it counts only what NexusCloud itself sends). So:
+
+- Put them in a **different bucket, with its own key**, as in [Backups](#backups), and preferably
+  at a **different provider or account** from the pool. A second bucket in the same R2 or B2
+  account protects against a mistake in one bucket or a leaked key, but **not against the
+  account's free allowance**: both buckets draw on it.
+- **Keep two or three copies, not seven.** In `/etc/coedit-backup.env`:
+  `BACKUP_REMOTE_KEEP_DAYS='2'` and `BACKUP_REMOTE_KEEP_MIN='2'` (a nightly job then holds two,
+  sometimes three; the newest two always stay). Each copy is the size of your data on the VM, so
+  three copies of 1.5 GB fill the 4.5 GB the pool's cap leaves in a shared account, and three
+  copies of the 4 GiB total cap would not fit.
+- If they must share an account with a pool bucket anyway, **lower that provider's `stored_bytes`
+  cap** in the limits file by what the copies take, and `dc up -d --no-build nexus-api nexus-worker
+  nexus-beat` again.
+
 ### What is not verified here
 
 - **Anything with a real R2 or B2 account.** That either accepts NexusCloud's requests and
@@ -693,6 +730,9 @@ NexusCloud's `pool-guard` branch, "Free-tier guard".
 - `nexus_admin.py` against NexusCloud in production mode; `connect-r2` and `connect-b2` against
   anything but a stub.
 - The mount of `nexus-limits/` and the guard inside these containers.
+- Coedit's startup check against a production-mode NexusCloud. It was run against two real builds
+  on a scratch stack (the pin answers 401, `941e7c5` answers 404) and against stubs, not in this
+  compose file. It cannot see that the guard is switched on (step 1).
 - Memory and speed with every byte passing through the VM; files over 50 MB are refused by Coedit.
 
 ## Architectures
