@@ -222,7 +222,7 @@ bge is kept. The difference is 8 questions of 66, and it was slightly behind on 
 retrieval figures. The calibration workspaces have only 5 or 6 chunks.
 
 **Commit ids:** eval 3 ran before this branch was rebased onto PR #27: frozen at `f9a5cc6`
-(rebased as `62642e6`), results at `33e7a99` (rebased as `be13b40`). That tree did not contain
+(rebased as `fc221dd`), results at `33e7a99` (rebased as `dce20f3`). That tree did not contain
 PR #27, including its changes to `ratelimit.py`, `middleware.py` and `config.py`, which the
 `/ask` route uses. The 17 frozen files are unchanged since the run and still match
 `FROZEN.sha256`; the eval has not been rerun on the rebased code. The old ids are on the local
@@ -276,7 +276,7 @@ uv run python -m rag_eval.run check   # data checks, no model
 
 **Commit ids:** this branch was rebased onto PR #27 after the run. The run used the first id named, a pre-rebase commit whose tree did not contain PR #27. The id after "rebased as" is the same change replayed on top of it; it is not the tree that ran. The pre-rebase commits are not on GitHub (they are on the local branch `rag-mvp-pre-rebase`).
 
-In [rag_eval/v2/](../backend/rag_eval/v2/README.md): **run at `0a03b59` (rebased as `47e697d`); it does not describe
+In [rag_eval/v2/](../backend/rag_eval/v2/README.md): **run at `0a03b59` (rebased as `c73a8c7`); it does not describe
 the current code.** The gate itself had to refuse 85% of unanswerable questions: cosine 0.43 with
 MiniLM (full-text signals did not earn a place). It wrongly refused **31/63** answerable
 questions and refused 32/40 unanswerable ones, on workspaces of 8 to 10 chunks. That is why the
@@ -284,7 +284,7 @@ design changed.
 
 ### First eval (history, run on an earlier commit)
 
-In [rag_eval/v1/](../backend/rag_eval/v1/README.md): **run on commit `4236fc4` (rebased as `b4d9887`); it does not
+In [rag_eval/v1/](../backend/rag_eval/v1/README.md): **run on commit `4236fc4` (rebased as `1469dbc`); it does not
 describe the current code.** With threshold 0.34, chosen on 24 questions: 11/46 answerable
 wrongly refused, 24/30 unanswerable refused, recall@1 35/46, recall@6 46/46, MRR 0.865, citation
 accuracy 33/35 (scripted), 0 leaks in 228 checks.
