@@ -287,6 +287,7 @@ def test_settings_never_reveal_the_token_and_validate_the_selection() -> None:
         storage_backend="nexuscloud",
         nexuscloud_base_url="https://n.example",
         nexuscloud_token=TOKEN,
+        nexuscloud_limits_file="/etc/nexus-limits/limits.toml",  # required: tests/test_nexuscloud_guard_required.py
     )
     assert TOKEN not in repr(configured) and TOKEN not in str(configured.model_dump())
 
@@ -584,6 +585,7 @@ def startup_with(monkeypatch):
     monkeypatch.setattr(settings, "storage_backend", "nexuscloud")
     monkeypatch.setattr(settings, "nexuscloud_token", SecretStr(TOKEN))
     monkeypatch.setattr(settings, "nexuscloud_allow_private", False)
+    monkeypatch.setattr(settings, "nexuscloud_limits_file", "/etc/nexus-limits/limits.toml")
 
     async def start(base_url: str) -> None:
         monkeypatch.setattr(settings, "nexuscloud_base_url", base_url)
@@ -616,8 +618,13 @@ async def test_app_refuses_to_start_on_an_unsafe_nexuscloud_base_url(
 
 
 async def test_app_starts_on_a_public_https_nexuscloud_base_url(startup_with, monkeypatch) -> None:
+    # a guard build answers its operator route with 401 to a caller without a login token
+    guard_build = httpx.MockTransport(lambda request: httpx.Response(401, json={"detail": "x"}))
     backend = NexusCloudBackend(
-        "https://nexus.example", TOKEN, resolver=resolver_for({"nexus.example": [PUBLIC]})
+        "https://nexus.example",
+        TOKEN,
+        resolver=resolver_for({"nexus.example": [PUBLIC]}),
+        inner=guard_build,
     )
     monkeypatch.setitem(storage._instances, "nexuscloud", backend)
     await startup_with("https://nexus.example")  # completes: lifespan enters and exits cleanly

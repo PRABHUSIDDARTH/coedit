@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     # port, e.g. nexus-api:7575, which NexusCloud API calls may reach over plain http at a private
     # (RFC 1918) address. Presigned URLs and everything else keep the usual rules. Empty = off.
     nexuscloud_internal_host: str = ""
+    # Fail closed: nexuscloud also needs the limits file NexusCloud's free-tier guard reads (the
+    # compose file passes the same NEXUS_BACKEND_LIMITS_FILE to both). Coedit only checks that it
+    # is set; startup then checks that NexusCloud has a guard (services/nexuscloud.py).
+    nexuscloud_limits_file: str = ""
 
     council_fake: bool = False
     council_model_anthropic: str = "claude-sonnet-5-5"
@@ -244,6 +248,11 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "STORAGE_BACKEND=nexuscloud needs NEXUSCLOUD_BASE_URL and NEXUSCLOUD_TOKEN"
+            )
+        if self.storage_backend == "nexuscloud" and not self.nexuscloud_limits_file.strip():
+            raise ValueError(
+                "STORAGE_BACKEND=nexuscloud needs NEXUSCLOUD_LIMITS_FILE, the free-tier guard's "
+                "limits file. See 'Connect the storage pool' in docs/DEPLOY.md."
             )
         return self
 

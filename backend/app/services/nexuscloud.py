@@ -118,6 +118,18 @@ def _check_url(url: str, *, allow_private: bool, internal: InternalHost | None =
         raise StorageError
 
 
+class GuardMissing(RuntimeError):
+    """NexusCloud cannot be shown to have its free-tier guard. The text is safe to log: it names
+    no address and no credential."""
+
+
+# The guard build's operator route. It takes an operator's login token and refuses API keys, so
+# Coedit (which holds an API key) cannot read the report. It can still tell a build that has the
+# route (401 to a caller with no token) from one that has not (404).
+_GUARD_ROUTE = "/api/v1/admin/backends"
+_GUARD_HELP = "See 'Connect the storage pool' in docs/DEPLOY.md."
+
+
 class NexusCloudBackend:
     name = "nexuscloud"
     shared_keys = False
@@ -152,6 +164,49 @@ class NexusCloudBackend:
             resolver=self._resolver,
             internal=self._internal,
         )
+
+    async def check_guard(self, limits_file: str) -> None:
+        """Startup check that real buckets would be capped. Raises GuardMissing unless a limits
+        file is configured and NexusCloud answers its guard route.
+
+        Both are needed. A build without the guard ignores BACKEND_LIMITS_FILE and answers 404 here.
+        What this cannot see: whether the limits file NexusCloud loaded is the one named here
+        (`nx guard` in docs/DEPLOY.md shows that), or a later redeploy of NexusCloud.
+        """
+        if not limits_file.strip():
+            raise GuardMissing(
+                "STORAGE_BACKEND=nexuscloud needs NEXUSCLOUD_LIMITS_FILE, the free-tier guard's "
+                "limits file (the same one NexusCloud loads). " + _GUARD_HELP
+            )
+        try:
+            async with self._client(api=True) as client:
+                # no Authorization header: the route is for operators, and the answer needed
+                # (does it exist?) does not depend on who asks
+                response = await client.get(self._base + _GUARD_ROUTE)
+        except (httpx.HTTPError, UnsafeURL):
+            raise GuardMissing(
+                "Cannot ask NexusCloud whether its free-tier guard is on: it did not answer. "
+                + _GUARD_HELP
+            ) from None
+        if not self._guard_answered(response):
+            raise GuardMissing(
+                f"NexusCloud has no free-tier guard (its guard route answered {response.status_code}). "
+                "A build without it would not cap real buckets. " + _GUARD_HELP
+            )
+
+    @staticmethod
+    def _guard_answered(response: httpx.Response) -> bool:
+        try:
+            body = response.json()
+        except ValueError:
+            return False
+        if not isinstance(body, dict):
+            return False
+        if response.status_code in (401, 403):  # the route exists and wants an operator's token
+            return True
+        if response.status_code == 200:  # a report: only if it says the guard is on and strict
+            return body.get("guard_enabled") is True and body.get("unlisted_providers") == "refuse"
+        return False
 
     def _client(self, *, api: bool) -> httpx.AsyncClient:
         transport = GuardedTransport(
