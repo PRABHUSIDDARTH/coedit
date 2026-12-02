@@ -17,12 +17,14 @@ fails the hash check (503). Files are re-indexed with the new model at their nex
 Without `RAG_EMBED_DIR` the "Ask workspace" button is hidden and `/ask` answers 503. If the
 setting points at missing files or files whose hashes differ, the button is shown and every
 question gets that 503. Then a workspace **owner must switch on hosted answers** for each
-workspace (below). In Docker the directory must also be mounted into the `api` container; the
-Compose file does not do this yet.
+workspace (below), and in production **each person must agree to a notice** (below). In Docker
+the directory must be mounted into the `api` container: `deploy/prod` does that, read-only, and
+keeps the whole feature off until you set `RAG_EMBED_DIR`
+([DEPLOY.md, Ask workspace](DEPLOY.md#ask-workspace): model download, memory, steps).
 
-**Migrations `0014` to `0017` run when the API next starts** (like all migrations here). They add
-the tables `rag_files`, `rag_chunks` and `rag_usage`, a trigger on `files`, and the column
-`workspaces.rag_hosted_answers`. None adds an enum value; each was downgraded and upgraded again
+**Migrations `0014` to `0018` run when the API next starts** (like all migrations here). They add
+the tables `rag_files`, `rag_chunks`, `rag_usage` and `rag_consents`, a trigger on `files`, and the
+column `workspaces.rag_hosted_answers`. None adds an enum value; each was downgraded and upgraded again
 on a test database. Back up first as usual ([RUNNING_THE_SURVEY.md](RUNNING_THE_SURVEY.md)).
 
 ## Hosted answers are opt-in
@@ -35,21 +37,44 @@ the reply (a reply that arrives after it was switched off is dropped; what was a
 cannot be taken back). `COUNCIL_FAKE=1` demo answers send nothing and work without it.
 Embedding is always local. This switch covers "Ask workspace" only, not the council or Fix.
 
-### Not covered by this switch: consent, and production
+### Consent: per user, in production
 
-- **No per-user consent.** In production (`APP_ENV=production`), Fix mistakes sends text to a
-  provider only with the user's stored consent to its notice (`council/consent.py`). That notice
-  and its records are about Fix mistakes. **`/ask` does not ask for or check any consent:** once
-  an owner turns hosted answers on, any member's question sends excerpts of the workspace,
-  including text other people wrote, to the provider whose key that member saved. Deciding
-  whether `/ask` needs its own notice and consent is open.
-- **Off in `deploy/prod`.** Its Compose file passes only the variables it lists and mounts no
-  model directory; none of the `RAG_*` settings is among them, so `/ask` answers 503 there and
-  the panel is hidden. Turning it on there also needs the model in the image or on a volume.
-  **The migrations still run there:** the API runs `alembic upgrade head` when it starts, so
-  `0014` to `0017` create the RAG tables, the column on `workspaces` and the trigger on `files`
-  in production whether or not search is on. The rollback in [DEPLOY.md](DEPLOY.md) (restore
-  the dump taken before the update) applies; its text names only `0013`.
+The owner's switch is not the asker's consent: `/ask` sends the asker's question and up to six
+passages, **including text other members wrote**, to the provider whose key the asker saved. So in
+production (`APP_ENV=production`, see `Settings.consent_required`) a question reaches a provider
+only if **both** hold: (a) an owner switched hosted answers on for the workspace, and (b) the
+asking user has a stored record for the **current notice version and that provider**. The
+mechanism is Fix mistakes' (`council/consent.py`), with its own notice, version and table:
+
+- The text and `NOTICE_VERSION` live in `backend/app/rag/consent.py`; a test pins a hash of the
+  text, so **changing the text fails until the version is raised**, and then everyone is asked
+  again. The notice says that passages can include text other members wrote, and names the
+  provider. A custom seat (owners only) has its own wording and the destination `custom`.
+- Agreeing (`POST /api/rag/consent`, with the provider and version that were on screen; a stale
+  page gets 409) stores a row in `rag_consents`. Records are only added; agreeing again keeps the
+  first time. It is per user and per provider: consent to one is not consent to another.
+- The check is before retrieval and before the question is counted, so a refusal costs nothing
+  and nothing is sent. `GET /api/workspaces/{id}/ask-consent` tells the panel whether to show
+  the notice (it needs the provider that `/ask` would use, which depends on the user's keys).
+- The panel shows the server's text in the same dialog body as Fix mistakes ("Agree and ask").
+- Outside production nothing is asked (development and the tests); a demo answer
+  (`COUNCIL_FAKE=1`) sends nothing and needs no consent.
+- **No way to withdraw** in the app, as with Fix mistakes.
+
+Tested with scripted models that record what they were sent (`tests/test_rag_consent.py`): no
+record means no call and no counted question; a changed version needs new consent; consent is per
+user and per provider; both conditions are needed; a custom seat is covered. The dialog itself
+has only unit tests of its helper and label, **never a browser run**.
+
+### On in `deploy/prod`?
+
+No: **off by default**. `RAG_EMBED_DIR` is empty there until you set it, so `/ask` answers 503 and
+the panel is hidden. Turning it on needs the model downloaded once (hash-checked), two lines in
+`.env` and a raised API memory limit; the figures, steps and what has not been verified are in
+[DEPLOY.md](DEPLOY.md#ask-workspace). **The migrations run there regardless**: the API runs
+`alembic upgrade head` when it starts, so `0014` to `0018` create the RAG tables, the column on
+`workspaces` and the trigger on `files` in production whether or not search is on. The rollback in
+[DEPLOY.md](DEPLOY.md) (restore the dump taken before the update) applies.
 
 ## Cost control
 
@@ -80,8 +105,10 @@ Embedding is always local. This switch covers "Ask workspace" only, not the coun
 | `0015_rag_usage.py` | `0015` | `0014` | `rag_usage` |
 | `0016_rag_truncated.py` | `0016` | `0015` | `rag_files.truncated` |
 | `0017_rag_hosted_optin.py` | `0017` | `0016` | `workspaces.rag_hosted_answers` |
+| `0018_rag_consents.py` | `0018` | `0017` | `rag_consents` |
 
-They follow `0013_fix_consents.py` (from PR #27), and `0017` is the only head.
+They follow `0013_fix_consents.py` (from PR #27), and `0018` is the only head. (`0014` to `0017` were
+rebased onto PR #27 first; `0018` was added after PR #31.)
 `tests/test_migration_chain.py` fails on a duplicate id, a branch or a second head.
 
 These were `0013` to `0016` before this branch was rebased onto PR #27. **A database that ran

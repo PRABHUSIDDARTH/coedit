@@ -159,11 +159,23 @@ services:
       COUNCIL_MODEL_ANTHROPIC: ${COUNCIL_MODEL_ANTHROPIC:-}
       COUNCIL_MODEL_OPENAI: ${COUNCIL_MODEL_OPENAI:-}
       COUNCIL_MODEL_GOOGLE: ${COUNCIL_MODEL_GOOGLE:-}
-    volumes: [blobs:/data/blobs]
+      # Ask workspace (docs/RAG.md, docs/DEPLOY.md "Ask workspace"). OFF while RAG_EMBED_DIR is
+      # empty: no button, and /ask answers "not configured". To turn it on, download the model
+      # once, then set RAG_EMBED_DIR=/models/rag and API_MEM_LIMIT=2g in .env. Even then nothing
+      # is sent to a provider until a workspace owner switches hosted answers on AND the person
+      # asking has agreed to the notice (APP_ENV is production, fixed above).
+      RAG_EMBED_DIR: ${RAG_EMBED_DIR:-}
+      RAG_DAILY_QUESTIONS: ${RAG_DAILY_QUESTIONS:-50}
+      RAG_MAX_OUTPUT_TOKENS: ${RAG_MAX_OUTPUT_TOKENS:-700}
+    volumes:
+      - blobs:/data/blobs
+      # the embedding model, read-only: a directory that does not exist yet is created empty
+      - ${RAG_MODEL_DIR:-./rag-model}:/models/rag:ro
     # "egress" reaches the model providers; it publishes nothing
     networks: [front, data, egress]
-    mem_limit: 1g
-    memswap_limit: 1g
+    # 1g is enough without Ask workspace. With it, set 2g: see docs/DEPLOY.md for the figures.
+    mem_limit: ${API_MEM_LIMIT:-1g}
+    memswap_limit: ${API_MEM_LIMIT:-1g}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 15s
