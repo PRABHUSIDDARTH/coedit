@@ -251,8 +251,13 @@ retrieval figures. The calibration workspaces have only 5 or 6 chunks.
 **Commit ids:** eval 3 ran before this branch was rebased onto PR #27: frozen at `f9a5cc6`
 (rebased as `fc221dd`), results at `33e7a99` (rebased as `dce20f3`). That tree did not contain
 PR #27, including its changes to `ratelimit.py`, `middleware.py` and `config.py`, which the
-`/ask` route uses. The 17 frozen files are unchanged since the run and still match
-`FROZEN.sha256`; the eval has not been rerun on the rebased code. The old ids are on the local
+`/ask` route uses. 16 of the 17 frozen files are unchanged since the run and still match
+`FROZEN.sha256`. **`app/routers/rag.py` is not: it no longer matches**, because the consent gate
+for production was added after the run (and the choice of provider moved into a helper, with
+the same result). Nothing in the eval's path changes outside production; the frozen version is
+`git show fc221dd:backend/app/routers/rag.py`. `FROZEN.sha256` is left as it was, since it records
+what ran. The eval has not been rerun on the rebased code, and `scripts/rag_eval_real.py` names
+the files that differ in its first line. The old ids are on the local
 branch `rag-mvp-pre-rebase`.
 
 ### Eval run (once): 132 questions, 3 new workspaces of 32 chunks each

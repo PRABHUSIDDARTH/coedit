@@ -397,3 +397,21 @@ async def test_a_refused_adapter_leaves_no_output_file_behind(tmp_path, cases) -
     with pytest.raises(real.CannotRun, match="proxy"):
         await real.evaluate(setup, SPECS, cases, FakeEmbedder(), refused, real.Printer(CANARY))
     assert not out.exists()
+
+
+def test_it_names_the_frozen_files_that_changed_since_the_run(tmp_path) -> None:
+    """The run says plainly which of eval 3's frozen files differ from the manifest: a changed
+    file is not a reason to stop, but the person reading the numbers must be able to see it."""
+    import hashlib
+
+    (tmp_path / "a.py").write_text("one")
+    (tmp_path / "b.py").write_text("two")
+    manifest = "".join(
+        f"{hashlib.sha256((tmp_path / n).read_bytes()).hexdigest()}  {n}\n"
+        for n in ("a.py", "b.py")
+    )
+    assert real.changed_frozen_files(manifest, tmp_path) == []
+    (tmp_path / "b.py").write_text("changed")
+    assert real.changed_frozen_files(manifest, tmp_path) == ["b.py"]
+    (tmp_path / "a.py").unlink()  # a missing file counts as changed
+    assert real.changed_frozen_files(manifest, tmp_path) == ["a.py", "b.py"]

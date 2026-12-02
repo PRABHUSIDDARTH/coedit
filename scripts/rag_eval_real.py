@@ -696,11 +696,27 @@ def checked_adapter(setup: Setup):
     return adapter
 
 
+def changed_frozen_files(manifest: str, base: Path) -> list[str]:
+    """Paths in eval 3's manifest (sha256, two spaces, path) whose file under `base` now has a
+    different hash, or is gone. Sorted. A changed file does not stop a run: it is named in the
+    first line printed, so whoever reads the numbers can see which code is not the frozen code."""
+    changed = []
+    for line in manifest.splitlines():
+        digest, _, name = line.partition("  ")
+        try:
+            now = hashlib.sha256((base / name).read_bytes()).hexdigest()
+        except OSError:
+            now = ""
+        if now != digest:
+            changed.append(name)
+    return sorted(changed)
+
+
 def run(setup: Setup) -> int:
     from rag_eval import run as eval3
 
     eval3.check_eval_unchanged()  # eval.txt against FROZEN_EVAL.sha256
-    frozen = eval3.MANIFEST.read_text() == eval3.manifest()
+    changed = changed_frozen_files(eval3.MANIFEST.read_text(), eval3.BACKEND)
     pin_app_settings()
     os.environ["RAG_EVAL_DATABASE_URL"] = setup.database_url
     os.environ["RAG_EMBED_DIR"] = setup.embed_dir
@@ -712,8 +728,8 @@ def run(setup: Setup) -> int:
     printer = Printer(setup.api_key)
     digest = hashlib.sha256(FIXTURES.read_bytes()).hexdigest()[:16]
     printer.line(
-        "Eval 3 questions unchanged since they were frozen: yes. Retrieval code and prompt "
-        f"as frozen for eval 3: {'yes' if frozen else 'NO'}. Injection fixtures sha256 {digest}."
+        "Eval 3 questions unchanged since they were frozen: yes. Frozen eval 3 files that differ "
+        f"now: {', '.join(changed) if changed else 'none'}. Injection fixtures sha256 {digest}."
     )
 
     async def everything() -> int:
