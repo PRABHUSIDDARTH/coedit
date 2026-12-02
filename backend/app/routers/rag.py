@@ -4,22 +4,24 @@ to files the asking user can read (rag/retrieve.py)."""
 import asyncio
 import logging
 import uuid
+from datetime import datetime
 from functools import lru_cache
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, StrictBool, StringConstraints
+from pydantic import BaseModel, Field, StrictBool, StrictInt, StringConstraints
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.council import pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
 from app.council.adapters.base import LLMAdapter
+from app.council.consent import LABELS
 from app.council.prices import UnknownModelPrice
 from app.deps import CurrentUser, DbSession, require_role
 from app.models import Provider, Role, Workspace
 from app.rag import answer as rag
-from app.rag import usage
+from app.rag import consent, usage
 from app.rag.embed import Embedder
 from app.rag.index import refresh_workspace
 from app.rag.retrieve import all_readable, retrieve, truncated_files
@@ -114,6 +116,18 @@ async def _with_notes(
     return out
 
 
+def _choose(keys: dict[Provider, str], wanted: Provider | None) -> tuple[Provider, bool] | None:
+    """(provider, is demo) for the first provider the caller can use, or None. The caller's own
+    key only; a canned "demo" seat answers only when COUNCIL_FAKE is on."""
+    modes = provider_modes(set(keys))
+    for provider in [wanted] if wanted else list(Provider):
+        mode = modes[provider]
+        # without COUNCIL_FAKE, "demo" means "no key of yours": never an answer
+        if mode == "live" or (mode == "demo" and get_settings().council_fake):
+            return provider, mode == "demo"
+    return None
+
+
 async def _adapter(
     db: DbSession,
     user: CurrentUser,
@@ -122,21 +136,17 @@ async def _adapter(
     factory: AdapterFactory,
     seat_factory: SeatFactory,
 ) -> tuple[str, LLMAdapter, bool]:
-    """(provider, adapter, is demo). The caller's own key only; a canned "demo" seat answers
-    only when COUNCIL_FAKE is on."""
+    """(provider, adapter, is demo). The caller's own key only."""
     if body.seat is not None:
         # as with the council: pointing the server at a URL is for owners
         await require_role(db, user, workspace_id, Role.owner)
         (config,) = await _validated_seats([body.seat])
         return config.seat_id, seat_factory(config), False
     keys = await _decrypted_keys(db, user)
-    modes = provider_modes(set(keys))
-    wanted = [body.provider] if body.provider else list(Provider)
-    for provider in wanted:
-        mode = modes[provider]
-        # without COUNCIL_FAKE, "demo" means "no key of yours": never an answer
-        if mode == "live" or (mode == "demo" and get_settings().council_fake):
-            return provider.value, factory(keys)[provider], mode == "demo"
+    chosen = _choose(keys, body.provider)
+    if chosen:
+        provider, demo = chosen
+        return provider.value, factory(keys)[provider], demo
     raise HTTPException(
         status.HTTP_409_CONFLICT,
         "Add your own API key for this provider under Settings to ask questions.",
@@ -171,6 +181,83 @@ async def _require_hosted_allowed(db: DbSession, workspace_id: uuid.UUID) -> Non
         )
 
 
+def _destination(body: AskIn, provider: str) -> str:
+    """What a consent record names: the provider, or "custom" for any owner-entered server."""
+    return consent.CUSTOM if body.seat is not None else provider
+
+
+async def _require_consent(db: DbSession, user_id: uuid.UUID, destination: str) -> None:
+    """Production: a stored record, for THIS user and the CURRENT notice, before anything is
+    sent. Records are only added, so unlike the owner's switch it cannot change mid-question."""
+    if get_settings().consent_required and not await consent.has_consent(db, user_id, destination):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Nothing was sent. Asking the workspace sends text to {_label(destination)} and "
+            "needs your consent to the current notice first.",
+        )
+
+
+def _label(destination: str) -> str:
+    return "the model server you entered" if destination == consent.CUSTOM else LABELS[destination]
+
+
+class NoticeOut(BaseModel):
+    provider: str
+    version: int
+    text: str
+
+
+class AskConsentOut(BaseModel):
+    required: bool  # production only: nothing is sent without this user's record
+    consented: bool
+    notice: NoticeOut | None  # None: nothing to show (not required, or no provider to use)
+
+
+@router.get("/workspaces/{workspace_id}/ask-consent", response_model=AskConsentOut)
+async def ask_consent(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -> AskConsentOut:
+    """What the panel must show before the first question: the notice for the provider /ask
+    would use, and whether this user has agreed to it. The server owns the text."""
+    await require_role(db, user, workspace_id, Role.viewer)
+    chosen = _choose(await _decrypted_keys(db, user), None)
+    if not get_settings().consent_required or chosen is None or chosen[1]:  # chosen[1]: demo
+        return AskConsentOut(required=False, consented=True, notice=None)
+    provider = chosen[0].value
+    return AskConsentOut(
+        required=True,
+        consented=await consent.has_consent(db, user.id, provider),
+        notice=NoticeOut(
+            provider=provider, version=consent.NOTICE_VERSION, text=consent.notice_text(provider)
+        ),
+    )
+
+
+class ConsentIn(BaseModel):
+    #: both as the notice on screen gave them, so that nobody agrees to text they were not shown
+    provider: str = Field(max_length=40)
+    notice_version: StrictInt
+
+
+class ConsentOut(BaseModel):
+    provider: str
+    notice_version: int
+    consented_at: datetime
+
+
+@router.post("/rag/consent", response_model=ConsentOut)
+async def give_consent(body: ConsentIn, user: CurrentUser, db: DbSession) -> ConsentOut:
+    """The caller's own consent, and nobody else's."""
+    if body.provider not in consent.DESTINATIONS or body.notice_version != consent.NOTICE_VERSION:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The notice has changed. Reload the page, read it and try again.",
+        )
+    row = await consent.record(db, user.id, body.provider)
+    await db.commit()
+    return ConsentOut(
+        provider=row.provider, notice_version=row.notice_version, consented_at=row.consented_at
+    )
+
+
 @router.post("/workspaces/{workspace_id}/ask", response_model=AskOut)
 async def ask(
     workspace_id: uuid.UUID,
@@ -195,8 +282,10 @@ async def ask(
             status.HTTP_503_SERVICE_UNAVAILABLE, "Workspace search is not configured."
         )
     provider, adapter, demo = await _adapter(db, user, workspace_id, body, factory, seat_factory)
+    destination = _destination(body, provider)
     if not demo:  # a demo answer is made here and sends nothing out
         await _require_hosted_allowed(db, workspace_id)
+        await _require_consent(db, user_id, destination)
     try:
         price = pipeline.seat_price(adapter)  # as in the council: no price, no call
     except UnknownModelPrice:

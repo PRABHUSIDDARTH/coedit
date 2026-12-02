@@ -38,6 +38,7 @@ __all__ = [
     "Provider",
     "ProviderKey",
     "RagChunk",
+    "RagConsent",
     "RagFile",
     "RagUsage",
     "Role",
@@ -252,6 +253,25 @@ class FixConsent(Base):
     __table_args__ = (
         UniqueConstraint(
             "user_id", "provider", "notice_version", name="uq_fix_consents_user_provider_version"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    provider: Mapped[str] = mapped_column(Text)
+    notice_version: Mapped[int]
+    consented_at: Mapped[datetime] = _created_at()
+
+
+class RagConsent(Base):
+    """A user's agreement, to one version of the notice, that "Ask workspace" may send their
+    question and passages of the workspace's documents to one provider. Rows are only added
+    (see rag/consent.py). Its own table: the Fix notice and this one have their own versions."""
+
+    __tablename__ = "rag_consents"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "provider", "notice_version", name="uq_rag_consents_user_provider_version"
         ),
     )
 

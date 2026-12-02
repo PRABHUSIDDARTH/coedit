@@ -72,6 +72,8 @@ EXEMPT = {
     ("DELETE", "/api/settings/keys/{provider}"),
     # The caller's own consent record; no workspace involved. Covered by tests/test_fix_consent.py.
     ("POST", "/api/fix/consent"),
+    # The same for Ask workspace. Covered by tests/test_rag_consent.py.
+    ("POST", "/api/rag/consent"),
 }
 
 READS = [
