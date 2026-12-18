@@ -52,6 +52,8 @@ export interface CouncilConfig {
   /** Production: nothing is sent without this user's stored consent to the current notice. */
   fix_consent_required: boolean;
   fix_consented: boolean;
+  /** False when the server has no RAG_EMBED_DIR: the "Ask workspace" button is then hidden. */
+  rag_available: boolean;
   survey_default_n: number;
   survey_max_n: number;
 }

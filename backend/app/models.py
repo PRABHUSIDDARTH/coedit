@@ -6,7 +6,9 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    REAL,
     BigInteger,
+    Computed,
     DateTime,
     Enum,
     ForeignKey,
@@ -17,7 +19,7 @@ from sqlalchemy import (
     false,
     func,
 )
-from sqlalchemy.dialects.postgresql import CITEXT, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, CITEXT, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -35,6 +37,10 @@ __all__ = [
     "Membership",
     "Provider",
     "ProviderKey",
+    "RagChunk",
+    "RagConsent",
+    "RagFile",
+    "RagUsage",
     "Role",
     "RunStatus",
     "Stage",
@@ -83,6 +89,8 @@ class Workspace(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     name: Mapped[str] = mapped_column(Text)
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    #: may workspace text be sent to a hosted model for "Ask workspace"? Owner's choice.
+    rag_hosted_answers: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -255,6 +263,25 @@ class FixConsent(Base):
     consented_at: Mapped[datetime] = _created_at()
 
 
+class RagConsent(Base):
+    """A user's agreement, to one version of the notice, that "Ask workspace" may send their
+    question and passages of the workspace's documents to one provider. Rows are only added
+    (see rag/consent.py). Its own table: the Fix notice and this one have their own versions."""
+
+    __tablename__ = "rag_consents"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "provider", "notice_version", name="uq_rag_consents_user_provider_version"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    provider: Mapped[str] = mapped_column(Text)
+    notice_version: Mapped[int]
+    consented_at: Mapped[datetime] = _created_at()
+
+
 class CouncilRun(Base):
     __tablename__ = "council_runs"
 
@@ -363,4 +390,65 @@ class SurveyArtifact(Base):
     )
     name: Mapped[str] = mapped_column(Text)
     content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class RagFile(Base):
+    """What a file's chunks were made from (see rag/index.py)."""
+
+    __tablename__ = "rag_files"
+
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), primary_key=True
+    )
+    stamp: Mapped[str] = mapped_column(Text)
+    #: the file had more chunks than are indexed: answers say "document truncated"
+    truncated: Mapped[bool] = mapped_column(default=False, server_default=false())
+    indexed_at: Mapped[datetime] = _created_at()
+
+
+class RagChunk(Base):
+    """A piece of a file's text with its embedding. Derived data: a trigger removes it when the
+    file is soft-deleted, and it can be rebuilt. `workspace_id` is a copy for indexing only;
+    permission checks use the file's own workspace (rag/retrieve.py)."""
+
+    __tablename__ = "rag_chunks"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    ordinal: Mapped[int]
+    kind: Mapped[str] = mapped_column(Text)
+    locator: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    embedder: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(ARRAY(REAL))
+    tsv: Mapped[str] = mapped_column(
+        TSVECTOR, Computed("to_tsvector('english', content)", persisted=True), deferred=True
+    )
+
+
+class RagUsage(Base):
+    """One workspace question that reached a model (see rag/usage.py). Mirrors the spend fields of CouncilStep; it
+    holds no question or answer text."""
+
+    __tablename__ = "rag_usage"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL")
+    )
+    provider: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    input_tokens: Mapped[int] = mapped_column(default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(default=0, server_default="0")
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), default=Decimal(0), server_default="0"
+    )
+    error: Mapped[str | None] = mapped_column(Text)  # an error class or HTTP status only
     created_at: Mapped[datetime] = _created_at()

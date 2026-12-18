@@ -1,0 +1,109 @@
+{
+  "run_at": "2026-12-01T11:19:28+00:00",
+  "manifest_sha256": "fc99f224814899b8b418b936593a48216a42e97e31b62f22ebee2937e0ba00d5",
+  "embedder": "all-MiniLM-L6-v2@1110a243",
+  "threshold": 0.34,
+  "sources_per_answer": 6,
+  "workspaces": 3,
+  "chunks": 41,
+  "chunks_per_workspace": [
+    15,
+    12,
+    14
+  ],
+  "answerable": 46,
+  "unanswerable": 30,
+  "recall_at_1": [
+    35,
+    46
+  ],
+  "recall_at_3": [
+    44,
+    46
+  ],
+  "recall_at_6": [
+    46,
+    46
+  ],
+  "recall_at_10": [
+    46,
+    46
+  ],
+  "random_baseline_recall": {
+    "1": 0.074,
+    "3": 0.221,
+    "6": 0.442,
+    "10": 0.737
+  },
+  "mrr_at_20": 0.865,
+  "citation_accuracy_scripted_answerer": [
+    33,
+    35
+  ],
+  "false_refusals_on_answerable": [
+    11,
+    46
+  ],
+  "refused_unanswerable_all": [
+    24,
+    30
+  ],
+  "refused_unanswerable_near_topic": [
+    12,
+    18
+  ],
+  "refused_unanswerable_unrelated": [
+    12,
+    12
+  ],
+  "leaks": 0,
+  "leak_checks": 228,
+  "indexing_seconds": 1.6,
+  "median_ask_seconds_without_a_model": 0.062,
+  "gold_not_ranked_first": [
+    {
+      "question": "What wind speed stops sailing for the day?",
+      "gold_rank": 4
+    },
+    {
+      "question": "How often can I take the same friend or other guests out each season?",
+      "gold_rank": 2
+    },
+    {
+      "question": "How should an outboard be put away after use at sea?",
+      "gold_rank": 2
+    },
+    {
+      "question": "What is the first thing to do when you get in early?",
+      "gold_rank": 2
+    },
+    {
+      "question": "Where should sesame dough be shaped?",
+      "gold_rank": 2
+    },
+    {
+      "question": "Can we tell a customer a loaf is nut free?",
+      "gold_rank": 2
+    },
+    {
+      "question": "What do we do if a fridge reads too warm?",
+      "gold_rank": 3
+    },
+    {
+      "question": "May leftover cream cakes be donated?",
+      "gold_rank": 2
+    },
+    {
+      "question": "Who has to approve a drawing before we machine it?",
+      "gold_rank": 2
+    },
+    {
+      "question": "What does the robot rely on for position when the vision system sees little?",
+      "gold_rank": 5
+    },
+    {
+      "question": "What caused the control loop to run long?",
+      "gold_rank": 2
+    }
+  ]
+}

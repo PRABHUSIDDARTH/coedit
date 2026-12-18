@@ -1,0 +1,354 @@
+# Eval 3 set (format: see v2/eval.txt). Synthetic. Written and hashed before calibration. Each
+# handbook page is its own file, so that each workspace has more than 30 chunks.
+
+= Highfold youth hostel
+## doc: Arrivals and departures, page 1
+Check-in opens at four in the afternoon and the desk is staffed until ten at night. Guests who expect to arrive later than that must ring before six so that a door code can be arranged for the evening. The code changes every day and is only ever given by phone to the person named on the booking, never to a travelling companion who happens to call on their behalf.
+? From what time can people check in? | Check-in opens at four
+? What should a guest do if they will get in very late? | must ring before six
+## doc: Arrivals and departures, page 2
+Check-out is by ten in the morning, and bed linen is stripped and left in the cloth bags at the end of each corridor. Anyone with a late train can leave luggage in the drying room cupboard until the desk closes at night, entirely at their own risk. Bags left overnight without a booking for the following day are moved to the office and labelled with the date.
+? Where do guests put used sheets on the final morning? | cloth bags at the end of each corridor
+? Is there somewhere to store a rucksack after leaving the room? | drying room cupboard
+## doc: Arrivals and departures, page 3
+A key deposit of ten pounds is taken in cash or added to the card payment for private rooms. It is handed back when the key is returned to the desk or posted through the night box in a marked envelope. Dormitory beds have no key; each bunk has a locker that takes the guest's own padlock, and padlocks can be bought at reception if someone has forgotten theirs.
+? How much is held back for a room key? | key deposit of ten pounds
+? What do dorm guests need to secure their belongings? | guest's own padlock
+## doc: Arrivals and departures, page 4
+Groups of more than eight must send a rooming list a week before arrival, showing names, the leader's mobile number and any dietary needs. Without it the warden allocates beds as people arrive, which usually splits the party between floors. The group leader signs one registration card for everyone and is the person contacted about damage or noise.
+? When is a large party's list of names due? | a week before arrival
+## doc: Arrivals and departures, page 5
+Cancellations made at least five days ahead are refunded in full less the card fee. Between five days and the day before, half is returned, and a no-show is not refunded at all. If the road over the pass is officially closed by snow or flooding, the warden moves the booking to another date without any charge and does not apply these rules.
+? How much money comes back if someone cancels three days before? | half is returned
+? What happens to a booking if the pass is shut by bad weather? | moves the booking to another date
+## doc: Self-catering kitchen, page 1
+The kitchen is open from six in the morning until half past nine at night. After that the gas is switched off at the main valve, although the kettle and the toaster by the dining room door can still be used. Pans, knives and chopping boards are shared, and each guest washes and dries what they have used before sitting down to eat so that others are not waiting.
+? Until what hour can guests cook on the hobs? | gas is switched off
+## doc: Self-catering kitchen, page 2
+Food kept in the large fridge goes in a bag marked with the guest's name and departure date. Anything unlabelled, or past the date on its bag, is cleared out every morning by whoever is on duty. The shelf with the green edge is a free shelf: food left there may be taken by anyone, and it is where departing guests put unopened packets they cannot carry.
+? Which shelf holds food that anybody may help themselves to? | shelf with the green edge
+? What happens to food in the fridge with no name on it? | cleared out every morning
+## doc: Self-catering kitchen, page 3
+Nuts are not banned, but the red chopping board and the red-handled knife are reserved for food that must be kept free of nuts and gluten. They hang on their own hook beside the window and are washed in the small sink only. A guest who uses them for anything else should tell a member of staff, who will take them away to be cleaned properly before they go back.
+? What are the red board and knife kept for? | kept free of nuts and gluten
+## doc: Self-catering kitchen, page 4
+Waste is sorted into four bins by the back door: food, glass, mixed recycling and everything else. The food bin feeds the composter behind the bike shed, so tea bags with plastic mesh and compostable-looking cups go in the last bin instead. Gas canisters from camping stoves must never go in any bin; they are handed to the desk for separate collection.
+? How should someone get rid of a used camping stove cylinder? | handed to the desk for separate collection
+## doc: Dormitory and quiet hours, page 1
+Quiet hours run from eleven at night to seven in the morning in all sleeping areas. Early walkers are asked to pack the night before and take their bags into the corridor before sorting them. Torches should be pointed at the floor, and alarms set to vibrate where possible, because one ringing phone wakes a whole room of strangers who may have travelled a long way.
+? During which hours must the bedrooms be quiet? | Quiet hours run from eleven
+## doc: Dormitory and quiet hours, page 2
+Alcohol may be drunk in the dining room and on the terrace with a meal, but not in dormitories or corridors. The warden can ask anyone who is clearly drunk to go to bed or, if others are being disturbed or put at risk, to leave. No refund is given to a guest asked to leave for their behaviour, and the booking for any further nights is cancelled.
+? Can a guest have a beer in their bunk room? | not in dormitories or corridors
+## doc: Dormitory and quiet hours, page 3
+Children under sixteen cannot sleep in a mixed adult dormitory. Families are given a private room, and school groups have dormitories to themselves with an adult in an adjoining or neighbouring room. Sixteen and seventeen year olds travelling without an adult need a signed consent form from a parent, which must reach the hostel before the day they arrive.
+? What paperwork does an unaccompanied seventeen year old need? | signed consent form from a parent
+## doc: Dormitory and quiet hours, page 4
+Windows on the top floor have restrictors that must not be removed, however warm the night. Fans are available from the cupboard on the second landing. Wet clothes, boots and tents belong in the drying room and never on radiators or bunk rails, where they stop the heat circulating and leave the room damp for the next person who sleeps there.
+## doc: Safety and emergencies, page 1
+The fire alarm is tested every Friday at eleven in the morning with a short single ring. At any other time the alarm means leave at once by the nearest exit without collecting belongings, and gather by the stone barn across the yard. The warden takes the register from the desk tablet and tells the fire crew who has not been accounted for before anyone is allowed back.
+? Where do people assemble when the alarm goes off for real? | stone barn across the yard
+? On what day is the weekly alarm check? | tested every Friday
+## doc: Safety and emergencies, page 2
+Walkers heading onto the high fells are encouraged to fill in the route book by the front door with their party size, intended path and expected return time. They cross out the entry when they get back. The warden checks the book at dusk, and an entry still open two hours after its return time leads to phone calls and then to the mountain rescue team.
+? What happens if hikers do not return when they said they would? | leads to phone calls
+## doc: Safety and emergencies, page 3
+A defibrillator is mounted in the porch, outside the locked inner door, so that neighbours can reach it at any hour. The cabinet opens with a code given by the ambulance call handler. After any use the warden reports it the same day so that the pads and battery can be replaced before the cabinet is shown as ready again.
+? How is the defibrillator box unlocked? | code given by the ambulance call handler
+## doc: Safety and emergencies, page 4
+Candles, camping stoves and charging of e-bike batteries are forbidden inside the building. E-bike batteries are charged in the metal cabinet in the bike shed, which is vented and has its own smoke detector. Anyone who notices a swollen, hissing or unusually hot battery should keep away, raise the alarm and call the fire service rather than trying to move it.
+? Where may an electric bicycle battery be charged? | metal cabinet in the bike shed
+## doc: Bikes and outdoor kit, page 1
+The bike shed has room for fourteen cycles and is locked with the same code as the front gate. Guests chain their own bikes to the rail. The pump and the basic tool roll hang inside the door and must stay in the shed, since the last two tool rolls disappeared after being carried into the yard and left on the wall overnight.
+? How many bicycles can be stored? | room for fourteen cycles
+## doc: Bikes and outdoor kit, page 2
+Maps and a small number of walking poles can be borrowed from the desk against a signature. They come back the same day. Compasses are not lent, because staff cannot check that a borrowed one still reads true, and the hostel would rather sell a new one than send someone onto the hills with an instrument that has been dropped and damaged.
+? Why will the hostel not lend out a compass? | cannot check that a borrowed one still reads true
+! The boot dryer in the drying room trips the fuse if all eight pegs are loaded at once.
+? What makes the boot drying machine cut the power? | all eight pegs are loaded
+! A guest reported a loose step on the path to the bike shed; it is roped off until the joiner calls.
+! We agreed to stop accepting parcels for guests who have not yet arrived.
+## doc: Background notes, page 1
+The hostel occupies a former drovers' inn. The stone lintel over the front door still carries a carved date, and the low beam in the hall catches tall visitors who forget to look up.
+## doc: Background notes, page 2
+Volunteer gardeners come on two spring weekends to cut back the hedge, clear the gutters and repaint the benches. They are fed from the shared pot and sleep in the loft room.
+## doc: Background notes, page 3
+The common room has a wood stove, a shelf of walking guides left by past visitors and a jigsaw table. Nobody is expected to finish a jigsaw that somebody else began.
+## doc: Background notes, page 4
+A visitors' book on the hall table collects route tips, drawings and complaints about the weather. Full books are kept in the office cupboard going back many seasons.
+## doc: Background notes, page 5
+Deliveries of bread and milk arrive from the farm shop down the valley. The crate is left inside the porch and taken through by the first member of staff to see it.
+## doc: Background notes, page 6
+The paintwork in the dormitories was redone last winter in pale colours chosen by a vote among regular guests, who rejected a bright yellow suggested for the stairwell.
+## doc: Background notes, page 7
+Staff meet briefly each morning over the booking sheet to share which rooms need airing, which parties are walking far and whether the weather is likely to change plans.
+## doc: Background notes, page 8
+The old stable now holds spare mattresses, a stepladder and the garden tools. Its door sticks after rain and needs a firm push from the shoulder to open.
+## doc: Background notes, page 9
+Swallows nest under the eaves of the porch from May. The warden leaves the outer light off at night while the young are in the nest so that they are not disturbed.
+## sheet: Tariff
+Item;Price in pounds
+Dormitory bed adult;27
+Dormitory bed under sixteen;19
+Private room for two;68
+Family room for four;105
+Camping pitch per person;14
+Continental breakfast;8
+Packed lunch;7
+Towel hire;3
+Laundry token;4
+? What is the nightly price of a room for a family of four? | Family room for four
+? How much is it to borrow a towel? | Towel hire
+## unanswerable near
+- Does the hostel accept dogs?
+- What is the warden's name?
+- Is there a mobile phone signal in the dormitories?
+- How far is the nearest cash machine?
+- Can guests pay with a foreign currency?
+- What time is breakfast served?
+- Is there an electric car charging point?
+- How many beds does the hostel have altogether?
+- Do you offer a discount for members of a walking club?
+- Which bus stops outside the hostel?
+## unanswerable unrelated
+- How do I tune a guitar by ear?
+- What is the capital of New Zealand?
+- Why do onions make people cry?
+- Who wrote the play Waiting for Godot?
+- How does noise cancelling work in headphones?
+- What is a leap second?
+
+= Kingsmead leisure centre
+## doc: Memberships, page 1
+Monthly members pay by direct debit on the first working day and can leave by giving one full calendar month of notice in writing or through the member portal. Annual members pay up front and are refunded for unused whole months only when they move more than fifteen miles away or have a medical reason supported by a letter. Changing from monthly to annual takes effect from the next payment date.
+? How much warning is needed to end a monthly membership? | one full calendar month of notice
+? When can an annual member get money back? | more than fifteen miles away
+## doc: Memberships, page 2
+A membership can be frozen for between one and six months for injury, pregnancy or a long period working away. A small monthly holding fee applies, except for freezes on medical grounds where a doctor's note is shown. Freezes cannot be backdated, so members should ask before the month they want to pause, and the minimum term of any contract is extended by the length of the freeze.
+? Can a pause on a membership start from last month? | Freezes cannot be backdated
+## doc: Memberships, page 3
+Junior members aged eight to fifteen may use the pool and the sports hall during junior sessions. Those aged fourteen and fifteen can use the gym after completing the two-part induction, and only before seven in the evening on school days. A parent or guardian signs the health form each September, and the card is suspended until a new signature is received.
+? At what age and under what condition can a teenager use the weights room? | after completing the two-part induction
+## doc: Memberships, page 4
+Guests brought by a member pay the day rate less a quarter, and a member may bring up to three guests on one visit. Guests show photo identification the first time and sign the same health declaration as casual users. The member stays in the building for the whole of the guest's visit and is responsible for their conduct, including any damage to equipment.
+? How many friends can a member sign in at once? | up to three guests
+## doc: Pool rules, page 1
+The shallow end is nought point nine metres deep and the deep end two metres, with the slope beginning at the blue tiles. Diving is only permitted from the deep end during lane swimming and club sessions when a lifeguard has put out the diving sign. At all other times swimmers enter by the steps or sit and slide in from the side, whatever their ability.
+? How deep is the deep end of the pool? | deep end two metres
+? When is diving allowed? | lifeguard has put out the diving sign
+## doc: Pool rules, page 2
+Children under eight must be accompanied in the water by someone aged sixteen or over, with no more than two children per adult, or one if the child is under four. Armbands and buoyancy suits do not change these ratios. During public sessions lifeguards may ask for proof of age, and a family that cannot meet the ratio is offered a refund or a swap to a lesson time.
+? How many small children can one adult take swimming? | no more than two children per adult
+## doc: Pool rules, page 3
+Lane swimming is organised into slow, medium and fast lanes, shown by the boards at the shallow end, with the direction of travel alternating between lanes. Swimmers rest in the corner of the lane so that others can turn. Hand paddles and large fins are allowed only in the fast lane when it has four swimmers or fewer, and snorkels with a front mount may be used in any lane.
+? In which lane may swimmers use hand paddles? | only in the fast lane
+## doc: Pool rules, page 4
+If a lifeguard gives three short blasts on the whistle and raises an arm, an emergency is in progress and everyone leaves the water at once by the nearest side. A single blast means stop and listen. Swimmers wrap themselves in the foil blankets from the red boxes if the building has to be evacuated while they are wet, and do not return to the changing rooms.
+? What do three quick whistles mean for people in the water? | everyone leaves the water at once
+? What should wet swimmers use if they have to leave the building? | foil blankets from the red boxes
+## doc: Courts and hall hire, page 1
+Badminton and squash courts can be booked up to eight days ahead by members and five days ahead by everyone else. A booking cancelled less than twenty-four hours before it starts is charged in full unless another person takes the slot. Courts are held for ten minutes after the start time, after which reception may offer them to people waiting at the desk.
+? How far in advance can a non-member reserve a squash court? | five days ahead by everyone else
+? Is a court booking cancelled on the day still charged? | charged in full unless another person takes the slot
+## doc: Courts and hall hire, page 2
+The sports hall is hired by clubs on termly agreements, and one-off parties can use it on Saturday afternoons. Hirers bring their own first aider for any contact sport, supply a copy of their insurance certificate two weeks before the first session, and leave the benches stacked on the trolley. Footwear with black marking soles is not allowed on the sprung floor under any circumstances.
+? What kind of shoes are banned in the main hall? | black marking soles
+? What must a club send in before it first uses the hall? | copy of their insurance certificate
+## doc: Courts and hall hire, page 3
+Bouncy castles and inflatables are allowed only from suppliers on the centre's approved list, with a trained attendant who does nothing else while it is in use. No inflatable may be set up under the basketball hoops, even when they are folded away. The duty manager checks the anchor points and the blower cable cover before any child is allowed to climb on.
+## doc: Courts and hall hire, page 4
+Equipment such as nets, posts and trampolines is set up by centre staff or by hirers who hold the relevant coaching award and have been shown the store by a supervisor. Trampolines are never left unfolded and unattended. The key to the equipment store is signed out at reception and returned in person, and it must not be passed to another group taking over the hall.
+? Can the equipment store key be handed on to the next club? | must not be passed to another group
+## doc: Changing rooms and lockers, page 1
+Lockers take a one pound coin which is returned when the key is turned back, or a membership wristband for members. Anything left in a locker overnight is removed after closing and logged. Unclaimed property is kept for twenty-eight days; towels and swimwear are then thrown away for hygiene reasons, and other items are given to a local charity.
+? How long is lost property held? | kept for twenty-eight days
+## doc: Changing rooms and lockers, page 2
+The village changing area has cubicles shared by all, with a separate single-sex changing room at each end for those who prefer it. School groups use the team rooms. Phones and cameras must stay in bags throughout all changing areas, and anyone who sees a device held over or under a partition should tell staff immediately so the duty manager can act.
+? Are mobile phones allowed out while changing? | Phones and cameras must stay in bags
+## doc: Changing rooms and lockers, page 3
+Showers run on a push button that times out after thirty seconds to save water. Shampoo is fine in the shower area but not on the poolside, and glass bottles are not allowed anywhere beyond reception. Swimmers shower before entering the pool, which reduces the amount of chlorine needed to keep the water clear and makes the air in the pool hall easier to breathe.
+## doc: Changing rooms and lockers, page 4
+Accessible changing is provided in two large rooms with a ceiling hoist, an adjustable bench and an emergency cord. The cord reaches the floor and must never be tied up out of the way. A carer of any gender may assist, and the rooms can be reserved by phone for a particular time so that someone who needs the hoist is not kept waiting in wet clothes.
+? Can someone book the changing room that has a hoist? | rooms can be reserved by phone
+## doc: Staff operations, page 1
+The duty manager walks the building at opening and every two hours after that, signing the sheet at each fire door. Pool water is tested before the first swimmer and then three times more during the day. If the free chlorine or pH reading is outside the limits on the plant room chart, the pool is closed and the reading is repeated before anyone calls the contractor.
+? How often does the manager patrol the building? | every two hours after that
+? What is done first if a pool water test is out of range? | pool is closed and the reading is repeated
+## doc: Staff operations, page 2
+Any accident involving a head injury is recorded, and the casualty is advised to seek medical assessment even if they feel fine and want to carry on playing. For a child, a parent is told face to face or by phone before the child leaves and is handed the printed advice sheet. Staff do not give pain relief of any kind, including tablets from a customer's own bag passed through the desk.
+? May reception staff hand out painkillers? | Staff do not give pain relief
+## doc: Staff operations, page 3
+Cash is taken from the café till to the safe whenever it holds more than two hundred pounds, and at close. Two people count it and both initial the slip. The safe code is known to duty managers only and is changed when any of them leaves. Differences of more than five pounds are written in the variance book and looked at by the centre manager on the following Monday.
+! The sauna thermostat is reading high; the contractor is booked and the sauna stays closed until then.
+? Why is the sauna shut at the moment? | thermostat is reading high
+! Parents asked for a bench near the junior changing door.
+! We have run out of the small wristbands and a new box is on order.
+## doc: Background notes, page 1
+The centre opened on the site of an old outdoor lido. A row of the original blue tiles has been set into the wall of the entrance corridor with a short written history beside them.
+## doc: Background notes, page 2
+A noticeboard by the café shows club results, photographs from galas and the names of people who have completed a charity swim during the past season.
+## doc: Background notes, page 3
+Staff uniforms are teal shirts for reception, red for lifeguards and grey for instructors, so that anyone needing help can pick out the right person across a busy hall.
+## doc: Background notes, page 4
+The café sources its soup from a bakery in the next street and changes the choice through the week. Regulars tend to gather at the two tables nearest the viewing window.
+## doc: Background notes, page 5
+Local schools use the pool on weekday mornings under their own arrangements, which is why the timetable shows blocked sessions during term and open ones in the holidays.
+## doc: Background notes, page 6
+A suggestion box sits beside the exit. Cards are read out at the monthly team meeting, and replies of general interest are pinned underneath the box for a few weeks.
+## doc: Background notes, page 7
+Roof panels fitted two summers ago supply part of the electricity used by the pumps. A small screen near the stairs shows how much they have generated that day.
+## doc: Background notes, page 8
+The spring open day offers short taster sessions in several activities, with instructors on hand to talk through what each involves for someone who has never tried it.
+## doc: Background notes, page 9
+Artwork from a nearby primary school hangs along the corridor to the changing area and is swapped for a new set at the start of each school term.
+## sheet: Day rates
+Activity;Adult price in pounds;Junior price in pounds
+Casual swim;6.20;3.60
+Gym session;9.50;5.00
+Badminton court per hour;14.00;9.00
+Squash court per half hour;8.50;5.50
+Sauna add-on;4.00;not available
+Group exercise class;7.80;4.90
+Sports hall per hour;52.00;52.00
+Birthday party package;not applicable;165.00
+? What does an adult pay for a one-off swim? | Casual swim
+? What is the charge for the children's party deal? | Birthday party package
+## unanswerable near
+- What time does the centre close on Sundays?
+- Who is the centre manager?
+- How much is the annual membership?
+- Is there a crèche for babies?
+- What temperature is the pool kept at?
+- Can I park for free while swimming?
+- Do you run aqua aerobics on Wednesdays?
+- Which company insures the centre?
+- Are there towels for hire at reception?
+- How many badminton courts are there?
+## unanswerable unrelated
+- How do I make fresh pasta?
+- Which is the largest desert on Earth?
+- What does a limited company have to file each year?
+- How were the pyramids of Giza built?
+- What causes tides?
+- How do I back up a phone to a computer?
+
+= Brindle county museum
+## doc: Visiting, page 1
+The museum is free to enter, with a suggested donation shown on the board in the entrance hall. Special exhibitions in the east gallery are ticketed, and a ticket lets the holder return once more within the same month. Children under twelve must be with an adult, and school parties are admitted only with a booking, so that two large groups are never in the Roman gallery at the same time.
+? Does it cost anything to get into the main museum? | free to enter
+? Can an exhibition ticket be used a second time? | return once more within the same month
+## doc: Visiting, page 2
+Bags larger than a small rucksack go in the cloakroom, which is free and staffed at weekends and unstaffed with lockers on weekdays. Umbrellas must be left in the stand. Pencils may be used for sketching anywhere, but pens, markers and paint are not allowed in the galleries, and sketching stools can be borrowed from the front desk if someone wants to sit in front of an object.
+? What can visitors draw with in the galleries? | Pencils may be used for sketching
+## doc: Visiting, page 3
+Photography for personal use is allowed without flash in the permanent galleries. It is not allowed in the east gallery during loans, or anywhere a small crossed-camera symbol is shown, usually because a lender or an artist's estate has not agreed. Tripods and selfie sticks are not permitted at any time. Commercial photography needs a written agreement arranged through the communications officer.
+? Is flash photography permitted? | without flash in the permanent galleries
+? Who arranges permission to take pictures for commercial use? | through the communications officer
+## doc: Visiting, page 4
+A lift serves all three floors, and a stair climber is available for the two steps into the old courtroom. Large print guides, magnifiers and ear defenders are kept at the desk and need no deposit. On the first Sunday of each month the museum holds a quiet hour before opening to the public, with sound exhibits switched off and lights raised in the darker rooms.
+? When is there a calmer session with the sounds turned off? | first Sunday of each month
+? What can people borrow to cope with noise? | ear defenders
+## doc: Collections care, page 1
+Light levels on textiles, watercolours and photographs are kept at or below fifty lux, and these objects are rotated so that none stays on display for more than six months at a time. After display each rests in dark storage for at least three years. The rota is kept in the collections database and is checked every quarter by the conservator against what is actually on the walls.
+? How long can a watercolour stay on show? | more than six months at a time
+? What happens to a fragile textile after it comes off display? | rests in dark storage
+## doc: Collections care, page 2
+Relative humidity in the stores is held between forty and fifty-five percent. Readings are logged automatically every fifteen minutes, and an alert goes to the collections team when a reading stays outside the band for more than two hours. Portable dehumidifiers are emptied each morning, and their use is recorded so that a pattern of damp in one room can be traced back to its cause.
+? What humidity range do the storerooms aim for? | between forty and fifty-five percent
+? When is the collections team warned about damp or dryness? | outside the band for more than two hours
+## doc: Collections care, page 3
+New acquisitions and loans in go to the quarantine room for at least three weeks before they enter any store. They are checked with sticky traps for clothes moth and carpet beetle. Anything showing signs of insects is bagged, labelled and frozen in the chest freezer for the period set by the conservator, and is checked again before it is moved anywhere near the rest of the collection.
+? Why are incoming items kept apart before storage? | checked with sticky traps
+? How are objects with insect infestation treated? | frozen in the chest freezer
+## doc: Collections care, page 4
+Objects are handled with clean dry hands or nitrile gloves according to the material: gloves for metals, photographs and lacquer, bare clean hands for most paper so that fine edges can be felt. Nothing is lifted by a handle, rim or spout. Before moving an object, the handler plans the route, opens the doors and puts a padded tray ready at the other end.
+? Should gloves be worn to touch old paper? | bare clean hands for most paper
+## doc: Loans and enquiries, page 1
+Requests to borrow from the collection are considered by the collections committee, which meets every two months. The borrower needs to apply at least six months before the opening date and provide a facilities report covering security, environment and fire protection. A loan is agreed for a stated period and venue, and cannot be moved to another building without a fresh written agreement from the museum.
+? How early must another venue ask to borrow an object? | at least six months before the opening date
+? Can a borrower move a loaned item to a different building? | without a fresh written agreement
+## doc: Loans and enquiries, page 2
+Members of the public can bring objects for identification at the drop-in on the second Wednesday afternoon of the month. Curators will say what they can about age, material and use, but they never give a valuation or recommend a dealer. Nothing may be left behind without an entry form, and anything left on a form is returned or collected within eight weeks.
+? Will a curator tell me what my antique is worth? | never give a valuation
+? When can people have a found object identified? | second Wednesday afternoon
+## doc: Loans and enquiries, page 3
+Offers of gifts are recorded and discussed before anything is accepted. The museum takes only material connected with the county, in a condition it can care for, and with evidence that the donor owns it. Gifts are accepted outright; the museum cannot promise to display an item or to keep it in any particular room, and it explains this in writing before the donor signs the transfer form.
+? Can a donor insist that their gift is exhibited? | cannot promise to display an item
+## doc: Loans and enquiries, page 4
+Researchers can see items from the stores by appointment on weekdays, with a week's notice and a limit of ten objects or two archive boxes per visit. They sit at the study table under the eye of a member of staff, use pencil only and leave food and drink in the office. Requests to take samples for scientific testing go to the committee and are rarely granted.
+? How many things can a researcher ask to see in one go? | limit of ten objects
+## doc: Security and emergencies, page 1
+Gallery cases are opened only by two people, one from the collections team, and every opening is written in the case log with the reason and the time it was locked again. Case keys are kept in the key cabinet in the security office and never go home with anyone. A key that cannot be found by closing time is reported to the director that evening and the locks are changed.
+? What happens if a display case key goes missing? | locks are changed
+## doc: Security and emergencies, page 2
+In a fire, the priority is people. Staff clear their assigned gallery, close doors behind them and meet at the war memorial. Salvage of objects begins only when the fire officer says it is safe, following the grab list in the yellow folder at the security office, which ranks items by importance and gives the room, the case number and how many people are needed to carry each one.
+? Where do staff gather after evacuating? | meet at the war memorial
+? Which document says what to rescue first? | grab list in the yellow folder
+## doc: Security and emergencies, page 3
+Water leaks are the commonest emergency. The nearest member of staff moves nothing at first, but covers cases and shelving with the polythene from the blue crates and phones the duty officer. The stopcock for the whole building is in the cupboard under the main stairs, and its position is marked with a blue disc so that a volunteer on a quiet Sunday can find it quickly.
+? Where do you turn off the water for the whole museum? | cupboard under the main stairs
+## doc: Security and emergencies, page 4
+Volunteers on the front desk are never alone in the building. If a visitor becomes aggressive they use the panic button under the till, which calls the monitoring centre, and move away without arguing. Suspected theft is reported to staff at once; volunteers do not follow or stop anyone, and they write down a description of the person while it is still fresh in their memory.
+? Should a volunteer chase someone they think has stolen something? | do not follow or stop anyone
+## doc: Education service, page 1
+School workshops last ninety minutes and take up to thirty-two pupils, split into two groups that swap between handling objects and gallery trails. The school brings enough adults for one to every eight children in primary years. Risk information and a map of the lunch space are sent two weeks before the visit, and teachers are welcome to come for a free planning visit beforehand.
+? How many pupils fit in one school session? | up to thirty-two pupils
+? How many grown-ups should a primary school bring? | one to every eight children
+## doc: Education service, page 2
+The handling collection is separate from the main collection and is meant to be touched. Items are checked after every session, and anything cracked or sharp is withdrawn the same day. Loan boxes can be borrowed by schools in the county for half a term at a time; the school collects and returns them and signs the contents list at both ends with a member of the education team.
+? For how long may a school keep a box of objects? | for half a term at a time
+## doc: Education service, page 3
+Family activity trails are printed in the entrance hall and cost nothing. The holiday craft room runs on a drop-in basis in the mornings only, and an adult stays with their children throughout. Materials are chosen to be free of nuts and latex where the supplier's information allows it, and the education officer keeps those information sheets in a binder by the craft room sink.
+? Can parents leave children at the holiday craft sessions? | adult stays with their children
+! The audio post beside the loom has a stuck button; it has been switched off until the technician visits.
+? Why is the sound exhibit next to the loom turned off? | stuck button
+! The conservator suggested moving the quilt away from the south window before summer.
+! Visitor numbers on Saturday were the highest since the reopening.
+## doc: Background notes, page 1
+The building served as the county court for many decades. The judge's bench and the dock are still in place in the old courtroom, which now hosts talks and small concerts.
+## doc: Background notes, page 2
+A friends' association raises money through plant stalls and an autumn lecture series, and has paid for several new display cases over the past few seasons.
+## doc: Background notes, page 3
+The shop stocks postcards, local history pamphlets and pottery by two makers from the valley. Stock is chosen by a small group that includes one volunteer.
+## doc: Background notes, page 4
+Floor plans in the entrance hall are redrawn whenever galleries change. Older versions are filed away because they help to trace where objects used to be shown.
+## doc: Background notes, page 5
+The courtyard has a mulberry tree that drops fruit on the benches late in summer, so the caretaker moves the seating to the far wall for a few weeks.
+## doc: Background notes, page 6
+A quarterly newsletter reports on recent work behind the scenes, introduces new staff and prints one reader's memory of a visit made long ago.
+## doc: Background notes, page 7
+The Roman gallery was rearranged to follow the course of the river through the county, so that finds from neighbouring villages now sit side by side.
+## doc: Background notes, page 8
+Local weavers demonstrate on the replica loom during the heritage weekend, answering questions while they work and letting visitors compare finished cloth samples.
+## doc: Background notes, page 9
+The clock above the main entrance is wound by hand once a week by a retired watchmaker who has looked after it for many years.
+## sheet: Hire and service charges
+Service;Fee in pounds
+Courtroom hire per evening;180
+Meeting room per half day;65
+School workshop per class;95
+Loan box per half term;20
+Image supply per photograph;25
+Research by staff per hour;30
+Guided tour for a group;55
+Wedding ceremony;420
+? What does it cost to hold a wedding at the museum? | Wedding ceremony
+? How much is charged for a copy of a photograph? | Image supply per photograph
+## unanswerable near
+- What are the museum's opening times on Mondays?
+- Who is the museum director?
+- Does the museum have a café?
+- How many objects are in the collection?
+- When was the building first opened as a museum?
+- Can I bring my assistance dog into the galleries?
+- What is the current special exhibition about?
+- Is there parking for coaches?
+- How do I become a volunteer guide?
+- What is the insurance value of the quilt?
+## unanswerable unrelated
+- How do I reset a home router?
+- What is the chemical symbol for tungsten?
+- Which language is most widely spoken in Brazil?
+- How long does it take to hard boil an egg?
+- What is the rule for offside in football?
+- Who invented the World Wide Web?

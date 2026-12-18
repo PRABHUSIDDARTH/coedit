@@ -1,0 +1,338 @@
+{
+ "run_at": "2026-12-01T12:38:14+00:00",
+ "manifest_sha256": "66aba5d3d3795818a9a2c6134e8b6442b3ee5a9a2dcdc3da768ee1934b449a60",
+ "embedder": "all-MiniLM-L6-v2@1110a243",
+ "rule": {
+  "family": "A",
+  "params": {
+   "t": 0.43
+  }
+ },
+ "sources_per_answer": 6,
+ "workspaces": 4,
+ "chunks_per_workspace": [
+  10,
+  9,
+  8,
+  8
+ ],
+ "wrong_refusals": {
+  "count": 31,
+  "of": 63,
+  "share": 0.492,
+  "wilson95": [
+   0.373,
+   0.612
+  ]
+ },
+ "unanswerable_refused": {
+  "count": 32,
+  "of": 40,
+  "share": 0.8,
+  "wilson95": [
+   0.652,
+   0.895
+  ]
+ },
+ "unanswerable_refused_near": {
+  "count": 16,
+  "of": 24,
+  "share": 0.667,
+  "wilson95": [
+   0.467,
+   0.82
+  ]
+ },
+ "unanswerable_refused_unrelated": {
+  "count": 16,
+  "of": 16,
+  "share": 1.0,
+  "wilson95": [
+   0.806,
+   1.0
+  ]
+ },
+ "refusal_reasons": {
+  "weak_evidence": 63
+ },
+ "recall_at_1": {
+  "count": 49,
+  "of": 63,
+  "share": 0.778,
+  "wilson95": [
+   0.661,
+   0.863
+  ]
+ },
+ "recall_at_3": {
+  "count": 60,
+  "of": 63,
+  "share": 0.952,
+  "wilson95": [
+   0.869,
+   0.984
+  ]
+ },
+ "recall_at_6": {
+  "count": 63,
+  "of": 63,
+  "share": 1.0,
+  "wilson95": [
+   0.943,
+   1.0
+  ]
+ },
+ "recall_at_10": {
+  "count": 63,
+  "of": 63,
+  "share": 1.0,
+  "wilson95": [
+   0.943,
+   1.0
+  ]
+ },
+ "random_baseline_recall": {
+  "1": 0.115,
+  "3": 0.346,
+  "6": 0.692,
+  "10": 1.0
+ },
+ "mrr_at_20": 0.858,
+ "citation_accuracy_scripted_answerer": {
+  "count": 27,
+  "of": 32,
+  "share": 0.844,
+  "wilson95": [
+   0.682,
+   0.931
+  ]
+ },
+ "leaks": 0,
+ "leak_checks": 412,
+ "gate_disagreements_app_vs_protocol": 0,
+ "secondary_gate_only": {
+  "chosen_rule": {
+   "rule": {
+    "family": "A",
+    "params": {
+     "t": 0.43
+    }
+   },
+   "wrong_refusals": {
+    "count": 31,
+    "of": 63,
+    "share": 0.492,
+    "wilson95": [
+     0.373,
+     0.612
+    ]
+   },
+   "unanswerable_refused": {
+    "count": 32,
+    "of": 40,
+    "share": 0.8,
+    "wilson95": [
+     0.652,
+     0.895
+    ]
+   },
+   "unanswerable_refused_near": {
+    "count": 16,
+    "of": 24,
+    "share": 0.667,
+    "wilson95": [
+     0.467,
+     0.82
+    ]
+   }
+  },
+  "cosine_only_fitted_on_calibration": {
+   "rule": {
+    "family": "A",
+    "params": {
+     "t": 0.43
+    }
+   },
+   "wrong_refusals": {
+    "count": 31,
+    "of": 63,
+    "share": 0.492,
+    "wilson95": [
+     0.373,
+     0.612
+    ]
+   },
+   "unanswerable_refused": {
+    "count": 32,
+    "of": 40,
+    "share": 0.8,
+    "wilson95": [
+     0.652,
+     0.895
+    ]
+   },
+   "unanswerable_refused_near": {
+    "count": 16,
+    "of": 24,
+    "share": 0.667,
+    "wilson95": [
+     0.467,
+     0.82
+    ]
+   }
+  },
+  "eval1_rule_cosine_0_34": {
+   "rule": {
+    "family": "A",
+    "params": {
+     "t": 0.34
+    }
+   },
+   "wrong_refusals": {
+    "count": 11,
+    "of": 63,
+    "share": 0.175,
+    "wilson95": [
+     0.1,
+     0.286
+    ]
+   },
+   "unanswerable_refused": {
+    "count": 28,
+    "of": 40,
+    "share": 0.7,
+    "wilson95": [
+     0.546,
+     0.819
+    ]
+   },
+   "unanswerable_refused_near": {
+    "count": 12,
+    "of": 24,
+    "share": 0.5,
+    "wilson95": [
+     0.314,
+     0.686
+    ]
+   }
+  },
+  "merged_workspace": {
+   "chunks": 35,
+   "chosen_rule": {
+    "rule": {
+     "family": "A",
+     "params": {
+      "t": 0.43
+     }
+    },
+    "wrong_refusals": {
+     "count": 30,
+     "of": 63,
+     "share": 0.476,
+     "wilson95": [
+      0.358,
+      0.597
+     ]
+    },
+    "unanswerable_refused": {
+     "count": 31,
+     "of": 40,
+     "share": 0.775,
+     "wilson95": [
+      0.625,
+      0.877
+     ]
+    },
+    "unanswerable_refused_near": {
+     "count": 15,
+     "of": 24,
+     "share": 0.625,
+     "wilson95": [
+      0.427,
+      0.788
+     ]
+    }
+   },
+   "cosine_only_fitted_on_calibration": {
+    "rule": {
+     "family": "A",
+     "params": {
+      "t": 0.43
+     }
+    },
+    "wrong_refusals": {
+     "count": 30,
+     "of": 63,
+     "share": 0.476,
+     "wilson95": [
+      0.358,
+      0.597
+     ]
+    },
+    "unanswerable_refused": {
+     "count": 31,
+     "of": 40,
+     "share": 0.775,
+     "wilson95": [
+      0.625,
+      0.877
+     ]
+    },
+    "unanswerable_refused_near": {
+     "count": 15,
+     "of": 24,
+     "share": 0.625,
+     "wilson95": [
+      0.427,
+      0.788
+     ]
+    }
+   }
+  }
+ },
+ "indexing_seconds": 1.6,
+ "median_ask_seconds_without_a_model": 0.015,
+ "wrongly_refused": [
+  "Do kids get fined for returning things late?",
+  "How long is a reservation kept for me once it arrives?",
+  "Do I need to reserve a place for the baby singing session?",
+  "When does the group interested in the town's past get together?",
+  "Can a librarian complete a benefits application on my behalf?",
+  "Why is the mobile library schedule going to be different?",
+  "What does it cost to get a new card if I lose mine?",
+  "By when do actors have to know act one by heart?",
+  "May we light actual candles in a scene?",
+  "What do you need in order to adjust the stage lamps?",
+  "Are teenagers allowed to cut timber with the electric saws?",
+  "How long do we hang on to leftover paint?",
+  "When does the scenery come down?",
+  "What fault has been noticed with the lighting controller?",
+  "What happens to clients who repeatedly fail to show up?",
+  "Who decides if an urgent case should be seen immediately?",
+  "How long does the cone need to be worn after an operation?",
+  "Is it acceptable to put the cap back on a used needle?",
+  "How long does the practice take to fill in an insurance claim?",
+  "If someone brings in a stray, do we tell them who owns it?",
+  "Where should the payment terminal be kept?",
+  "What is the charge for having a chip implanted?",
+  "Can I pay instead of doing my share of the chores?",
+  "How often is the list of faults checked?",
+  "Which problems should be phoned in rather than written down?",
+  "Do I need permission to repaint my bedroom white?",
+  "Can someone else take my clothes out of the washer?",
+  "When are we expected to keep the noise down?",
+  "What majority is needed when we cannot all agree?",
+  "When is the heating system due to be serviced?",
+  "Can a signatory approve their own expense claim?"
+ ],
+ "unanswerable_let_through": [
+  "What are the library's opening hours on bank holidays?",
+  "Which play are we performing next autumn?",
+  "How many seats did we sell for the last show?",
+  "Which pet insurance company do you recommend?",
+  "Can I board my cat at the practice while on holiday?",
+  "How long is the waiting list to join?",
+  "How much is in the reserve fund?",
+  "Which company services the boiler?"
+ ]
+}
