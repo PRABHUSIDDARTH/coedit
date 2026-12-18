@@ -23,6 +23,7 @@ from app.routers import (
     folders,
     rag,
     settings,
+    storage_connections,
     survey,
     tickets,
     workspaces,
@@ -78,6 +79,7 @@ for _router in (
     council.router,
     survey.router,
     rag.router,
+    storage_connections.router,
 ):
     app.include_router(_router)
 app.add_middleware(BodySizeLimitMiddleware)

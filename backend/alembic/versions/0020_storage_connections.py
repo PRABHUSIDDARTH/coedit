@@ -3,8 +3,8 @@
 Adds the storage_connections table and file_versions.storage_connection_id. Nothing uses them
 yet. A downgrade drops both, and with them the stored (encrypted) tokens.
 
-Revision ID: 0019
-Revises: 0018
+Revision ID: 0020
+Revises: 0019
 Create Date: 2026-12-19
 """
 
@@ -12,8 +12,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0019"
-down_revision = "0018"
+revision = "0020"
+down_revision = "0019"
 branch_labels = None
 depends_on = None
 
