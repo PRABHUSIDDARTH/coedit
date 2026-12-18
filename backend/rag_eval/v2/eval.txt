@@ -1,0 +1,281 @@
+# Eval 2 set. Format: "= workspace", "## doc: name" or "## sheet: name"; a plain line is a
+# paragraph (a comma separated row in a sheet); "! text" a comment; "? question | gold phrase"
+# an answerable question about the file it stands in; "## unanswerable near|unrelated" lists
+# "- question" lines. Synthetic. Frozen before calibration.
+
+= Marlow town library
+## doc: Borrowing rules
+Adults may have up to fifteen items out at once and children up to ten. The limit counts books, discs and audio players together, and it applies across both the main desk and the mobile van.
+? What is the most items a grown-up can borrow at the same time? | up to fifteen items
+Loans last three weeks and renew automatically twice unless another reader has placed a hold. A renewal that is blocked by a hold shows a red flag on the reader's account page.
+? When will my loan not renew by itself? | unless another reader has placed a hold
+There are no late fees on children's cards. Adult cards are charged only after an item is four weeks overdue, when the replacement cost is added and then removed if the item comes back.
+? Do kids get fined for returning things late? | no late fees on children's cards
+Reference volumes marked with a green spine label stay in the building. Staff can scan up to a chapter for study use if the reader fills in the copyright slip at the desk.
+Items from other branches arrive on the Monday and Thursday van runs. A text message goes out when the parcel has been checked in, and it waits on the hold shelf for ten days.
+? How long is a reservation kept for me once it arrives? | hold shelf for ten days
+## doc: Study rooms
+The two study rooms can be booked for up to two hours a day per cardholder. A booking is released to walk-ins if nobody has arrived fifteen minutes after it starts.
+? What happens if I am late for a study room booking? | released to walk-ins
+The larger room seats eight and has a screen with a cable at the table. The smaller room seats three and is the better choice for video calls because it is further from the children's corner.
+? Which room is quieter for an online meeting? | better choice for video calls
+Food is not allowed in either room, though covered drinks are fine. Whiteboard pens are borrowed from the desk against a library card and handed back with the room.
+Rooms cannot be used for paid tutoring. Volunteer homework clubs may book the larger room on a standing weekly slot after agreeing it with the branch manager.
+Evening bookings end twenty minutes before closing so that staff can check the windows and switch off the equipment before locking up.
+## doc: Events and groups
+Rhyme time for babies runs on Wednesday mornings during term. It needs no booking, but the door closes once the carpet is full, usually at around thirty adults with children.
+? Do I need to reserve a place for the baby singing session? | needs no booking
+The local history group meets on the first Saturday of the month in the reading room. Newcomers are welcome and may bring photographs, which can be scanned for the town archive.
+? When does the group interested in the town's past get together? | first Saturday of the month
+Author visits are ticketed even when free, so that the fire limit for the ground floor is not exceeded. Unclaimed seats are offered at the door five minutes before the start.
+The summer reading challenge gives children a sticker for every two books and a certificate at six. Parents may count books read aloud to children who cannot yet read alone.
+? Does reading to my little one count in the holiday challenge? | books read aloud
+A community noticeboard by the entrance takes posters no larger than A4. Each carries a removal date, and adverts for businesses are not accepted.
+## doc: Computers and printing
+Public computers give one hour per session and can be extended if nobody is waiting. Files saved on the machine are wiped when the session ends, so bring a memory stick or use email.
+? Will my documents still be on the library computer tomorrow? | wiped when the session ends
+Printing is paid for at the desk before the job is released. Jobs not collected by closing time are deleted from the queue and are never printed later.
+Staff can help with logging in and finding websites but may not fill in benefit, visa or bank forms for anyone. They can point people to the Thursday advice volunteers.
+? Can a librarian complete a benefits application on my behalf? | may not fill in benefit
+Wireless access needs a library card number or a day code from the desk. Day codes expire at closing and visitors can ask for as many as they need on different days.
+Headphones are lent from the desk, and the earpads are wiped between readers. A reader who prefers may plug in their own pair.
+## doc: Staff handbook extract
+The building is never opened by one person alone. If a second member of staff has not arrived by opening time, the doors stay locked and the area supervisor is telephoned.
+? What should happen if only one employee turns up to open? | doors stay locked
+Cash from printing and sales is counted at closing by two people and placed in the sealed bag. The bag goes to the town hall on Fridays with the signed sheet.
+A child who appears to be alone and under eight is kept company in sight of the desk while staff try the contact on the card. After thirty minutes the duty safeguarding officer is called.
+? What do staff do about a very young child with no adult? | duty safeguarding officer
+Donated books are sorted on the back table. Anything damp or smelling of mould is recycled at once so that it cannot spread to the shelves.
+! The van timetable will change when the bridge works begin in spring.
+? Why is the mobile library schedule going to be different? | bridge works
+## sheet: Charges
+Service;Detail;Price in pounds
+Black and white print;per side;0.15
+Colour print;per side;0.50
+Large format scan;per sheet;2.00
+Replacement card;adult;2.50
+Meeting room hire;per hour for societies;12
+Withdrawn paperback;each;0.30
+Withdrawn hardback;each;1.00
+Laminating;A4 sheet;0.80
+? How much is one side of colour printing? | Colour print
+? What does it cost to get a new card if I lose mine? | Replacement card
+## unanswerable near
+- What are the library's opening hours on bank holidays?
+- Can I borrow a laptop to take home?
+- Who is the branch manager?
+- Is there a car park behind the library?
+- How many books does the branch own in total?
+- Are guide dogs given water at the desk?
+## unanswerable unrelated
+- How do I bleed a household radiator?
+- Which planet has the shortest day?
+- What is a good marinade for tofu?
+- When was the printing press invented?
+
+= Footlights theatre company
+## doc: Rehearsal schedule
+Rehearsals are on Tuesday and Thursday evenings from seven until half past nine, with a Sunday session added in the final three weeks before opening night.
+? Which evenings do we normally rehearse? | Tuesday and Thursday evenings
+Anyone who cannot attend tells the stage manager by noon on the day. Missing two rehearsals in the last fortnight means the director may give the part to the understudy.
+? What is the risk of skipping rehearsals close to the opening? | give the part to the understudy
+Lines for the first act must be learned by the end of the fourth week. Prompting stops after that date, although actors may still call for a line during the technical run.
+? By when do actors have to know act one by heart? | end of the fourth week
+The technical rehearsal takes the whole of the Saturday before opening. Actors should bring a packed lunch and expect long waits while lighting cues are set.
+Costume fittings are arranged individually with the wardrobe mistress and take place in the green room before the evening session starts.
+## doc: Venue and safety
+The hall is licensed for one hundred and forty people including cast and crew. Front of house keeps a running count and stops ticket sales at the door when the limit is reached.
+? How many people are allowed in the building during a show? | one hundred and forty people
+Real candles and naked flames are never used on stage. Flickering electric candles are kept in the props cupboard and checked for charged batteries before each performance.
+? May we light actual candles in a scene? | never used on stage
+The fire exit behind the stage must not be blocked by scenery, even for a single scene change. The stage manager walks the route before the house opens.
+Anyone working above shoulder height on the lighting bar uses the tower with a second person holding the base. Ladders borrowed from home are not permitted.
+? What do you need in order to adjust the stage lamps? | tower with a second person
+Blank-firing props are handled only by the armourer, who locks them away between scenes and shows each one to the actor before handing it over.
+## doc: Tickets and front of house
+Tickets go on sale four weeks before the first performance, online and at the newsagent on the square. Cast members may reserve two seats before general sale begins.
+? How early can performers get seats, and how many? | reserve two seats
+Refunds are not given, but a ticket can be moved to another night of the same run if seats remain and the change is requested at least a day ahead.
+? Can an audience member swap their seat to a different night? | moved to another night
+Doors open half an hour before curtain. Latecomers are seated at the first suitable break so that they do not cross the stage lights during a quiet scene.
+Interval refreshments are run by two volunteers. Hot drinks are served in lidded cups and may be taken to seats, but glass stays at the bar.
+Two wheelchair spaces are held in the front row until the day of the performance and are released only if nobody has asked for them.
+? Where do patrons using wheelchairs sit? | held in the front row
+## doc: Set building
+The workshop in the scout hut is open on Saturday mornings from nine. Volunteers under eighteen may paint and sand but do not use power saws.
+? Are teenagers allowed to cut timber with the electric saws? | do not use power saws
+Flats are built to a standard height of two point four metres so they can be reused. Odd sizes are made only when the designer's drawing has been agreed with the production manager.
+Scenic paint is water based. Tins are labelled with the show name and date, and part tins are kept for one year before disposal.
+? How long do we hang on to leftover paint? | kept for one year
+Borrowed furniture is photographed on arrival and listed with the owner's name. Any damage is reported to the props lead the same day.
+Sets are struck on the night of the last performance. Everyone in the cast and crew is expected to stay until the stage is bare and swept.
+? When does the scenery come down? | struck on the night of the last performance
+## doc: Committee notes
+The committee chose a comedy for the autumn slot and held the spring slot open for a play with a large young cast, subject to rights being available.
+Performance rights must be confirmed in writing before auditions are announced. No scripts are photocopied before the licence arrives.
+? What has to be in place before we announce auditions? | confirmed in writing
+The treasurer asked for receipts within a fortnight of purchase. Claims older than that go to the next committee meeting for approval.
+! The lighting desk is making a buzzing noise and Marek will take it for repair after the autumn run.
+? What fault has been noticed with the lighting controller? | buzzing noise
+! We agreed the programme advertisers should be thanked from the stage on closing night.
+## sheet: Budget
+Item;Planned spend in pounds
+Performance rights;420
+Hall hire;650
+Set materials;300
+Costume hire;275
+Programme printing;90
+Refreshment stock;110
+Lighting hire;180
+Publicity posters;65
+? What have we set aside for hiring costumes? | Costume hire
+## unanswerable near
+- Which play are we performing next autumn?
+- What is the director's email address?
+- How much is an adult ticket?
+- Does the company pay actors' travel expenses?
+- What size shoes are in the costume store?
+- How many seats did we sell for the last show?
+## unanswerable unrelated
+- How tall is the Eiffel Tower?
+- What is the difference between a virus and a bacterium?
+- How do I change a car tyre?
+- Who discovered penicillin?
+
+= Brightwell veterinary practice
+## doc: Appointments
+Routine consultations are fifteen minutes long. A double slot is booked for a first visit with a new puppy or kitten and for any animal known to be very nervous.
+? When does a pet get a longer than usual appointment? | double slot is booked
+Owners who miss two appointments without telling us are asked to pay the consultation fee in advance for their next three bookings.
+? What happens to clients who repeatedly fail to show up? | pay the consultation fee in advance
+Cats wait in the quiet room on the left of reception, away from dogs. Carriers go on the raised shelf because cats are calmer when they are off the floor.
+? Where should someone with a cat carrier sit? | quiet room on the left
+Suspected emergencies are never given a later time by reception. The caller is put through to a nurse at once, who decides whether the animal comes straight in.
+? Who decides if an urgent case should be seen immediately? | put through to a nurse
+Home visits are offered on Tuesday and Friday afternoons for end of life care and for households who cannot travel. They are arranged by the duty vet.
+## doc: Surgery admissions
+Dogs and cats having an anaesthetic should have no food after eight the night before. Water may stay available until they leave home in the morning.
+? Can a dog drink water on the morning of its operation? | Water may stay available
+Rabbits are different and should eat normally right up to admission, because a pause in eating can upset their gut. Owners are asked to bring the food the rabbit is used to.
+? Should I fast my rabbit before surgery? | eat normally right up to admission
+Consent forms are signed by someone over eighteen who can be reached by phone all day. If the number goes unanswered, nothing beyond the agreed procedure is done unless the animal is in danger.
+Discharge times are given after the vet has checked the patient in recovery, usually in the early afternoon. A nurse goes through wound care and medicines face to face.
+A buster collar or recovery suit is fitted before the animal leaves. It stays on until the stitches check, even if the pet appears unbothered by the wound.
+? How long does the cone need to be worn after an operation? | until the stitches check
+## doc: Medicines and prescriptions
+Repeat prescriptions need two working days. An animal on long term medication must have been examined within the last six months before another supply is issued.
+? How recently must a pet have been seen to get more of its regular tablets? | within the last six months
+Unused medicines should be brought back to the practice for disposal and never put in household rubbish or flushed away.
+? What should I do with leftover pet pills? | brought back to the practice
+Controlled drugs are kept in the locked cabinet bolted to the wall. Every withdrawal is entered in the register with a second signature on the same line.
+Owners may ask for a written prescription to use elsewhere. There is a fee for writing it, and the same six month examination rule applies.
+Vaccines are stored in the monitored fridge. If the alarm sounds, the stock is not used until the temperature record has been reviewed by the clinical director.
+? What happens to vaccine stock after a fridge warning? | reviewed by the clinical director
+## doc: Infection control
+An animal with sudden vomiting and diarrhoea who has not been vaccinated is admitted through the side door and nursed in the isolation ward.
+? Which entrance is used for a sick unvaccinated animal? | through the side door
+Staff change gloves and aprons between every patient in isolation and use the footbath on leaving. One nurse is assigned to the ward for the whole shift where possible.
+Consulting tables are disinfected between patients and left wet for the full contact time printed on the bottle before being wiped.
+Sharps go straight into the yellow bin at the point of use. Needles are never recapped by hand.
+? Is it acceptable to put the cap back on a used needle? | never recapped by hand
+Anyone bitten or scratched deeply washes the wound for several minutes, records it in the accident book and seeks medical advice the same day.
+## doc: Reception notes
+Insurance claim forms are completed within ten working days. The client signs their section first and the practice does not guess policy numbers.
+? How long does the practice take to fill in an insurance claim? | within ten working days
+Payment is due at the time of treatment. Instalment plans can be agreed only by the practice manager and are put in writing.
+Lost and found animals are scanned for a microchip. Reception contacts the registered keeper or database and does not give the owner's details to the finder.
+? If someone brings in a stray, do we tell them who owns it? | does not give the owner's details
+! The card machine drops its connection near the window, so keep it on the left side of the desk.
+? Where should the payment terminal be kept? | left side of the desk
+Condolence cards are sent in the week after a pet is put to sleep, signed by those who knew the animal.
+## sheet: Fee list
+Service;Fee in pounds
+Routine consultation;42
+Booster vaccination;55
+Microchipping;18
+Nail clipping with nurse;12
+Written prescription;21
+Out of hours call;165
+Dental assessment;35
+Post operative check;0
+? What is the charge for having a chip implanted? | Microchipping
+## unanswerable near
+- Do you treat reptiles?
+- Which pet insurance company do you recommend?
+- What is the out of hours phone number?
+- How much does neutering a male dog cost?
+- What is the clinical director's name?
+- Can I board my cat at the practice while on holiday?
+## unanswerable unrelated
+- How do I convert miles to kilometres?
+- What year did the first moon landing happen?
+- Which wine goes with mushroom risotto?
+- How does a refrigerator move heat?
+
+= Cedar Court housing co-op
+## doc: Membership and rent
+New residents serve a six month trial membership. At the end of it the members' meeting votes on full membership after hearing from the resident and their nominated buddy.
+? How long before a newcomer can become a full member? | six month trial membership
+Rent is due on the first of each month by standing order. A member who expects to be late should tell the finance volunteer beforehand, who can agree a short plan.
+? What should I do if I cannot pay the rent on time? | tell the finance volunteer beforehand
+Every member does about four hours of co-op work a month. Hours can be carried forward for up to three months but cannot be bought out with money.
+? Can I pay instead of doing my share of the chores? | cannot be bought out with money
+Subletting a room is allowed for up to four months with the approval of the members' meeting. The subtenant has no vote but is expected to follow the house agreements.
+? For how long may I let someone else have my room? | up to four months
+A member leaving the co-op gives two months notice in writing. The deposit is returned within thirty days of the final inspection, less any agreed repairs.
+? When do I get my deposit back after moving out? | within thirty days of the final inspection
+## doc: Repairs
+Report repairs on the shared log, with a photograph where possible. The maintenance team looks at the log every Monday and marks each item with a priority.
+? How often is the list of faults checked? | every Monday
+A leak, a smell of gas, a loss of heating in winter or a door that will not lock is urgent. Phone the maintenance rota holder straight away instead of waiting for the log.
+? Which problems should be phoned in rather than written down? | smell of gas
+If the smell of gas is strong, leave the building, call the national gas emergency line from outside and do not use any switches on the way out.
+Members may paint their own rooms in any pale colour without asking. Dark colours, shelving fixed to shared walls and new flooring need the maintenance team's agreement.
+? Do I need permission to repaint my bedroom white? | any pale colour without asking
+Contractors are let in by a named member who stays on site. Keys are not left under mats or with neighbours.
+## doc: Shared spaces
+The common room can be booked for private gatherings once a month per household. Bookings end at eleven at night and the room is left ready for breakfast use.
+? What time must a party in the communal lounge finish? | end at eleven at night
+The laundry rota is on the door. Washing left in a machine for more than an hour after the cycle may be moved to the clean basket by the next user.
+? Can someone else take my clothes out of the washer? | moved to the clean basket
+Bicycles live in the covered rack in the yard and not in hallways, which are escape routes. An unlabelled bike may be tagged and removed after six weeks.
+The garden beds by the south wall are shared. Individual beds are allocated each February, and anyone may add vegetable scraps to the compost bays.
+Quiet hours run from half past ten at night to half past seven in the morning, and later at weekends by agreement of the floor concerned.
+? When are we expected to keep the noise down? | half past ten at night
+## doc: Meetings and decisions
+The members' meeting is held on the second Sunday of each month. Papers are circulated five days ahead so that people can read them before arriving.
+Decisions are made by consensus where possible. If two rounds of discussion do not produce it, a motion passes with a two thirds vote of members present.
+? What majority is needed when we cannot all agree? | two thirds vote
+A meeting is quorate when half of the full members attend. Proxy votes are not counted, though absent members may send written comments to be read out.
+? Can I vote through another person if I miss the meeting? | Proxy votes are not counted
+Minutes record decisions and actions with a name beside each. Personal matters are taken in a closed section that is not circulated outside the membership.
+! The boiler service has been booked for the week after the next members' meeting.
+? When is the heating system due to be serviced? | week after the next members' meeting
+## doc: Finance notes
+Any two of the three signatories must authorise a payment. Nobody authorises a payment made to themselves.
+? Can a signatory approve their own expense claim? | Nobody authorises a payment made to themselves
+The reserve fund is for major works such as the roof and windows. Drawing on it needs a members' meeting decision with the quotation attached.
+Receipts for small purchases go in the tray in the office with the buyer's name. Reimbursement is made in the monthly payment run.
+The annual accounts are examined by an independent person who is not a member, and are presented at the general meeting in June.
+The finance volunteer role rotates every two years, with a three month handover where the old and new holders work together.
+## sheet: Monthly charges
+Room type;Rent in pounds;Utilities in pounds
+Single room;430;65
+Double room;520;80
+Ground floor accessible room;455;65
+Studio with kitchenette;610;90
+Guest room per night;15;0
+Storage locker;8;0
+? What is the monthly rent for a double room? | Double room
+## unanswerable near
+- Are residents allowed to keep a cat?
+- How long is the waiting list to join?
+- Who are the three signatories?
+- Is there broadband included in the rent?
+- How much is in the reserve fund?
+- Which company services the boiler?
+## unanswerable unrelated
+- What is the freezing point of seawater?
+- How do I knit a ribbed cuff?
+- Which country has the most time zones?
+- Who composed The Four Seasons?

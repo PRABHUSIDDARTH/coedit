@@ -1,0 +1,322 @@
+# Eval 2 calibration set (same format as eval.txt). Synthetic. Used only to choose the rule.
+
+= Spoke and Chain repair co-op
+## doc: Drop-in sessions
+Drop-in repair evenings run on Mondays and Fridays. Members work on their own bicycles with a volunteer beside them, and volunteers do not take bikes away to fix later.
+? Which nights can I bring my bike in? | Mondays and Fridays
+? Will a volunteer keep my bicycle and repair it for me? | do not take bikes away
+A stand is held for twenty minutes for anyone who has booked it. After that it goes to the next person in the queue.
+? How long will my work stand be saved if I run late? | held for twenty minutes
+Children under fourteen come with an adult who stays in the workshop for the whole visit.
+? Can my twelve year old come on their own? | Children under fourteen
+## doc: Tools and parts
+Tools go back to their painted outline on the shadow board before you leave. Anything broken is put in the yellow tray with a note.
+? Where do damaged spanners go? | yellow tray
+Used parts from the salvage bins are free to members for one repair at a time. New parts are paid for at cost price at the front table.
+? Do second hand components cost anything? | free to members
+The brazing torch is used only by volunteers who have done the hot work briefing.
+? Who is allowed to use the torch for frames? | hot work briefing
+Wheel truing stands are shared, and wiping the gauges afterwards keeps them accurate.
+## doc: Donations and sales
+Donated bicycles are checked against the police stolen property register before anyone starts work on them.
+? What check is done on a bike someone gives us? | stolen property register
+A refurbished bike is sold only after two volunteers have test ridden it and signed the card on its handlebar.
+? What has to happen before a done-up bike can be sold? | two volunteers have test ridden
+Buyers can return a refurbished bike within twenty-eight days if a fault appears that was not caused by a crash.
+? How long does a buyer have to bring back a faulty refurbished bike? | within twenty-eight days
+Frames with cracks are cut through before going to scrap so that nobody rides them again.
+? How are cracked frames disposed of? | cut through before going to scrap
+## sheet: Membership prices
+Type;Yearly fee in pounds
+Waged member;24
+Unwaged member;8
+Family;36
+Single visit;5
+? What does a year cost for someone without a job? | Unwaged member
+? How much is it to come just once? | Single visit
+## doc: Notes
+! The roller door sticks in cold weather; lift from the middle, not the left side.
+? What is the trick for opening the stiff shutter? | lift from the middle
+! We are short of inner tubes in the twenty inch size.
+? Which tube size are we running low on? | twenty inch
+## unanswerable near
+- Do you repair electric scooters?
+- Who has the spare key to the workshop?
+- What is the torque setting for a stem bolt?
+- Can I rent a bicycle for the weekend?
+- Is there a women-only session?
+- How much do you pay for a donated bike?
+- When was the roller door installed?
+## unanswerable unrelated
+- How do you make a roux?
+- What is the longest river in South America?
+- How does a vaccine train the immune system?
+- Who wrote Pride and Prejudice?
+
+= Hillcrest school parents association
+## doc: Events
+The summer fair is held on the third Saturday of June on the lower field. If it rains it moves into the hall and the bouncy castle is cancelled.
+? What happens to the fair in wet weather? | moves into the hall
+? When is the school's summer fete? | third Saturday of June
+The winter film night is for pupils from year two upwards. Younger children may come only if a parent stays with them for the whole film.
+? Can a reception child attend the movie evening alone? | only if a parent stays
+Every food stall displays an ingredient card, and nothing containing nuts is sold at any association event.
+? Are brownies with walnuts allowed on the cake stall? | nothing containing nuts
+## doc: Money
+Cash from a stall is counted by two committee members before it leaves the building.
+? Who counts the takings? | two committee members
+Spending over two hundred pounds needs a vote at a committee meeting. Smaller amounts can be approved by the chair and treasurer together.
+? What size of purchase needs the whole committee to vote? | over two hundred pounds
+Requests from teachers are submitted on the one page form by half term, and are decided at the following meeting.
+? How do staff ask the association to fund something? | one page form by half term
+Gift aid forms are kept in the locked drawer in the school office for six years.
+? How long are tax reclaim declarations retained? | six years
+## doc: Volunteering
+Volunteers who help alone with children need a school safeguarding check. Those who only help alongside staff sign the visitor book.
+? Do I need a background check to run an activity by myself? | safeguarding check
+Second hand uniform sales take place on the first Friday of the month at pick-up time.
+? When can I buy used school uniform? | first Friday of the month
+Unsold uniform older than two years of design changes goes to the textile bank.
+Each event has a named lead who writes half a page afterwards about what worked.
+? What does the organiser do once an event is over? | half a page afterwards
+## doc: Minutes
+The committee agreed that raffle prizes of alcohol are not displayed where children queue.
+? What did we decide about bottles of wine in the raffle? | not displayed where children queue
+! Amira will ask the head whether the gazebos can be stored in the PE cupboard.
+? Where might the marquees be kept? | PE cupboard
+## sheet: Fair stall float
+Stall;Float in pounds
+Tombola;20
+Cakes;30
+Bottle stall;15
+Refreshments;40
+Face painting;25
+? How much change does the cake table start with? | Cakes
+## unanswerable near
+- Who is the current treasurer?
+- How much did the last summer fair raise?
+- What time does school finish on Fridays?
+- Can grandparents join the committee?
+- What is the head teacher's name?
+- Are dogs allowed at the fair?
+- Which company supplies the bouncy castle?
+## unanswerable unrelated
+- How do I descale a kettle?
+- What is the square root of 1764?
+- Why is the sky blue?
+- Which ocean is the deepest?
+
+= Tideline community radio
+## doc: Studio use
+Presenters arrive at least twenty minutes before their show. The outgoing presenter hands over in the corridor so that the studio door stays shut while the microphones are live.
+? How early should I get in before going on air? | twenty minutes before
+Drinks stay on the side shelf and never on the mixing desk. Spills are reported even if the equipment seems fine.
+? Can I put my coffee next to the faders? | never on the mixing desk
+If the station goes silent for more than thirty seconds, play the emergency playlist from the red button and then phone the engineer on call.
+? What do I do if there is dead air? | emergency playlist
+Guests under eighteen need written permission from a parent before they are broadcast.
+? What is needed to interview a teenager on air? | written permission from a parent
+## doc: Content rules
+Swearing is not broadcast before nine in the evening. Presenters check lyrics in advance and use clean edits where they exist.
+? After what time is strong language permitted? | before nine in the evening
+During election periods each candidate for a seat is offered the same amount of airtime, and presenters declare any party membership to the station manager.
+? How is airtime shared between political candidates? | same amount of airtime
+Paid mentions are announced as adverts. A presenter never recommends a business in return for gifts without saying so.
+Every track played is logged so that the music licence returns can be completed each quarter.
+? Why do we write down every song we play? | music licence returns
+A correction is read on the same programme at the same time of day as the mistake.
+? When do we broadcast a correction? | same time of day as the mistake
+## doc: Volunteers
+New presenters co-host for six shows before presenting alone. Their mentor listens back to at least two of those recordings.
+? How many programmes do I share before I get my own slot? | co-host for six shows
+Travel costs are repaid for outside broadcasts when a receipt or ticket is attached to the claim.
+? Can I get my bus fare back after covering an event? | repaid for outside broadcasts
+Recordings of every broadcast are kept for forty-two days and then deleted unless a complaint is open.
+? How long do we hold on to show recordings? | forty-two days
+Complaints go to the station manager, who replies in writing within ten working days.
+? Who deals with a listener's complaint? | station manager, who replies
+## doc: Notes
+! Headphone socket two is crackling; use socket three until the part arrives.
+? Which headphone port should presenters avoid? | socket two is crackling
+! The transmitter site visit is moved to the first week of May.
+## sheet: Advertising rates
+Package;Price per week in pounds
+Five spots;45
+Ten spots;80
+Sponsored weather;60
+Charity notice;0
+? What do we charge a charity to announce something? | Charity notice
+? How much is a week of ten adverts? | Ten spots
+## unanswerable near
+- What frequency does the station broadcast on?
+- Who is the engineer on call this week?
+- How many listeners tune in on average?
+- Can I stream my show from home?
+- What software plays the emergency playlist?
+- How much is the music licence each year?
+- Which show is on at breakfast?
+## unanswerable unrelated
+- How do I prune a rose bush?
+- What currency is used in Switzerland?
+- How are rainbows formed?
+- Who was the first person to run a mile in under four minutes?
+
+= Northside food bank
+## doc: Sessions
+The food bank opens on Wednesday afternoons and Saturday mornings. Nobody is turned away for arriving without a voucher on a first visit.
+? Which days can people collect food? | Wednesday afternoons and Saturday mornings
+? What if someone comes the first time with no referral slip? | Nobody is turned away
+A household can usually receive up to six parcels in six months. A volunteer coordinator can extend this after a conversation about other support.
+? Is there a limit on how many food parcels a family gets? | six parcels in six months
+Home delivery is arranged only for people who cannot get to the hall because of illness or disability.
+? Who qualifies to have a parcel brought to them? | cannot get to the hall
+## doc: Stock handling
+Tins with dents on the seam, bulges or rust are thrown out. Dented tins away from the seam may be used.
+? Should a can with a damaged seam be given out? | dents on the seam
+Food past its use by date is never given out. Food past a best before date may be offered if it is clearly labelled.
+? Can we hand out something after its best before date? | best before date may be offered
+Donated stock is dated with a marker as it arrives and the oldest is packed first.
+? How do we make sure older food goes out first? | oldest is packed first
+Chilled donations are accepted only if they arrive in a cool box and go straight into the fridge.
+? Will you take fresh dairy from the public? | arrive in a cool box
+Home cooked food and opened packets cannot be accepted.
+? Can I donate a lasagne I made? | Home cooked food
+## doc: Volunteer guidance
+Volunteers do not ask why someone needs help. Details a client chooses to share are not repeated outside the coordinator team.
+? Should I ask a visitor what happened to them? | do not ask why someone needs help
+Lifting is shared, and any crate heavier than fifteen kilograms is moved by two people or on the trolley.
+? At what weight does a box need two people? | fifteen kilograms
+If a client is distressed or angry, offer a seat in the side room and fetch the coordinator instead of arguing.
+? How should I handle someone who gets upset? | seat in the side room
+Photographs are never taken during a session.
+? May I take pictures while we are handing out food? | Photographs are never taken
+## doc: Notes
+! The van's tail lift is out of service until the inspection next month.
+? Is the lift on the back of the vehicle working? | tail lift is out of service
+## sheet: Standard parcel for one
+Item;Quantity
+Cereal;1
+Soup tins;3
+Pasta bags;1
+Long life milk;2
+Rice bags;1
+? How many cartons of milk go in a single person's parcel? | Long life milk
+## unanswerable near
+- Which supermarkets donate to us?
+- What is the coordinator's mobile number?
+- Do you provide pet food?
+- How many households did we help last year?
+- Can volunteers take home surplus bread?
+- Is there a clothing bank at the hall?
+- What time does the Wednesday session finish?
+## unanswerable unrelated
+- How do I fix a dripping tap?
+- What is the speed of sound in air?
+- Who directed the film Jaws?
+- How is cheese made?
+
+= Fenland astronomy society
+## doc: Observing nights
+Observing nights are held at the field site on the Friday nearest the new moon. They are confirmed by message at four in the afternoon after checking the cloud forecast.
+? When do we find out whether tonight's viewing is on? | four in the afternoon
+? Around which phase of the moon do we observe? | nearest the new moon
+White torches and phone screens at full brightness are not used after dark. Members use red light so that everyone keeps their night vision.
+? What colour light are we allowed to use at the site? | red light
+Cars arriving after dusk park by the gate and switch to sidelights, then people walk the last stretch.
+? Where should latecomers leave their car? | park by the gate
+Dress for temperatures well below the town forecast, because the field is open and gets cold quickly.
+## doc: Equipment loans
+Members of at least three months standing can borrow a telescope for four weeks.
+? How long do I need to belong before borrowing a scope? | three months standing
+Never point a borrowed telescope at the Sun without the society's full aperture solar filter, which is lent only after a briefing.
+? What is required to look at the Sun? | solar filter
+Eyepieces are returned in their capped cases with the silica packet, and are not cleaned by the borrower.
+? Should I wipe the lenses before bringing eyepieces back? | not cleaned by the borrower
+Damage is reported honestly and members are not charged for ordinary accidents.
+? Will I have to pay if I accidentally damage loaned kit? | not charged for ordinary accidents
+## doc: Meetings
+Indoor meetings are on the second Thursday of the month at the village hall, with a talk followed by tea.
+? When are the talks held? | second Thursday of the month
+Visitors may attend two meetings free before being asked to join.
+? How many times can a guest come without paying? | two meetings free
+Speakers are offered travel costs and a bottle or a book token as thanks.
+? What do we give people who come to speak? | book token
+The library of astronomy books lives in two boxes brought to each indoor meeting.
+? Where can members find the society's books? | two boxes
+## doc: Notes
+! The dew heater on the large reflector needs a new fuse.
+? What part does the big mirror telescope's heater need? | new fuse
+! We agreed to apply for dark sky recognition for the field site next year.
+## sheet: Subscriptions
+Category;Annual in pounds
+Adult;28
+Concession;18
+Junior;5
+Couple;42
+? What is the yearly subscription for two partners? | Couple
+## unanswerable near
+- What is the postcode of the field site?
+- Who is giving next month's talk?
+- Which telescope is best for a beginner to buy?
+- Is there a toilet at the observing field?
+- Can we camp overnight at the site?
+- How large is the mirror of the main reflector?
+- Do you run sessions for schools?
+## unanswerable unrelated
+- How do I reset a forgotten email password?
+- What is the main ingredient of hummus?
+- Who invented the telephone?
+- How many players are in a volleyball team?
+
+= Grain and Silver darkroom club
+## doc: Booking the darkroom
+The darkroom is booked in three hour blocks through the shared calendar. A member may hold two future bookings at once.
+? How long is one darkroom session? | three hour blocks
+? How many slots can I reserve in advance? | two future bookings
+If you cannot come, delete your booking at least a day ahead so that someone else can use the time.
+? How much notice should I give when cancelling? | at least a day ahead
+New members shadow an experienced printer for one session and pass the safety talk before booking alone.
+? What must I do before I can use the darkroom on my own? | shadow an experienced printer
+## doc: Chemistry
+Developer, stop bath and fixer each have their own trays and tongs, marked with coloured tape, which are never swapped.
+? How do we stop the trays getting mixed up? | marked with coloured tape
+Exhausted fixer contains silver and is poured into the blue drum for collection. It never goes down the sink.
+? Where does old fixer go? | blue drum
+Mix chemicals with the extractor fan running, and add concentrate to water, never water to concentrate.
+? In what order should I dilute a concentrate? | add concentrate to water
+Colour processing chemicals are not allowed in the club room because the ventilation is not rated for them.
+? Can I develop colour negatives here? | Colour processing chemicals are not allowed
+## doc: Paper and enlargers
+Paper boxes are opened only under the red safelight with the white light switched off at the main switch.
+? When is it safe to open a packet of photographic paper? | under the red safelight
+Enlarger bulbs are handled with a cloth. Report a flickering bulb and do not change it during your session.
+? What should I do if an enlarger lamp starts flickering? | do not change it during your session
+Prints are dried on the mesh racks face up. Names go on the back in pencil before the print is washed.
+? How do I label my pictures? | on the back in pencil
+Members bring their own paper. The club sells small packs of test strips at the door.
+## doc: Exhibitions
+The annual show is in the library foyer in November. Each member may hang up to four framed prints.
+? How many pictures can one person put in the yearly exhibition? | up to four framed prints
+Pictures showing a recognisable child are shown only with a signed release from a parent.
+! Enlarger number three has a scratched negative carrier; use it for contact sheets only.
+? What is the third enlarger still suitable for? | contact sheets only
+## sheet: Costs
+Item;Price in pounds
+Monthly membership;18
+Session without membership;14
+Chemistry contribution;2
+Test strip pack;3
+? How much does a month of membership cost? | Monthly membership
+## unanswerable near
+- Which film stock do you recommend for portraits?
+- Where can I buy a second hand enlarger?
+- What temperature should the developer be?
+- Is there a digital scanner members can use?
+- Who looks after the key to the darkroom?
+- What size frames are required for the show?
+- How much is it to rent the library foyer?
+## unanswerable unrelated
+- How do I sharpen a kitchen knife?
+- What is the population of Iceland?
+- How does a four stroke engine work?
+- Which gas do plants absorb?

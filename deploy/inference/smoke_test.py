@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check a running inference proxy: token, size cap, paths, IP allow-list and rate limit.
 
-Stdlib only. The token is read from a file and is never printed, nor is any reply text.
+Stdlib only. The token is read from a file and is never printed, nor is any reply text. It is
+sent over plain HTTP, so --url must be this machine (a loopback address); proxy variables are
+not used (http.client ignores them).
 Run it on the proxy's own machine, with the proxy allowing 127.0.0.1 and not 127.0.0.2 (the
 default allow.conf): the "denied address" check connects from 127.0.0.2. The rate-limit check
 runs last and leaves this address limited for a while.
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import ipaddress
 import json
 import sys
 import time
@@ -25,6 +28,19 @@ CHAT = "/v1/chat/completions"
 HIDDEN = ("/", "/props", "/slots", "/metrics", "/v1/models", "/tokenize", "/completion", "/_token")
 TINY = {"messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 1, "temperature": 0}
 failures: list[str] = []
+
+
+def is_loopback(url: str) -> bool:
+    """A plain http URL whose host is this machine, with no user name in it."""
+    parts = urlsplit(url)
+    if parts.scheme != "http" or "@" in parts.netloc or parts.hostname is None:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return False
 
 
 def send(
@@ -87,6 +103,9 @@ def main() -> int:
     ap.add_argument("--max-body", type=int, default=64 * 1024, help="the proxy's body cap, bytes")
     ap.add_argument("--flood", type=int, default=30, help="requests in the rate-limit check")
     args = ap.parse_args()
+    if not is_loopback(args.url):  # before the token is read
+        print("--url must be a plain http address of this machine (loopback).", file=sys.stderr)
+        return 2
     token = args.token_file.expanduser().read_text().strip()
     good = f"Bearer {token}"
     tiny = json.dumps(TINY).encode()

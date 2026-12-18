@@ -21,6 +21,8 @@ class WorkspaceOut(BaseModel):
     id: uuid.UUID
     name: str
     role: Role
+    #: "Ask workspace" may send text to a hosted model (owner's choice, off by default)
+    rag_hosted_answers: bool = False
 
 
 class MemberIn(BaseModel):
@@ -64,6 +66,10 @@ class TreeOut(BaseModel):
     files: list[FileOut]
 
 
+def workspace_out(ws: Workspace, role: Role) -> WorkspaceOut:
+    return WorkspaceOut(id=ws.id, name=ws.name, role=role, rag_hosted_answers=ws.rag_hosted_answers)
+
+
 @router.get("", response_model=list[WorkspaceOut])
 async def list_workspaces(user: CurrentUser, db: DbSession) -> list[WorkspaceOut]:
     rows = await db.execute(
@@ -72,7 +78,7 @@ async def list_workspaces(user: CurrentUser, db: DbSession) -> list[WorkspaceOut
         .where(Membership.user_id == user.id)
         .order_by(Workspace.created_at)
     )
-    return [WorkspaceOut(id=ws.id, name=ws.name, role=role) for ws, role in rows]
+    return [workspace_out(ws, role) for ws, role in rows]
 
 
 @router.post("", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
@@ -89,7 +95,7 @@ async def create_workspace(body: WorkspaceIn, user: CurrentUser, db: DbSession) 
 async def get_workspace(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -> WorkspaceOut:
     role = await require_role(db, user, workspace_id, Role.viewer)
     ws = await db.get_one(Workspace, workspace_id)
-    return WorkspaceOut(id=ws.id, name=ws.name, role=role)
+    return workspace_out(ws, role)
 
 
 @router.get("/{workspace_id}/tree", response_model=TreeOut)

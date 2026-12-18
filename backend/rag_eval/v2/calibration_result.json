@@ -1,0 +1,188 @@
+{
+ "embedder": "all-MiniLM-L6-v2@1110a243",
+ "calibration_sha256": "766287b64c3c44228038369d3a0ecb3e6a851fc36fbc6148db3bf39ea1c13ab8",
+ "questions": 153,
+ "chosen": {
+  "family": "A",
+  "params": {
+   "t": 0.43
+  }
+ },
+ "held_out": {
+  "A": {
+   "wrong_refusals": 51,
+   "answerable": 87,
+   "unanswerable_refused": 56,
+   "unanswerable": 66,
+   "eligible": false
+  },
+  "B": {
+   "wrong_refusals": 46,
+   "answerable": 87,
+   "unanswerable_refused": 53,
+   "unanswerable": 66,
+   "eligible": false
+  },
+  "C": {
+   "wrong_refusals": 50,
+   "answerable": 87,
+   "unanswerable_refused": 53,
+   "unanswerable": 66,
+   "eligible": false
+  },
+  "D": {
+   "wrong_refusals": 52,
+   "answerable": 87,
+   "unanswerable_refused": 55,
+   "unanswerable": 66,
+   "eligible": false
+  }
+ },
+ "fitted_on_all": {
+  "A": {
+   "params": {
+    "t": 0.43
+   },
+   "wrong_refusals": 52,
+   "answerable": 87,
+   "unanswerable_refused": 57,
+   "unanswerable": 66
+  },
+  "B": {
+   "params": {
+    "w": 0.05,
+    "t": 0.43
+   },
+   "wrong_refusals": 52,
+   "answerable": 87,
+   "unanswerable_refused": 57,
+   "unanswerable": 66
+  },
+  "C": {
+   "params": {
+    "w": 0.05,
+    "t": 0.45
+   },
+   "wrong_refusals": 54,
+   "answerable": 87,
+   "unanswerable_refused": 58,
+   "unanswerable": 66
+  },
+  "D": {
+   "params": {
+    "t": 0.43,
+    "k": 1.0
+   },
+   "wrong_refusals": 52,
+   "answerable": 87,
+   "unanswerable_refused": 57,
+   "unanswerable": 66
+  }
+ },
+ "tradeoff_fitted_on_all": {
+  "A": {
+   "60": [
+    27,
+    41
+   ],
+   "70": [
+    37,
+    47
+   ],
+   "80": [
+    47,
+    53
+   ],
+   "85": [
+    52,
+    57
+   ],
+   "90": [
+    56,
+    61
+   ],
+   "95": [
+    60,
+    63
+   ]
+  },
+  "B": {
+   "60": [
+    26,
+    42
+   ],
+   "70": [
+    36,
+    47
+   ],
+   "80": [
+    42,
+    53
+   ],
+   "85": [
+    52,
+    57
+   ],
+   "90": [
+    56,
+    61
+   ],
+   "95": [
+    60,
+    64
+   ]
+  },
+  "C": {
+   "60": [
+    27,
+    40
+   ],
+   "70": [
+    36,
+    47
+   ],
+   "80": [
+    45,
+    53
+   ],
+   "85": [
+    54,
+    58
+   ],
+   "90": [
+    60,
+    62
+   ],
+   "95": [
+    61,
+    64
+   ]
+  },
+  "D": {
+   "60": [
+    27,
+    41
+   ],
+   "70": [
+    37,
+    47
+   ],
+   "80": [
+    47,
+    53
+   ],
+   "85": [
+    52,
+    57
+   ],
+   "90": [
+    56,
+    61
+   ],
+   "95": [
+    60,
+    63
+   ]
+  }
+ }
+}

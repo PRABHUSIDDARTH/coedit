@@ -14,7 +14,7 @@ Oracle Cloud's Always Free Ampere A1 (arm64), or a paid x86 VM as the fallback. 
 | **Decide who may register** | Registration is **closed**. With no invite code and no allowlist, **nobody can register, you included**: set one in `.env` ([Access and limits](#access-and-limits)). |
 | **A copy of `.env` and of the backup key, off the machine** | **Your job.** Nothing copies them. |
 | The off-VM backup set up and **rehearsed** | Scripts exist; tested against a mock bucket only. |
-| Consent for Fix mistakes | Built: a dialog, a stored record, and the API refuses without it. **Not built: withdrawing consent**, and a workspace owner's switch to keep their documents away from providers. Consent is per user, but a document can hold other people's text. The [planned policy](SECURITY_GOVERNANCE.md) for hosted answers in search is stricter (a workspace owner's switch, off by default). |
+| Consent for Fix mistakes and for Ask workspace | Built for both: a dialog, a stored record per user and notice version, and the API refuses without it. **Not built: withdrawing consent.** Fix mistakes has no owner's switch to keep documents away from providers, so a document can send other people's text; Ask workspace has one (off by default) and says in its notice that other members' text is sent ([Ask workspace](#ask-workspace)). |
 | A privacy notice | **Not written.** It should cover documents stored here, backups at your bucket provider, and what goes to AI providers (Fix mistakes, and the AI Council's briefs, which have no consent step). |
 
 ## What runs, and the memory budget
@@ -23,7 +23,7 @@ Oracle Cloud's Always Free Ampere A1 (arm64), or a paid x86 VM as the fallback. 
 |---|---|---|---|
 | `caddy` | 256 MB | edge, front | **80, 443** |
 | `web` | 768 MB | front | none |
-| `api` | 1024 MB | front, data, egress | none |
+| `api` | 1024 MB (2048 MB with [Ask workspace](#ask-workspace)) | front, data, egress | none |
 | `sync` | 768 MB | front, data | none |
 | `db` (Postgres 16) | 1536 MB | data | none |
 | `redis` | 256 MB | nexus | none |
@@ -32,7 +32,7 @@ Oracle Cloud's Always Free Ampere A1 (arm64), or a paid x86 VM as the fallback. 
 | `nexus-beat` | 256 MB | nexus | none |
 | `nexus-migrate` (runs once) | 512 MB | data | none |
 
-The long-running limits add up to **6656 MB**, leaving about 5 GB for the operating system, Docker,
+The long-running limits add up to **6656 MB** (7680 MB with Ask workspace's higher `api` limit), leaving about 5 GB (4 GB) for the operating system, Docker,
 the file cache, backups and image builds. The limits are ceilings chosen for this budget, **not
 measurements**: watch `docker stats` in the first days. A service that reaches its limit is killed
 and restarted. Containers get no extra swap.
@@ -388,8 +388,9 @@ git checkout <old commit>
 dc up -d --no-build --wait
 ```
 
-**If the update ran a migration, going back needs the database too.** (`0013` adds the consent
-table; old code cannot start on a database at a revision it does not know.) Coedit's `0010` and `0011`
+**If the update ran a migration, going back needs the database too.** (`0013` adds the Fix consent
+table and `0014` to `0018` add Ask workspace's tables, even while it is off; old code cannot start on a
+database at a revision it does not know.) Coedit's `0010` and `0011`
 add enum values that PostgreSQL cannot remove ([details](RUNNING_THE_SURVEY.md)), and no later
 migration should be assumed reversible. Check with
 `git diff --stat <old> <new> -- backend/alembic/versions`. Then:
@@ -434,6 +435,112 @@ work that out before setting `DOCLM_URL`. `DOCLM_URL` also turns on the founder 
 not Fix uses docLM.
 
 The founder survey and local council seats are otherwise off here.
+
+## Ask workspace
+
+Optional, **off by default**: with `RAG_EMBED_DIR` empty there is no button and `/ask` answers
+"not configured". What it is and how it was measured: [RAG.md](RAG.md). Turned on, it indexes the
+text of every document, sheet and comment into Postgres and answers a person's question from the
+passages they may read, citing file and passage. **To produce the answer, the question and up to
+six passages are sent to a provider** with the asking user's own saved key, so three things must
+all be true before anything leaves the VM:
+
+1. The model is installed and `RAG_EMBED_DIR` is set (below).
+2. **A workspace owner** switched on hosted answers for that workspace (Settings; off for every
+   workspace, including new ones).
+3. **The person asking** has agreed to the current notice (`APP_ENV=production` is fixed here, so
+   this is always required). The notice says that passages can include text other members wrote.
+   Agreeing stores a row in `rag_consents` (user, provider, notice version, time); it is separate
+   from Fix mistakes' consent and is asked again when the text changes (it lives in
+   `backend/app/rag/consent.py`; a test fails until the version is raised). A person who agreed
+   to Anthropic is asked again before the first question that goes to OpenAI. There is **no way to
+   withdraw** in the app; deleting a user's rows makes the dialog return.
+
+Questions are also capped per person per day (`RAG_DAILY_QUESTIONS`, 50) and replies in length
+(`RAG_MAX_OUTPUT_TOKENS`, 700).
+
+### Turning it on
+
+**1. Download the model once** (on the VM, in the checkout; the script uses only the standard
+library):
+
+```bash
+cd /opt/coedit
+python3 scripts/rag/fetch_embedding_model.py deploy/prod/rag-model
+ls -l deploy/prod/rag-model        # model.onnx (133 MB) and tokenizer.json
+```
+
+It fetches `BAAI/bge-small-en-v1.5` (MIT, per its model card; see [RAG.md](RAG.md)) from
+huggingface.co at one pinned revision and **checks the SHA-256 of both files against hashes pinned
+in the script**. A file that does not match is deleted and the script exits 1; running it again
+when the files are right prints "already there". The API checks the same hashes again each time it
+loads the model and refuses a directory that does not match, so a swapped file never runs: the
+button still shows, and questions get "Workspace search is not configured". The directory is in the checkout (so Docker never creates it as root) and everything in it is gitignored.
+
+**2. Set two lines in `deploy/prod/.env`** (they are commented out in `.env.example`):
+
+```
+RAG_EMBED_DIR=/models/rag
+API_MEM_LIMIT=2g
+```
+
+`/models/rag` is where the compose file mounts `deploy/prod/rag-model` into the API, read-only (to
+keep the model elsewhere, set `RAG_MODEL_DIR` to its path on this machine). Only the API gets the
+settings and the mount.
+
+**3. Recreate the API:**
+
+```bash
+dc config -q && dc up -d --no-build --wait api
+```
+
+**4. Check** that the button "Ask workspace" shows when signed in, that the first question in a
+workspace where an owner has switched hosted answers on shows the notice, and that
+`docker stats` stays under the limit while a large document is first indexed.
+
+**Turning it off:** empty `RAG_EMBED_DIR` (and set `API_MEM_LIMIT` back) and recreate the API. The
+tables and the index stay in the database; the migrations still run on every start.
+
+### Extra memory
+
+**Measured on a development machine (x86, CPU only, ONNX Runtime 1.32), not on this VM.** The
+API process alone was about 180 MB after importing the app. The embedding model works on batches
+of 32 passages (800 characters at most), and a batch's memory depends on how many tokens its
+passages have:
+
+| What | Resident memory, on top of the 180 MB |
+|---|---|
+| The model loaded | about **245 MB** (the file is 133 MB) |
+| A batch of 32 ordinary English passages (about 170 tokens each) | about **+140 MB** |
+| The same of numbers and punctuation (about 230 tokens each) | about **+220 MB** |
+| The same of Chinese-style text, where one character is about one token, so every passage hits the model's 512-token limit | about **+960 MB** |
+
+**The memory is kept**, not given back: after the 512-token batch, a following ordinary batch left
+the process at the same size. So one process's peak is what counts: about 0.18 + 0.25 + 0.96 =
+**1.4 GB** for one worst-case batch, which is why `API_MEM_LIMIT=2g` is the setting to use (the
+default 1g would be exceeded for that text and the API killed and restarted).
+
+**2g assumes one batch at a time, and nothing enforces that.** Indexing locks one file at a time,
+not the whole model, and each batch runs in a thread, so several people's first questions in
+different workspaces can embed at once. With ordinary text that stays well inside 2g; several
+worst-case batches at once (a lot of non-Latin text indexed by several people in the same
+minute) could pass it. A limit on concurrent embedding is not built. Watch `docker stats` in the
+first days.
+
+Sum of all limits with `API_MEM_LIMIT=2g`: 7680 MB of the 12 GB ([budget](#what-runs-and-the-memory-budget);
+a test keeps the total, with the one-off migrate container, under 9 GB). Disk: 133 MB of model
+plus the index in Postgres (a 384-number vector, the passage text and a search index per passage:
+not measured), which is part of every backup.
+
+**Speed on 2 Ampere cores is not measured.** On the development machine 32 passages took about
+0.5 s. A first question in a workspace waits while its files are indexed.
+
+### Not verified here
+
+Never run in a container: the image with Ask workspace on, the model mount, the memory figures
+above on the VM or on arm64 (the lockfile has ONNX Runtime wheels for aarch64 and Python 3.12, the
+image's), the download script from the VM (it was run on the development machine), real providers,
+the notice and dialog in a browser against this stack.
 
 ## NexusCloud on this VM
 
@@ -845,7 +952,7 @@ is a restore there, then pointing the host name at it. **To take the site offlin
 
 ## What has not been verified
 
-**Never run:** the consent dialog, the invite-code field and the disabled `/admin` in a browser;
+**Never run:** the consent dialogs (Fix mistakes and Ask workspace), the invite-code field and the disabled `/admin` in a browser;
 the off-VM backup against a real bucket (R2, B2 or other) or through `docker compose exec api`;
 any image build (either architecture); any container of this stack, so no
 healthcheck, memory limit, network separation, restart policy or start order has been seen working

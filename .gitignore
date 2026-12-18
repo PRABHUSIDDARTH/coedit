@@ -31,3 +31,6 @@ data/
 # is the guard if someone copies them in)
 deploy/inference/secrets/
 token.map
+
+# per-question results of scripts/rag_eval_real.py, if written inside the repository
+rag_eval_real*.csv

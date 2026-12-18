@@ -208,6 +208,7 @@ class ConfigOut(BaseModel):
     fix_notice: FixNoticeOut | None  # what to show for that provider (council/consent.py)
     fix_consent_required: bool  # production: nothing is sent without a stored consent
     fix_consented: bool  # this user has agreed to the current notice
+    rag_available: bool  # RAG_EMBED_DIR is set: the "Ask workspace" panel is shown
     survey_default_n: int
     survey_max_n: int
 
@@ -253,6 +254,7 @@ async def council_config(user: CurrentUser, db: DbSession) -> ConfigOut:
         else None,
         fix_consent_required=settings.consent_required and fix_to is not None,
         fix_consented=bool(fix_to) and await consent.has_consent(db, user.id, fix_to),
+        rag_available=bool(settings.rag_embed_dir.strip()),
         survey_default_n=personas.DEFAULT_N,
         survey_max_n=personas.MAX_N,
     )

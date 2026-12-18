@@ -6,6 +6,7 @@ import { useMe } from "@/api/auth";
 import { PageHead } from "@/components/admin/bits";
 import { MembersPanel } from "@/components/app/members-panel";
 import { ProviderKeys } from "@/components/council/keys";
+import { HostedAnswersToggle } from "@/components/rag/hosted-toggle";
 import { EmptyState } from "@/components/states/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMounted } from "@/hooks/use-mounted";
@@ -60,6 +61,7 @@ export default function Settings() {
             <>
               <dl className="grid max-w-md gap-4"><Fact label="Name" value={current.name} /><Fact label="Your role" value={current.role[0].toUpperCase() + current.role.slice(1)} /><Fact label="Workspace id" value={current.id} /></dl>
               <p className="mt-6 max-w-md text-sm text-ink-3">Renaming or deleting a workspace isn&apos;t available yet.</p>
+              <HostedAnswersToggle workspace={current} />
             </>
           ) : <EmptyState title="No workspace selected" body="Create or pick a workspace from the sidebar." />}
         </TabsContent>

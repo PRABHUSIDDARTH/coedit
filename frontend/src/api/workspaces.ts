@@ -8,6 +8,8 @@ export interface Workspace {
   id: string;
   name: string;
   role: Role;
+  /** "Ask workspace" may use a hosted model. Off unless an owner turned it on. */
+  rag_hosted_answers?: boolean;
 }
 
 export interface FolderEntry {
