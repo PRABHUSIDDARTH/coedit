@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, ChevronDown, DollarSign, Download, Eye, Hash, Percent, Tag, Type } from "lucide-react";
+import { Calendar, ChevronDown, DollarSign, Download, Eye, Hash, Percent, Redo2, Tag, Type, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMe } from "@/api/auth";
 import { COLUMN_TYPES, type ColumnType } from "@/api/sheetTypes";
@@ -16,7 +16,7 @@ import { downloadText, withExtension } from "@/lib/download";
 import { cellKey, columnName, COLS, ROWS, SheetEngine } from "@/lib/formula";
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
-import { bindSheet, writeCell } from "@/lib/sheet";
+import { bindSheet, createSheetHistory, editSheet, writeCell } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
 import { formatCell, isNumeric, STATUS_TONE } from "./format";
 
@@ -31,6 +31,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const peers = usePeers(session.provider);
   const cells = useMemo(() => session.doc.getMap<string>("cells"), [session]);
   const typeMap = useMemo(() => session.doc.getMap<string>("columnTypes"), [session]);
+  const history = useMemo(() => createSheetHistory(cells, typeMap), [cells, typeMap]);
+  useEffect(() => () => history.destroy(), [history]);
   const engine = useMemo(() => new SheetEngine(), []); // no destroy: React's dev double-mount would break it
 
   // Keep the engine and the grid in step with the shared map; `version` re-renders on every change.
@@ -48,6 +50,20 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     };
   }, [cells, typeMap, engine]);
   useSyncExternalStore(store.subscribe, store.get, () => 0);
+  // Re-render when the undo stacks change so the toolbar buttons enable and disable.
+  const historyVersion = useRef(0);
+  const historyStore = useMemo(() => {
+    const bump = (cb: () => void) => () => { historyVersion.current++; cb(); };
+    return {
+      subscribe(cb: () => void) {
+        const f = bump(cb);
+        history.on("stack-item-added", f); history.on("stack-item-popped", f); history.on("stack-cleared", f);
+        return () => { history.off("stack-item-added", f); history.off("stack-item-popped", f); history.off("stack-cleared", f); };
+      },
+      get: () => historyVersion.current,
+    };
+  }, [history]);
+  useSyncExternalStore(historyStore.subscribe, historyStore.get, () => 0);
 
   const [sel, setSel] = useState<Pos>({ row: 0, col: 0 });
   const [edit, setEdit] = useState<{ pos: Pos; value: string } | null>(null);
@@ -78,8 +94,13 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   };
   const startEdit = (pos: Pos, value: string) => { if (!readOnly) setEdit({ pos, value }); };
 
+  const undo = () => { if (!readOnly) history.undo(); };
+  const redo = () => { if (!readOnly) history.redo(); };
+
   const onGridKey = (e: React.KeyboardEvent) => {
     if (edit) return;
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
     const go = (dr: number, dc: number) => { e.preventDefault(); move(dr, dc); };
     if (e.key === "ArrowDown") go(1, 0); else if (e.key === "ArrowUp") go(-1, 0);
     else if (e.key === "ArrowRight" || (e.key === "Tab" && !e.shiftKey)) go(0, 1); else if (e.key === "ArrowLeft" || (e.key === "Tab" && e.shiftKey)) go(0, -1);
@@ -105,7 +126,12 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
           onChange={(e) => setEdit({ pos: sel, value: e.target.value })}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit([1, 0]); } if (e.key === "Escape") { setEdit(null); grid.current?.focus(); } }}
           onBlur={() => edit && commit()} />
-        {readOnly && <span className="flex items-center gap-1.5 text-xs text-ink-2"><Eye className="size-3.5" aria-hidden /> View only</span>}
+        {readOnly ? <span className="flex items-center gap-1.5 text-xs text-ink-2"><Eye className="size-3.5" aria-hidden /> View only</span> : (
+          <div className="flex items-center">
+            <Button size="sm" variant="ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!history.canUndo()} onMouseDown={(e) => e.preventDefault()} onClick={() => { undo(); grid.current?.focus(); }}><Undo2 /></Button>
+            <Button size="sm" variant="ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!history.canRedo()} onMouseDown={(e) => e.preventDefault()} onClick={() => { redo(); grid.current?.focus(); }}><Redo2 /></Button>
+          </div>
+        )}
         <Button size="sm" variant="ghost" onClick={() => downloadText(withExtension(file.name, ".csv"), rowsToCsv(engine.computedRows()), "text/csv")}><Download /> Export .csv</Button>
         <span className="hidden items-center gap-1.5 text-xs text-ink-3 sm:flex" role="status"><span aria-hidden className={cn("size-1.5 rounded-full", live && synced ? "bg-success" : "bg-warning")} />{live ? (synced ? "Live" : "Loading…") : status === "connecting" ? "Connecting…" : "Offline"}</span>
       </div>
@@ -129,7 +155,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" className="w-40">
-                        <DropdownMenuRadioGroup value={t} onValueChange={(v) => (v === "text" ? typeMap.delete(columnName(c)) : typeMap.set(columnName(c), v))}>
+                        <DropdownMenuRadioGroup value={t} onValueChange={(v) => editSheet(session.doc, () => { if (v === "text") typeMap.delete(columnName(c)); else typeMap.set(columnName(c), v); })}>
                           {COLUMN_TYPES.map((ct) => { const I = ICONS[ct]; return <DropdownMenuRadioItem key={ct} value={ct}><I /> {cap(ct)}</DropdownMenuRadioItem>; })}
                         </DropdownMenuRadioGroup>
                       </DropdownMenuContent>
