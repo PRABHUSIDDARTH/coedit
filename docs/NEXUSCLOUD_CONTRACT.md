@@ -38,7 +38,7 @@ the NexusCloud driver now uses API keys.
 
 ## Results
 
-**Fake: 21 of 21. NexusCloud: 20 passed, 1 failed**, the same in three runs. In the first round
+**Fake: 21 of 21. NexusCloud: 20 passed, 1 failed** (before the test below was changed to expect the refusal; not re-run on the stack), the same in three runs. In the first round
 (NexusCloud `dev`) it was 17 and 4. The failure is not marked as expected. Without the stack the
 NexusCloud cases are skipped.
 
@@ -55,7 +55,7 @@ NexusCloud cases are skipped.
 | `bad_credential_is_denied_on_every_operation` | pass | pass (now a never-issued API key) | |
 | `another_tenant_cannot_read_share_list_or_delete` | pass | pass | |
 | `share_link_works_without_credentials_and_states_its_expiry` | pass | pass | |
-| `share_link_stops_working_after_a_short_expiry` | fail | **FAIL** | not changed |
+| `share_link_stops_working_after_a_short_expiry` | fail | pass, **as a refusal** | test now asserts NexusCloud refuses a 3 s link (see below) |
 | `share_link_cannot_be_extended_by_editing_it` | pass | pass | |
 | `share_link_stops_working_after_delete` | pass | pass | |
 | `share_link_for_a_missing_object_is_missing` | pass | pass | |

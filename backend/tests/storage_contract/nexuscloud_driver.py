@@ -48,6 +48,7 @@ def stack_configured() -> bool:
 
 class NexusCloudDriver:
     large_bytes = int(os.environ.get("STORAGE_CONTRACT_LARGE_MIB", "256")) * 1024 * 1024
+    min_share_ttl = 3600  # NexusCloud fixes presigned-link lifetime at one hour
 
     def __init__(self) -> None:
         env_file = Path(os.environ["STORAGE_CONTRACT_STACK"]).expanduser()
