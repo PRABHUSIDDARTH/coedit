@@ -148,3 +148,28 @@ async def test_soft_delete_still_removes_chunks_when_the_session_is_scoped_elsew
         )
         assert left == 0
         assert await db.get(File, uuid.UUID(file_a)) is not None
+
+
+async def test_a_file_cannot_change_workspace_while_it_has_chunks() -> None:
+    from sqlalchemy import update
+
+    a, _b, _file_a, file_b, _word_a, _word_b = await two_workspaces()
+    with pytest.raises(IntegrityError):
+        async with SessionLocal() as db:
+            await db.execute(
+                update(File)
+                .where(File.id == uuid.UUID(file_b))
+                .values(workspace_id=uuid.UUID(a.workspace_id))
+            )
+            await db.commit()
+
+
+async def test_a_forged_workspace_id_in_the_request_body_reaches_nothing() -> None:
+    """The workspace comes from the URL and the membership check, never from the body."""
+    a, b, _file_a, _file_b, _word_a, word_b = await two_workspaces()
+    resp = await a.owner.post(
+        f"/api/workspaces/{b.workspace_id}/ask",
+        json={"question": word_b, "workspace_id": b.workspace_id},
+    )
+    assert resp.status_code == 404
+    assert word_b not in resp.text
