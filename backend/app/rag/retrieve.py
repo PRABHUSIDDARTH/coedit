@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.rag.embed import Embedder
+from app.rag.tenant import scope_to_workspace
 
 #: reciprocal rank fusion constant
 RRF_K = 60
@@ -104,6 +105,7 @@ async def retrieve(
     embedder: Embedder,
     k: int,
 ) -> list[Hit]:
+    await scope_to_workspace(db, workspace_id)
     rows = await db.execute(
         text(_SEARCH),
         {
@@ -137,6 +139,7 @@ async def all_readable(
     db: AsyncSession, user_id: uuid.UUID, workspace_id: uuid.UUID, chunk_ids: list[uuid.UUID]
 ) -> bool:
     """Are all these chunks still there and still readable by this user?"""
+    await scope_to_workspace(db, workspace_id)
     found = await db.scalar(
         text(_STILL_READABLE),
         {"user_id": user_id, "workspace_id": workspace_id, "ids": chunk_ids},
@@ -148,6 +151,7 @@ async def truncated_files(
     db: AsyncSession, user_id: uuid.UUID, workspace_id: uuid.UUID, k: int = 20
 ) -> list[tuple[uuid.UUID, str]]:
     """(id, name) of readable files that are only partly indexed."""
+    await scope_to_workspace(db, workspace_id)
     rows = await db.execute(
         text(_TRUNCATED), {"user_id": user_id, "workspace_id": workspace_id, "k": k}
     )

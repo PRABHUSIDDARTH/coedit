@@ -20,6 +20,7 @@ from app.models import DocState, File, FileKind, RagChunk, RagFile
 from app.rag import chunk
 from app.rag.embed import Embedder
 from app.rag.extract import BadState, doc_segments, sheet_segments
+from app.rag.tenant import scope_to_workspace
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +110,7 @@ async def _reindex(
         # nothing was written; a rollback would expire the caller's loaded objects (the user)
         await db.commit()
         return
+    await scope_to_workspace(db, workspace_id)
     await db.execute(delete(RagChunk).where(RagChunk.file_id == file_id))
     db.add_all(
         RagChunk(
