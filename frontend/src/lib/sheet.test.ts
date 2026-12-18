@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 import { cellKey, SheetEngine } from "./formula";
-import { bindSheet, writeCell } from "./sheet";
+import { bindSheet, createSheetHistory, editSheet, writeCell } from "./sheet";
 
 /** A simulated client: its own Y.Doc and formula engine, wired like the real grid. */
 function client() {
@@ -111,4 +111,71 @@ test("three clients making random concurrent edits end with identical sheets", (
     expect(new Set(views).size, `seed ${seed}`).toBe(1);
     expect(clients[0].cells.size, `seed ${seed}`).toBeGreaterThan(0);
   }
+});
+
+// --- undo and redo ---------------------------------------------------------------------------
+
+function undoClient() {
+  const c = client();
+  const types = c.doc.getMap<string>("columnTypes");
+  const history = createSheetHistory(c.cells, types);
+  return { ...c, types, history };
+}
+
+test("undo and redo reverse one local edit, and formulas follow", () => {
+  const a = undoClient();
+  writeCell(a.cells, "A1", "2");
+  writeCell(a.cells, "A2", "=A1*10");
+  a.history.stopCapturing();
+  writeCell(a.cells, "A1", "5");
+  expect(a.engine.display("A2")).toBe("50");
+  a.history.undo();
+  expect(a.cells.get("A1")).toBe("2");
+  expect(a.engine.display("A2")).toBe("20");
+  a.history.redo();
+  expect(a.engine.display("A2")).toBe("50");
+});
+
+test("undoing a clear brings the cell back", () => {
+  const a = undoClient();
+  writeCell(a.cells, "A1", "x");
+  a.history.stopCapturing();
+  writeCell(a.cells, "A1", "");
+  expect(a.cells.has("A1")).toBe(false);
+  a.history.undo();
+  expect(a.cells.get("A1")).toBe("x");
+});
+
+test("undo only reverses your own edits, never a collaborator's", () => {
+  const [a, b] = [undoClient(), undoClient()];
+  writeCell(a.cells, "A1", "mine");
+  a.history.stopCapturing();
+  writeCell(b.cells, "B1", "theirs");
+  syncAll([a, b]);
+  a.history.undo();
+  syncAll([a, b]);
+  expect(a.cells.has("A1")).toBe(false);
+  expect(a.cells.get("B1")).toBe("theirs");
+  expect(b.cells.get("B1")).toBe("theirs");
+  expect(b.cells.has("A1")).toBe(false);
+});
+
+test("a remote update with no origin is not undoable", () => {
+  const [a, b] = [undoClient(), undoClient()];
+  writeCell(b.cells, "A1", "remote");
+  syncAll([a, b]);
+  expect(a.history.canUndo()).toBe(false);
+});
+
+test("a column type change is one undoable step", () => {
+  const a = undoClient();
+  editSheet(a.doc, () => a.types.set("B", "currency"));
+  a.history.undo();
+  expect(a.types.has("B")).toBe(false);
+});
+
+test("writes outside editSheet, such as the import, are not undoable", () => {
+  const a = undoClient();
+  a.doc.transact(() => writeCell(a.cells, "A1", "imported"), "import");
+  expect(a.history.canUndo()).toBe(false);
 });
