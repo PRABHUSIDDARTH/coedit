@@ -161,6 +161,7 @@ class FakeAdapter:
 
 class FakeDriver:
     large_bytes = 128 * 1024 * 1024
+    min_share_ttl = 1  # seconds; the fake honours any positive ttl
 
     def __init__(self, root: Path) -> None:
         providers = [Provider(root / name) for name in ("provider-a", "provider-b")]

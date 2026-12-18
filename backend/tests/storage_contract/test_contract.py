@@ -20,6 +20,7 @@ from app.services.storage_contract import (
     StoragePermissionDenied,
     StorageQuotaExceeded,
     StorageUnavailable,
+    StorageUnsupported,
 )
 from tests.storage_contract.fake import FakeDriver
 from tests.storage_contract.nexuscloud_driver import NexusCloudDriver, stack_configured
@@ -223,6 +224,12 @@ async def test_share_link_works_without_credentials_and_states_its_expiry(world)
 
 async def test_share_link_stops_working_after_a_short_expiry(world) -> None:
     key = (await store(world.adapter(), b"briefly")).key
+    if world.min_share_ttl > 3:
+        # Known limit, not a bug: NexusCloud fixes link lifetime at 3600 s, so the client refuses
+        # a shorter ttl rather than hand out a longer link (docs/NEXUSCLOUD_CONTRACT.md).
+        with pytest.raises(StorageUnsupported):
+            await world.adapter().share_link(key, 3)
+        return
     link = await world.adapter().share_link(key, 3)
     assert (await world.fetch(link.url))[0] == 200
     await world.wait(5)
