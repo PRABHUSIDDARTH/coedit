@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.db import SessionLocal
 from app.models import RagChunk
@@ -185,19 +186,17 @@ async def test_query_excludes_a_deleted_file_even_if_chunks_are_still_there(secr
         )
 
 
-async def test_a_chunk_with_a_wrong_workspace_id_is_not_trusted(secrets) -> None:
-    """The workspace that counts is the file's, not the copy on the chunk."""
-    owner_a = secrets.a.users["owner"]["id"]
+async def test_a_chunk_with_a_wrong_workspace_id_cannot_be_stored(secrets) -> None:
+    """The workspace that counts is the file's. Retrieval ignores the chunk's copy, and since
+    migration 0019 the database refuses a copy that disagrees (see test_rag_tenant.py)."""
     await ask(secrets.b.users["owner"]["id"], secrets.b.workspace_id, "secret")  # index B
     async with SessionLocal() as db:
-        await db.execute(
-            update(RagChunk)
-            .where(RagChunk.workspace_id == uuid.UUID(secrets.b.workspace_id))
-            .values(workspace_id=uuid.UUID(secrets.a.workspace_id))
-        )
-        await db.commit()
-    hits = await ask(owner_a, secrets.a.workspace_id, " ".join(secrets.b_words))
-    assert leaks(hits, secrets.b_words) == 0
+        with pytest.raises(IntegrityError):
+            await db.execute(
+                update(RagChunk)
+                .where(RagChunk.workspace_id == uuid.UUID(secrets.b.workspace_id))
+                .values(workspace_id=uuid.UUID(secrets.a.workspace_id))
+            )
     # and B's owner, asking A, still gets nothing
     assert await ask(secrets.b.users["owner"]["id"], secrets.a.workspace_id, "secret") == []
 

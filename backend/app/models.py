@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     LargeBinary,
     Numeric,
     Text,
@@ -145,6 +146,8 @@ class File(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (UniqueConstraint("id", "workspace_id", name="uq_files_id_workspace_id"),)
 
 
 class DocState(Base):
@@ -413,6 +416,14 @@ class RagChunk(Base):
     permission checks use the file's own workspace (rag/retrieve.py)."""
 
     __tablename__ = "rag_chunks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["file_id", "workspace_id"],
+            ["files.id", "files.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_rag_chunks_file_workspace",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     file_id: Mapped[uuid.UUID] = mapped_column(

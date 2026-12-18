@@ -1,6 +1,6 @@
 # RAG plan: ask questions over a workspace's docs and sheets
 
-**Plan: nothing here is implemented.** No code, installs or downloads were done to write it. Every status below is a plan status.
+**Status (2026-12-18): the MVP described here is implemented and merged (PR #34); the rest of this file is the original plan and parts of it are out of date. See the code under `backend/app/rag/` and migrations 0014 to 0019.** Later paragraphs that say nothing is implemented describe the plan when it was written.
 Everything marked **[UNVERIFIED]** is from memory or inference and must be checked before it is relied on. Facts about this repo were read
 from the code and are cited by file.
 
@@ -380,3 +380,17 @@ check for the third-party embedding opt-in, which sits inside Q4, is a low-prior
 3. Sidecar extraction into `file_text` with golden tests. 4. Chunker + indexer worker with debounce and caps. 5. Embedding interface + local embedder + fake embedder.
 6. NumPy exact search + hybrid. 7. `/ask` with the fake adapter end to end. 8. Citations, output filters, PII checks. 9. Caps and audit. 10. Frontend.
 11. Browser checklist and a quality set. Later: pgvector rehearsal (D2).
+
+
+## Tenant isolation (added with migration 0019)
+
+The tenant of a RAG request is its **workspace**. Four layers, from the application down:
+
+1. **Query**: retrieval starts from `readable`, the files of the requested workspace that the asking user is a member of, and joins chunks to it on file and workspace (`app/rag/retrieve.py`).
+2. **Foreign key**: `rag_chunks (file_id, workspace_id)` references `files (id, workspace_id)`, so the database refuses a chunk whose workspace differs from its file's, for every role, a superuser included.
+3. **Row-level security**: policy `rag_chunks_tenant` allows a row only when `workspace_id` equals the transaction setting `app.workspace_id`; unset means no rows. Every code path that reads or writes chunks calls `scope_to_workspace` (`app/rag/tenant.py`) first, once per transaction.
+4. **Trigger**: `rag_forget_deleted_file` is `SECURITY DEFINER`, so deleting a file removes its chunks even from a session that is scoped elsewhere.
+
+**Limit: layer 3 does nothing yet in the current deployment.** RLS is enabled, not forced, and the single-VM compose connects as the database owner (the Postgres superuser), which bypasses it. It starts to protect once the API connects as a separate role that owns no tables and holds only the grants it needs. Creating that role, and the migration user split it needs, is not done: it is the next step and touches every table, not only RAG. Layers 1, 2 and 4 hold today. `backend/tests/test_rag_tenant.py` tests layer 3 with a restricted role, and the retrieval test fails if the `scope_to_workspace` call is removed.
+
+`rag_files` has no workspace column and is not covered by RLS.
