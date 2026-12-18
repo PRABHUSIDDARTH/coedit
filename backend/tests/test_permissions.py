@@ -74,6 +74,9 @@ EXEMPT = {
     ("POST", "/api/fix/consent"),
     # The same for Ask workspace. Covered by tests/test_rag_consent.py.
     ("POST", "/api/rag/consent"),
+    # The caller's own Drive connection; no workspace involved. Covered by tests/test_gdrive_oauth.py.
+    ("POST", "/api/storage/gdrive/connect"),
+    ("DELETE", "/api/storage/gdrive"),
 }
 
 READS = [

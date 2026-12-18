@@ -115,6 +115,12 @@ class Settings(BaseSettings):
     # compose file passes the same NEXUS_BACKEND_LIMITS_FILE to both). Coedit only checks that it
     # is set; startup then checks that NexusCloud has a guard (services/nexuscloud.py).
     nexuscloud_limits_file: str = ""
+    # Google Drive as a per-user storage option (services/gdrive_oauth.py). Off unless all three
+    # are set. The redirect URI must be registered with the OAuth client and point at
+    # /api/storage/gdrive/callback on this API.
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: SecretStr = SecretStr("")
+    google_oauth_redirect_uri: str = ""
 
     council_fake: bool = False
     council_model_anthropic: str = "claude-sonnet-5-5"

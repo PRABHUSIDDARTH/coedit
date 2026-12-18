@@ -225,6 +225,20 @@ class StorageConnection(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class OAuthState(Base):
+    """A pending storage connect: single use, short lived. Only the sha256 of the state is kept;
+    the PKCE verifier is needed to finish the exchange, so it is stored (never sent to the
+    browser)."""
+
+    __tablename__ = "oauth_states"
+
+    state_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(Text)
+    code_verifier: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Provider(enum.StrEnum):
     anthropic = "anthropic"
     openai = "openai"
