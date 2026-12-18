@@ -194,10 +194,34 @@ class FileVersion(Base):
     version_no: Mapped[int]
     storage_key: Mapped[str] = mapped_column(Text)
     storage_backend: Mapped[str] = mapped_column(Text, server_default="local")
+    # Set for backends that need one user's credential (Google Drive); NULL for local/nexuscloud.
+    storage_connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_connections.id", ondelete="RESTRICT"), nullable=True
+    )
     sha256: Mapped[str] = mapped_column(Text)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     mime: Mapped[str] = mapped_column(Text)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class StorageConnection(Base):
+    """A user's own storage account (Google Drive). The refresh token is AES-256-GCM encrypted
+    (services/crypto.py); access tokens are never stored. RESTRICT on file_versions: a connection
+    cannot be deleted while versions still live in it."""
+
+    __tablename__ = "storage_connections"
+    __table_args__ = (UniqueConstraint("user_id", "kind", name="uq_storage_connections_user_kind"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(Text)  # "gdrive"
+    account_email: Mapped[str] = mapped_column(Text)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    scopes: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default="ok")  # "ok" | "needs_reconnect"
+    folder_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = _created_at()
 
 
