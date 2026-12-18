@@ -184,7 +184,7 @@ async def download_version(
         "Cache-Control": "private, no-store",
     }
     try:
-        backend = storage.backend_named(version.storage_backend)
+        backend = storage.backend_for(version.storage_backend, version.storage_connection_id)
         if isinstance(backend, storage.LocalBackend):
             path = storage.blob_path(version.storage_key)
             if not path.is_file():

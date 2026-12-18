@@ -152,6 +152,16 @@ def backend_named(name: str) -> StorageBackend:
     return _instances[name]
 
 
+def backend_for(storage_backend: str, connection_id: object | None = None) -> StorageBackend:
+    """The backend that holds a version, given its row's `storage_backend` and
+    `storage_connection_id`. Server-wide backends ignore the connection; per-user ones (Google
+    Drive, not yet implemented) will be built from it. A connection id on a backend that takes
+    none, or an unknown per-user backend, raises StorageError."""
+    if connection_id is not None:
+        raise StorageError
+    return backend_named(storage_backend)
+
+
 def get_backend() -> StorageBackend:
     """The backend new uploads go to."""
     return backend_named(get_settings().storage_backend)

@@ -33,14 +33,36 @@ def _aad(user_id: uuid.UUID, provider: Provider) -> bytes:
     return f"{user_id}:{provider.value}".encode()
 
 
+def _seal(plaintext: str, aad: bytes) -> tuple[bytes, bytes]:
+    nonce = os.urandom(12)
+    return _cipher().encrypt(nonce, plaintext.encode(), aad), nonce
+
+
+def _open(ciphertext: bytes, nonce: bytes, aad: bytes) -> str:
+    try:
+        return _cipher().decrypt(nonce, ciphertext, aad).decode()
+    except InvalidTag:
+        raise DecryptionError from None
+
+
 def encrypt(plaintext: str, user_id: uuid.UUID, provider: Provider) -> tuple[bytes, bytes]:
     """Return (ciphertext, nonce)."""
-    nonce = os.urandom(12)
-    return _cipher().encrypt(nonce, plaintext.encode(), _aad(user_id, provider)), nonce
+    return _seal(plaintext, _aad(user_id, provider))
 
 
 def decrypt(ciphertext: bytes, nonce: bytes, user_id: uuid.UUID, provider: Provider) -> str:
-    try:
-        return _cipher().decrypt(nonce, ciphertext, _aad(user_id, provider)).decode()
-    except InvalidTag:
-        raise DecryptionError from None
+    return _open(ciphertext, nonce, _aad(user_id, provider))
+
+
+def _storage_aad(user_id: uuid.UUID, kind: str) -> bytes:
+    # "storage:" keeps these apart from the LLM provider rows, whose aad is "<user>:<provider>".
+    return f"{user_id}:storage:{kind}".encode()
+
+
+def encrypt_storage_token(plaintext: str, user_id: uuid.UUID, kind: str) -> tuple[bytes, bytes]:
+    """Encrypt a user's storage credential (e.g. a Google Drive refresh token) for `kind`."""
+    return _seal(plaintext, _storage_aad(user_id, kind))
+
+
+def decrypt_storage_token(ciphertext: bytes, nonce: bytes, user_id: uuid.UUID, kind: str) -> str:
+    return _open(ciphertext, nonce, _storage_aad(user_id, kind))
