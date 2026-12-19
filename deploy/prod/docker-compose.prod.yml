@@ -100,9 +100,11 @@ services:
       POSTGRES_DB: coedit
       # read once, by postgres-init/, when the volume is empty
       NEXUS_DB_PASSWORD: ${NEXUS_DB_PASSWORD:?NEXUS_DB_PASSWORD is not set}
+      COEDIT_APP_DB_PASSWORD: ${COEDIT_APP_DB_PASSWORD:?COEDIT_APP_DB_PASSWORD is not set}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
+      - ../../backend/sql/app_role_grants.sql:/docker-entrypoint-initdb.d/21-app-role-grants.sql:ro
     networks: [data]
     mem_limit: 1536m
     memswap_limit: 1536m
@@ -121,7 +123,11 @@ services:
     pull_policy: never  # built here; a registry image of this name is not ours
     build: ../../backend
     environment:
-      DATABASE_URL: postgresql+asyncpg://coedit:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}@db:5432/coedit
+      # The API runs as coedit_app, a role that owns no table (row-level security on rag_chunks
+      # applies to it); only migrations use the owner. Create the role once:
+      # scripts/create_app_role.sh (DEPLOY.md, "Database roles").
+      DATABASE_URL: postgresql+asyncpg://coedit_app:${COEDIT_APP_DB_PASSWORD:?COEDIT_APP_DB_PASSWORD is not set}@db:5432/coedit
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://coedit:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}@db:5432/coedit
       APP_SECRET: ${APP_SECRET:?APP_SECRET is not set}
       WS_TICKET_SECRET: ${WS_TICKET_SECRET:?WS_TICKET_SECRET is not set}
       KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}

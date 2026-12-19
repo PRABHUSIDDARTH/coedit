@@ -76,6 +76,22 @@ the panel is hidden. Turning it on needs the model downloaded once (hash-checked
 `workspaces` and the trigger on `files` in production whether or not search is on. The rollback in
 [DEPLOY.md](DEPLOY.md) (restore the dump taken before the update) applies.
 
+## Tenant isolation, and the database role
+
+A chunk can only belong to its file's workspace (a composite foreign key, migration `0019`), and
+row-level security on `rag_chunks` limits a session to the workspace it names with
+`scope_to_workspace`. **RLS skips the table owner and superusers**, so it only protects when the API
+connects as a role that owns nothing. In `deploy/prod` it now does: the API runs as `coedit_app`
+(`DATABASE_URL`), migrations as `coedit` (`MIGRATION_DATABASE_URL`). Setup, upgrade steps and
+what is not covered: [DEPLOY.md, Database roles](DEPLOY.md#database-roles). Development and the
+plain `docker-compose.yml` still use one owner role, where RLS does nothing.
+
+Tested: the whole backend suite passes with `TEST_AS_APP_ROLE=1` (the API as `coedit_app`), and
+`tests/test_db_role.py` checks that the role cannot change the schema, drop the policy, read
+`alembic_version`, turn `row_security` off or see another workspace's chunks. **Not tested:** the
+production compose stack itself (no Docker daemon was used), `sync` (still the owner), and a
+dump restored onto a new volume.
+
 ## Cost control
 
 - **Daily cap:** `RAG_DAILY_QUESTIONS` per user (default 50, at least 1), across workspaces, per

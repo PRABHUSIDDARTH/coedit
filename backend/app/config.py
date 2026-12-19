@@ -53,6 +53,11 @@ class Settings(BaseSettings):
 
     # Full URL, or leave empty and set the POSTGRES_* parts below (no password default).
     database_url: str = ""
+    # Used only by `alembic upgrade`: the role that owns the tables and may change them. Leave
+    # empty to migrate with database_url (single-role setups, development). In production the API
+    # runs as a separate role that owns nothing (docs/DEPLOY.md, "Database roles"), which is what
+    # makes row-level security on rag_chunks apply to it.
+    migration_database_url: str = ""
     postgres_user: str = "coedit"
     postgres_password: SecretStr = SecretStr("")
     postgres_host: str = "localhost"

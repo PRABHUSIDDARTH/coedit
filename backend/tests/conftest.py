@@ -71,9 +71,36 @@ def _migrate() -> None:
     command.upgrade(cfg, "head")
 
 
+APP_ROLE = "coedit_app"
+APP_ROLE_PASSWORD = "test-only-app-role"
+_OWNER_URL = os.environ["DATABASE_URL"]
+
+
+async def _make_app_role() -> None:
+    """The API's own role, made by the same grants as production (sql/app_role_grants.sql)."""
+    conn = await asyncpg.connect(_OWNER_URL.replace("+asyncpg", ""))
+    try:
+        if not await conn.fetchval("select 1 from pg_roles where rolname = $1", APP_ROLE):
+            await conn.execute(f"CREATE ROLE {APP_ROLE} LOGIN PASSWORD '{APP_ROLE_PASSWORD}'")
+        await conn.execute(
+            (Path(__file__).resolve().parent.parent / "sql/app_role_grants.sql").read_text()
+        )
+    finally:
+        await conn.close()
+
+
 # Runs at import time, before pytest-asyncio starts its loop (alembic env uses asyncio.run).
 asyncio.run(_ensure_test_db())
-_migrate()
+if os.environ.get("TEST_AS_APP_ROLE") == "1":
+    # The API connects as a role that owns no table, as in production, so row-level security
+    # applies to every test. Migrations and the grants run as the owner first.
+    os.environ["MIGRATION_DATABASE_URL"] = _OWNER_URL
+    _migrate()
+    asyncio.run(_make_app_role())
+    _user_part, _host_part = _OWNER_URL.split("//", 1)[1].split("@", 1)
+    os.environ["DATABASE_URL"] = f"postgresql+asyncpg://{APP_ROLE}:{APP_ROLE_PASSWORD}@{_host_part}"
+else:
+    _migrate()
 
 CSRF = {"X-Requested-With": "coedit"}
 PASSWORD = "correct horse battery"

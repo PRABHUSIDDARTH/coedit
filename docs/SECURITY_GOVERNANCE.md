@@ -1,6 +1,6 @@
 # SECURITY_GOVERNANCE (outline)
 
-**Plan: nothing here is implemented.** This is an outline for the planned RAG `/ask` feature (`docs/RAG_PLAN.md`); the council is the only LLM feature that exists today.
+**Out of date in part.** This outline was written for the planned RAG `/ask` feature (`docs/RAG_PLAN.md`) before it existed. `/ask` is now implemented as an MVP (PR #34 and later, `backend/app/rag/`, described in `docs/RAG.md`), and it differs from the plan: its status words below still say **Planned** for controls that were built in a different form or not at all. Read `docs/RAG.md` for what exists; this table has not been re-audited row by row.
 Status words are honest about *today*: **Exists** (in the repo and tested), **Partial** (council only, or built but not run in a browser),
 **Planned** (in RAG_PLAN, no code), **Open** (no design or decision yet). No external audit, legal review or real-provider test has been done.
 Security framework: **OWASP Top 10 for LLM Applications 2026** (the document prints the date August 4th, 2026), official page read: https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/ (its Download link is the PDF). The older https://genai.owasp.org/llm-top-10/ page still presents the 2025 edition.
