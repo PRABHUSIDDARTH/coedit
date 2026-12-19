@@ -23,6 +23,7 @@ from app.routers import (
     files,
     fix,
     folders,
+    mobile_auth,
     rag,
     settings,
     storage_connections,
@@ -85,6 +86,7 @@ app.add_middleware(
 
 for _router in (
     auth.router,
+    mobile_auth.router,
     workspaces.router,
     folders.router,
     blobs.router,

@@ -1,15 +1,16 @@
 """Shared request dependencies: CSRF guard and current_user, require_role."""
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import Cookie, Depends, HTTPException, Request, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
-from app.models import Membership, Role, User
-from app.security import SESSION_COOKIE, read_session_token
+from app.models import DeviceSession, Membership, Role, User
+from app.security import SESSION_COOKIE, read_access_token, read_session_token
 
 _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -26,7 +27,24 @@ async def csrf_guard(request: Request) -> None:
 async def current_user(
     db: DbSession,
     token: Annotated[str | None, Cookie(alias=SESSION_COOKIE)] = None,
+    authorization: Annotated[str | None, Header()] = None,
 ) -> User:
+    if authorization and authorization[:7].lower() == "bearer ":
+        # mobile app: the access token names a device session, which must still be live
+        ids = read_access_token(authorization[7:].strip())
+        device = await db.get(DeviceSession, ids[1]) if ids else None
+        if (
+            ids is None
+            or device is None
+            or device.user_id != ids[0]
+            or device.revoked_at is not None
+            or device.expires_at <= datetime.now(UTC)
+        ):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+        user = await db.get(User, ids[0])
+        if user is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+        return user
     user_id = read_session_token(token) if token else None
     user = await db.get(User, user_id) if user_id else None
     if user is None:
