@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, before, test } from "node:test";
 import type { Server } from "@hocuspocus/server";
-import type pg from "pg";
+import pg from "pg";
 import { WebSocket } from "ws";
 import * as Y from "yjs";
 import { createServer, optionsFromEnv, type SyncOptions } from "../src/server.ts";
@@ -278,6 +278,40 @@ test("with checkMembership the database role wins, and non-members are refused",
     assert.equal(checked.hocuspocus.documents.get(fileId)?.getText("t").toString(), "real", "db-viewer edit not applied");
     assert.equal(stranger.status(), "rejected");
   } finally {
+    closeClients();
+    await checked.destroy();
+  }
+});
+
+test("the periodic re-check is one query for many connections, and a deleted file ends its connections", async () => {
+  const checked = await startServer({ checkMembership: true, revalidateMs: 100 });
+  const calls: string[] = [];
+  const original = pg.Pool.prototype.query;
+  (pg.Pool.prototype as { query: unknown }).query = function (this: pg.Pool, ...args: unknown[]) {
+    const text = typeof args[0] === "string" ? args[0] : "";
+    if (text.includes("unnest(")) calls.push(text);
+    return (original as (...a: unknown[]) => unknown).apply(this, args);
+  };
+  try {
+    const files = [await seedFile(pool), await seedFile(pool), await seedFile(pool)];
+    const clients = [];
+    for (const f of files) {
+      for (let i = 0; i < 2; i++) clients.push(connect(checked, f, ticket(f, "editor", { sub: await addMember(pool, f, "editor") })));
+    }
+    await waitFor(() => clients.every((c) => c.status() === "synced"), "six clients to sync");
+    calls.length = 0;
+    await sleep(350); // about three re-check rounds
+    assert.ok(calls.length >= 1 && calls.length <= 5, `expected ~1 query per round, saw ${calls.length}`);
+    for (const c of clients) assert.equal(c.status(), "synced"); // nobody was closed
+
+    await pool.query("update files set deleted_at = now() where id = $1", [files[0]]);
+    await waitFor(
+      () => (checked.hocuspocus.documents.get(files[0])?.getConnectionsCount() ?? 0) === 0,
+      "the deleted file's connections to close",
+    );
+    assert.ok((checked.hocuspocus.documents.get(files[1])?.getConnectionsCount() ?? 0) >= 1);
+  } finally {
+    (pg.Pool.prototype as { query: unknown }).query = original;
     closeClients();
     await checked.destroy();
   }

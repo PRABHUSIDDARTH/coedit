@@ -45,9 +45,9 @@ async def current_user(
         if user is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
         return user
-    user_id = read_session_token(token) if token else None
-    user = await db.get(User, user_id) if user_id else None
-    if user is None:
+    claims = read_session_token(token) if token else None
+    user = await db.get(User, claims[0]) if claims else None
+    if user is None or claims is None or claims[1] != user.session_version:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     return user
 

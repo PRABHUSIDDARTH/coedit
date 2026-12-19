@@ -33,6 +33,8 @@ export interface SyncOptions {
 }
 
 export const DEFAULT_REVALIDATE_MS = 30_000;
+/** (user, file) pairs checked per query in the periodic membership re-check. */
+const REVALIDATE_CHUNK = 5000;
 const ROLE_RANK = { viewer: 0, editor: 1, owner: 2 } as const;
 
 export const DEFAULT_MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
@@ -119,22 +121,48 @@ export function createServer(options: SyncOptions): Server {
     { maxPayload: options.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES },
   );
 
-  /** Close connections whose user was removed or demoted since they connected. */
+  /** Roles for many (user, file) pairs in one query per chunk. A pair that is absent from the result is
+   * no longer a member (or the file is deleted). */
+  async function currentRoles(pairs: { userId: string; fileId: string }[]): Promise<Map<string, Role>> {
+    const roles = new Map<string, Role>();
+    for (let i = 0; i < pairs.length; i += REVALIDATE_CHUNK) {
+      const chunk = pairs.slice(i, i + REVALIDATE_CHUNK);
+      const { rows } = await pool.query<{ user_id: string; file_id: string; role: Role }>(
+        `select m.user_id::text as user_id, f.id::text as file_id, m.role::text as role
+           from unnest($1::uuid[], $2::uuid[]) as p(user_id, file_id)
+           join files f on f.id = p.file_id and f.deleted_at is null
+           join memberships m on m.workspace_id = f.workspace_id and m.user_id = p.user_id`,
+        [chunk.map((p) => p.userId), chunk.map((p) => p.fileId)],
+      );
+      for (const r of rows) roles.set(`${r.user_id}:${r.file_id}`, r.role);
+    }
+    return roles;
+  }
+
+  /** Close connections whose user was removed or demoted since they connected. One query per
+   * REVALIDATE_CHUNK distinct (user, file) pairs, not one per open connection. */
   async function revalidate(): Promise<void> {
     const open = [...server.hocuspocus.documents.values()].flatMap((doc) =>
       [...doc.connections.values()].map(({ connection }) => ({ doc, connection })),
     );
-    for (const { doc, connection } of open) {
+    const known = open.flatMap(({ doc, connection }) => {
       const claims = (connection.context as { user?: TicketClaims } | undefined)?.user;
-      if (!claims) continue;
-      try {
-        const role = await currentRole(claims.userId, doc.name);
-        if (role === null || ROLE_RANK[role] < ROLE_RANK[claims.role]) {
-          metrics.revalidationCloses.inc();
-          connection.close({ code: 4403, reason: "Forbidden" });
-        }
-      } catch (err) {
-        console.error("sync: membership re-check failed", (err as { code?: string }).code ?? "");
+      return claims ? [{ doc, connection, claims }] : [];
+    });
+    const distinct = new Map<string, { userId: string; fileId: string }>();
+    for (const { doc, claims } of known) distinct.set(`${claims.userId}:${doc.name}`, { userId: claims.userId, fileId: doc.name });
+    let roles: Map<string, Role>;
+    try {
+      roles = await currentRoles([...distinct.values()]);
+    } catch (err) {
+      console.error("sync: membership re-check failed", (err as { code?: string }).code ?? "");
+      return; // keep everyone connected; the next round tries again
+    }
+    for (const { doc, connection, claims } of known) {
+      const role = roles.get(`${claims.userId}:${doc.name}`) ?? null;
+      if (role === null || ROLE_RANK[role] < ROLE_RANK[claims.role]) {
+        metrics.revalidationCloses.inc();
+        connection.close({ code: 4403, reason: "Forbidden" });
       }
     }
   }

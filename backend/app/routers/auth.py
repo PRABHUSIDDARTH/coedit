@@ -5,12 +5,12 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession
-from app.models import User
+from app.models import DeviceSession, User
 from app.ratelimit import enforce
 from app.security import (
     SESSION_COOKIE,
@@ -53,7 +53,7 @@ class UserOut(BaseModel):
 def _set_session_cookie(response: Response, user: User) -> None:
     response.set_cookie(
         SESSION_COOKIE,
-        create_session_token(user.id),
+        create_session_token(user.id, user.session_version),
         max_age=int(session_ttl().total_seconds()),
         httponly=True,
         samesite="lax",
@@ -118,6 +118,22 @@ async def login(body: LoginIn, request: Request, response: Response, db: DbSessi
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(_: CurrentUser, response: Response) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/")
+
+
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
+async def logout_all(user: CurrentUser, response: Response, db: DbSession) -> None:
+    """Sign this account out everywhere: every browser session token stops working at once
+    (including this one), and every phone's device session is revoked."""
+    await db.execute(
+        update(User).where(User.id == user.id).values(session_version=User.session_version + 1)
+    )
+    await db.execute(
+        update(DeviceSession)
+        .where(DeviceSession.user_id == user.id, DeviceSession.revoked_at.is_(None))
+        .values(revoked_at=func.now())
+    )
+    await db.commit()
     response.delete_cookie(SESSION_COOKIE, path="/")
 
 

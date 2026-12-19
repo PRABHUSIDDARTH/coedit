@@ -38,19 +38,21 @@ async def verify_password(password_hash: str | None, password: str) -> bool:
 
 
 def session_ttl() -> timedelta:
-    """Session lifetime from SESSION_TTL_HOURS (default 24). Logout does not revoke a token."""
+    """Session lifetime from SESSION_TTL_HOURS (default 24). Signing out everywhere (POST /api/auth/logout-all) revokes every token; a plain logout only clears this browser's cookie."""
     return timedelta(hours=get_settings().session_ttl_hours)
 
 
-def create_session_token(user_id: uuid.UUID) -> str:
+def create_session_token(user_id: uuid.UUID, version: int = 0) -> str:
     now = datetime.now(UTC)
-    payload = {"sub": str(user_id), "iat": now, "exp": now + session_ttl()}
+    payload = {"sub": str(user_id), "v": version, "iat": now, "exp": now + session_ttl()}
     return jwt.encode(payload, get_settings().app_secret, algorithm=_ALGORITHM)
 
 
-def read_session_token(token: str) -> uuid.UUID | None:
-    """Return the user id for a valid, unexpired cookie token, else None. A mobile access token
-    is refused here: it carries a `typ` claim and is read by `read_access_token` instead."""
+def read_session_token(token: str) -> tuple[uuid.UUID, int] | None:
+    """Return (user id, session version) for a valid, unexpired cookie token, else None. The
+    caller must compare the version with the user's current one. A token issued before versions
+    existed has none and counts as 0. A mobile access token is refused here: it carries a `typ`
+    claim and is read by `read_access_token` instead."""
     try:
         payload = jwt.decode(
             token,
@@ -60,7 +62,10 @@ def read_session_token(token: str) -> uuid.UUID | None:
         )
         if "typ" in payload:
             return None
-        return uuid.UUID(payload["sub"])
+        version = payload.get("v", 0)
+        if not isinstance(version, int) or isinstance(version, bool):
+            return None
+        return uuid.UUID(payload["sub"]), version
     except (jwt.PyJWTError, ValueError):
         return None
 
