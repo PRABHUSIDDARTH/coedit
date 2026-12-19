@@ -1,5 +1,5 @@
 """Plain text out of the Yjs state the sync server stores in `doc_states`. Read-only: the API
-never writes a state. Docs use XmlFragment "default" and Array "comments"; sheets Map "cells"."""
+never writes a state. Docs use XmlFragment "default" and Array "comments"; sheets Map "cells"; slides Array "order" and Map "slides"."""
 
 import re
 from dataclasses import dataclass
@@ -13,7 +13,7 @@ class BadState(Exception):
 
 @dataclass(frozen=True)
 class Segment:
-    kind: str  # "doc" | "sheet" | "comment"
+    kind: str  # "doc" | "sheet" | "slides" | "comment"
     locator: str  # for people: "block 3", "row 12", "comment 1"
     text: str
 
@@ -110,3 +110,30 @@ def sheet_segments(state: bytes) -> list[Segment]:
         Segment("sheet", f"row {number}", " | ".join(f"{k}: {v}" for _, k, v in sorted(row)))
         for number, row in sorted(rows.items())
     ]
+
+
+def slides_segments(state: bytes) -> list[Segment]:
+    """One segment per slide: its text boxes from back to front, then its speaker notes."""
+    doc = _load(state)
+    try:
+        order = doc.get("order", type=Array).to_py() or []
+        slides = doc.get("slides", type=Map)
+        out = []
+        for number, slide_id in enumerate(order, start=1):
+            slide = slides.get(str(slide_id))
+            if slide is None:
+                continue
+            boxes = []
+            for element in slide["elements"].values():
+                text = " ".join(str(element["text"]).split()) if "text" in element else ""
+                if element.get("type") == "text" and text:
+                    boxes.append((element.get("z") or 0, text))
+            parts = [text for _, text in sorted(boxes, key=lambda b: b[0])]
+            notes = " ".join(str(slide["notes"]).split())
+            if notes:
+                parts.append(f"Speaker notes: {notes}")
+            if parts:
+                out.append(Segment("slides", f"slide {number}", "\n".join(parts)))
+    except Exception:  # noqa: BLE001  (any decoder failure means the same thing)
+        raise BadState("unexpected deck shape") from None
+    return out
