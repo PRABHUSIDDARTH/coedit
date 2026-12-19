@@ -8,12 +8,14 @@ import asyncio
 import hashlib
 import logging
 import uuid
+from collections.abc import Coroutine
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from app.council import model_text, prompts
 from app.council.adapters.base import (
@@ -73,6 +75,13 @@ ACTIVE = (
     RunStatus.critiquing,
     RunStatus.synthesizing,
 )
+
+# Replicas share one database but each run is a task in one process. That process writes its id and
+# a lease into the run and renews it; a run whose lease lapsed lost its process. LEASE_SECONDS must
+# stay well above HEARTBEAT_SECONDS so one slow database call does not look like a death.
+PROCESS_ID = uuid.uuid4().hex
+LEASE_SECONDS = 60
+HEARTBEAT_SECONDS = 15
 
 # strong references so running tasks are not collected, and so one run can be cancelled
 _tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
@@ -645,7 +654,10 @@ def launch(
     resume: "Resume | None" = None,
 ) -> None:
     task = asyncio.create_task(
-        run_council(run_id, adapters, survey_transport, later_stages_only, stage_seat, resume),
+        _leased(
+            run_id,
+            run_council(run_id, adapters, survey_transport, later_stages_only, stage_seat, resume),
+        ),
         name=f"council-{run_id}",
     )
     _tasks[run_id] = task
@@ -655,6 +667,61 @@ def launch(
             del _tasks[run_id]
 
     task.add_done_callback(forget)
+
+
+async def _renew(run_id: uuid.UUID) -> bool:
+    """Extend this process's lease. False if the run is no longer active (cancelled by another
+    replica, or failed by a sweep): the caller must stop."""
+    async with SessionLocal() as db:
+        owned = await db.scalar(
+            update(CouncilRun)
+            .where(CouncilRun.id == run_id, CouncilRun.status.in_(ACTIVE))
+            .values(
+                owner_id=PROCESS_ID,
+                lease_expires_at=func.now() + timedelta(seconds=LEASE_SECONDS),
+            )
+            .returning(CouncilRun.id)
+        )
+        await db.commit()
+    return owned is not None
+
+
+async def _leased(run_id: uuid.UUID, work: Coroutine[Any, Any, None]) -> None:
+    """Run `work` while holding the run's lease; stop it if the run stops being active."""
+    inner = asyncio.ensure_future(work)
+    try:
+        await _renew(run_id)
+        while True:
+            done, _ = await asyncio.wait([inner], timeout=HEARTBEAT_SECONDS)
+            if done:
+                break
+            try:
+                alive = await _renew(run_id)
+            except Exception as exc:  # noqa: BLE001  a database blip is not a reason to stop
+                logger.error("council run %s: lease renewal failed: %s", run_id, type(exc).__name__)
+                continue
+            if not alive:  # cancelled on another replica, or swept as dead
+                inner.cancel()
+                break
+        await asyncio.wait([inner])
+        if inner.cancelled():
+            return
+        inner.result()
+    except asyncio.CancelledError:
+        inner.cancel()
+        await asyncio.wait([inner])
+        raise
+    finally:
+        try:
+            async with SessionLocal() as db:
+                await db.execute(
+                    update(CouncilRun)
+                    .where(CouncilRun.id == run_id, CouncilRun.owner_id == PROCESS_ID)
+                    .values(owner_id=None, lease_expires_at=None)
+                )
+                await db.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("council run %s: lease release failed: %s", run_id, type(exc).__name__)
 
 
 def is_running(run_id: uuid.UUID) -> bool:
@@ -680,18 +747,36 @@ async def cancel(run_id: uuid.UUID) -> bool:
     return True
 
 
-async def fail_interrupted_runs() -> int:
-    """Runs are in-process tasks, so any run still active at startup died with the last process."""
+def _not_leased():
+    """Active, and no live process vouches for it."""
+    return and_(
+        CouncilRun.status.in_(ACTIVE),
+        or_(CouncilRun.lease_expires_at.is_(None), CouncilRun.lease_expires_at < func.now()),
+    )
+
+
+async def fail_interrupted_runs(*, grace_for_unleased: bool = False) -> int:
+    """Fail active runs whose process is gone: no lease, or a lapsed one. A run another replica is
+    still renewing is left alone, so restarting one replica no longer kills the others' runs.
+    `grace_for_unleased` (the periodic sweep) skips runs that never had a lease: a run claimed a
+    moment ago has none until its task starts."""
     async with SessionLocal() as db:
-        ids = (await db.scalars(select(CouncilRun.id).where(CouncilRun.status.in_(ACTIVE)))).all()
+        cond = (
+            and_(CouncilRun.status.in_(ACTIVE), CouncilRun.lease_expires_at < func.now())
+            if grace_for_unleased
+            else _not_leased()
+        )
+        ids = (await db.scalars(select(CouncilRun.id).where(cond))).all()
         if ids:
             await db.execute(
                 update(CouncilRun)
-                .where(CouncilRun.id.in_(ids))
+                .where(CouncilRun.id.in_(ids), CouncilRun.status.in_(ACTIVE))
                 .values(
                     status=RunStatus.failed,
                     error="Interrupted by a server restart.",
                     finished_at=func.now(),
+                    owner_id=None,
+                    lease_expires_at=None,
                 )
             )
             await db.commit()
