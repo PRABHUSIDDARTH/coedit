@@ -69,3 +69,18 @@ async def test_no_ticket_for_deleted_or_blob_files(world: World) -> None:
 
     assert (await world.owner.delete(f"/api/files/{world.file_id}")).status_code == 204
     assert (await world.owner.post(f"/api/files/{world.file_id}/ws-ticket")).status_code == 404
+
+
+async def test_slides_file_gets_a_realtime_ticket_and_viewers_are_read_only(world: World) -> None:
+    ws = f"/api/workspaces/{world.workspace_id}"
+    created = await world.editor.post(f"{ws}/files", json={"name": "Deck", "kind": "slides"})
+    assert created.status_code == 201, created.text
+    deck = created.json()
+    assert deck["kind"] == "slides"
+    url = f"/api/files/{deck['id']}/ws-ticket"
+    assert decode((await world.editor.post(url)).json()["ticket"])["role"] == "editor"
+    assert (await world.viewer.post(url)).json()["read_only"] is True
+    assert (await world.outsider.post(url)).status_code == 404
+    assert (
+        await world.viewer.post(f"{ws}/files", json={"name": "D", "kind": "slides"})
+    ).status_code == 403

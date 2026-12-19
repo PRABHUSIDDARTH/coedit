@@ -6,6 +6,14 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // Next writes an AGENTS.md into the app folder on `dev`; the repo already has one at the root.
   agentRules: false,
+  // pptxgenjs (.pptx export) imports node:fs / node:https for its Node-only paths. Never reached in the browser, so resolve them to nothing there.
+  webpack(config, { isServer, webpack }) {
+    if (!isServer) {
+      config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:(fs|https)$/, (r: { request: string }) => { r.request = r.request.replace(/^node:/, ""); }));
+      config.resolve.fallback = { ...config.resolve.fallback, fs: false, https: false };
+    }
+    return config;
+  },
   // Dev only: Next blocks dev resources (HMR) requested from a host other than localhost, which stalls
   // hydration when the app is opened on 127.0.0.1 (a separate cookie jar, handy for a second user).
   allowedDevOrigins: ["127.0.0.1"],

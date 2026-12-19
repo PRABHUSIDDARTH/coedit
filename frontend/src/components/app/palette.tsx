@@ -10,7 +10,7 @@ import { useCurrentWorkspace } from "@/hooks/use-workspace";
 import { useUi } from "@/stores/ui";
 import { ADMIN_PREVIEW } from "@/lib/admin";
 
-const KIND_LABEL = { doc: "Doc", sheet: "Sheet", blob: "File", canvas: "Canvas" } as const;
+const KIND_LABEL = { doc: "Doc", sheet: "Sheet", slides: "Slides", blob: "File", canvas: "Canvas" } as const;
 
 export function CommandPalette() {
   const router = useRouter();

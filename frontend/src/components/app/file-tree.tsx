@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, File as FileIcon, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, PenTool, Plus, Table2, Upload, FileUp } from "lucide-react";
+import { ChevronRight, File as FileIcon, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, PenTool, Plus, Presentation, Table2, Upload, FileUp } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -16,7 +16,7 @@ import { buildTree, type FolderNode } from "@/lib/tree";
 import { cn } from "@/lib/utils";
 
 export const fileHref = (f: Pick<FileEntry, "id" | "kind">) => `/app/${f.kind === "blob" ? "file" : f.kind}/${f.id}`;
-export const KIND_ICON: Record<FileKind, React.ElementType> = { doc: FileText, sheet: Table2, blob: FileIcon, canvas: PenTool };
+export const KIND_ICON: Record<FileKind, React.ElementType> = { doc: FileText, sheet: Table2, slides: Presentation, blob: FileIcon, canvas: PenTool };
 
 type Dialog =
   | { type: "name"; title: string; label: string; initial?: string; confirm: string; submit: (name: string) => void }
@@ -40,7 +40,7 @@ export function useFileActions(workspaceId: string, tree: Tree | undefined, onNa
 
   const actions = {
     editable,
-    newFile: (kind: "doc" | "sheet" | "canvas", folderId: string | null) => setDialog({
+    newFile: (kind: "doc" | "sheet" | "slides" | "canvas", folderId: string | null) => setDialog({
       type: "name", title: `New ${kind}`, label: "Name", initial: `Untitled ${kind}`, confirm: "Create",
       submit: (name) => { done(); createFile.mutate({ name, kind, folder_id: folderId }, { onSuccess: (f) => go(fileHref(f)), onError: (e) => toast.error(message(e)) }); },
     }),
@@ -67,7 +67,7 @@ export function useFileActions(workspaceId: string, tree: Tree | undefined, onNa
         const file = e.target.files?.[0]; e.target.value = "";
         if (file) upload.mutate({ file, folderId: target.current }, { onSuccess: (f) => { toast.success(`Uploaded ${f.name}`); go(fileHref(f)); }, onError: (err) => toast.error(message(err)) });
       }} />
-      <input ref={importInput} type="file" hidden accept={IMPORT_ACCEPT} aria-label="Import a Markdown or CSV file" onChange={async (e) => {
+      <input ref={importInput} type="file" hidden accept={IMPORT_ACCEPT} aria-label="Import a Markdown, CSV or PowerPoint file" onChange={async (e) => {
         const file = e.target.files?.[0]; e.target.value = "";
         if (!file) return;
         try {
@@ -94,6 +94,7 @@ export function NewMenu({ actions, folderId = null, trigger }: { actions: Action
       <DropdownMenuContent align="start" className="w-48">
         <DropdownMenuItem onSelect={() => actions.newFile("doc", folderId)}><FileText /> New doc</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => actions.newFile("sheet", folderId)}><Table2 /> New sheet</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => actions.newFile("slides", folderId)}><Presentation /> New slides</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => actions.newFile("canvas", folderId)}><PenTool /> New canvas</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => actions.newFolder(folderId)}><FolderPlus /> New folder</DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -154,6 +155,7 @@ export function FileTree({ tree, actions, onNavigate }: { tree: Tree; actions: A
           <ItemMenu label={`Actions for ${n.name}`}>
             <DropdownMenuItem onSelect={() => actions.newFile("doc", n.id)}>New doc here</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => actions.newFile("sheet", n.id)}>New sheet here</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => actions.newFile("slides", n.id)}>New slides here</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => actions.newFile("canvas", n.id)}>New canvas here</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => actions.newFolder(n.id)}>New folder here</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => actions.pickUpload(n.id)}>Upload here</DropdownMenuItem>
