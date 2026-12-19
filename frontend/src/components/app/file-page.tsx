@@ -32,7 +32,7 @@ export function FilePage({ kind }: { kind: FileKind }) {
   const common = { file: file as FileEntry };
   if (kind === "doc") return <div className="h-full"><DocEditor key={file.id} {...common} /></div>;
   if (kind === "sheet") return <div className="h-full"><SheetEditor key={file.id} {...common} /></div>;
-  if (kind === "slides") return <div className="h-full"><SlidesEditor key={file.id} {...common} /></div>;
+  if (kind === "slides") return <div className="h-full"><SlidesEditor key={file.id} {...common} workspaceId={workspace.id} /></div>;
   if (kind === "canvas") return <div className="h-full"><CanvasEditor key={file.id} {...common} workspaceId={workspace.id} role={role} /></div>;
   return <BlobView key={file.id} {...common} workspaceId={workspace.id} role={role as Tree["role"]} />;
 }
