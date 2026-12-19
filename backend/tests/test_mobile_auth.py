@@ -132,3 +132,31 @@ async def test_a_cookie_token_is_not_an_access_token_and_back(client: AsyncClien
         tokens = await _login(phone, email)
         phone.cookies.set("coedit_session", tokens["access_token"])
         assert (await phone.get("/api/auth/me")).status_code == 401
+
+
+async def test_web_session_turns_an_access_token_into_a_cookie(client: AsyncClient) -> None:
+    email = unique_email()
+    user = await register(client, email)
+    async with new_client() as phone:
+        tokens = await _login(phone, email)
+        assert (await phone.get("/api/auth/me")).status_code == 401  # no cookie yet
+        resp = await phone.post("/api/auth/mobile/web-session", headers=_bearer(tokens))
+        assert resp.status_code == 200 and resp.json()["id"] == user["id"]
+        assert "httponly" in resp.headers["set-cookie"].lower()
+        assert (await phone.get("/api/auth/me")).json()["id"] == user["id"]
+
+
+async def test_web_session_needs_a_bearer_token_not_just_a_cookie(client: AsyncClient) -> None:
+    await register(client)  # the client now holds a valid cookie
+    resp = await client.post("/api/auth/mobile/web-session", headers=CSRF)
+    assert resp.status_code == 401
+
+
+async def test_web_session_refused_after_the_device_is_revoked(client: AsyncClient) -> None:
+    email = unique_email()
+    await register(client, email)
+    async with new_client() as phone:
+        tokens = await _login(phone, email)
+        await phone.post("/api/auth/mobile/logout", headers=_bearer(tokens))
+        resp = await phone.post("/api/auth/mobile/web-session", headers=_bearer(tokens))
+        assert resp.status_code == 401

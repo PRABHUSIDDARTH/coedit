@@ -9,14 +9,14 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.deps import CurrentUser, DbSession
 from app.models import DeviceSession, User
 from app.ratelimit import enforce
-from app.routers.auth import LoginIn, UserOut
+from app.routers.auth import LoginIn, UserOut, _set_session_cookie
 from app.security import (
     REFRESH_TTL,
     create_access_token,
@@ -144,6 +144,21 @@ def _current_device_id(authorization: str | None) -> uuid.UUID | None:
         ids = read_access_token(authorization[7:].strip())
         return ids[1] if ids else None
     return None
+
+
+@router.post("/web-session", response_model=UserOut)
+async def web_session(
+    user: CurrentUser,
+    response: Response,
+    authorization: Annotated[str | None, Header()] = None,
+) -> User:
+    """Trade a live access token for the normal web cookie, so the app's web view is signed in for
+    as long as the device session lives (60 days) rather than the cookie's own lifetime. Only a
+    bearer token qualifies: a cookie alone cannot ask for a fresh cookie here."""
+    if _current_device_id(authorization) is None:
+        raise _unauthenticated()
+    _set_session_cookie(response, user)
+    return user
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

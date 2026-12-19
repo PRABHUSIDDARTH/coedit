@@ -68,6 +68,7 @@ EXEMPT = {
     # Covered by tests/test_mobile_auth.py.
     ("POST", "/api/auth/mobile/login"),
     ("POST", "/api/auth/mobile/refresh"),
+    ("POST", "/api/auth/mobile/web-session"),
     ("POST", "/api/auth/mobile/logout"),
     ("DELETE", "/api/auth/mobile/devices/{device_id}"),
     ("POST", "/api/workspaces"),  # creates a new workspace owned by the caller

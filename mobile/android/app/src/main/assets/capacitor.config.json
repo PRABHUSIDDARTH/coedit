@@ -1,0 +1,21 @@
+{
+	"appId": "app.coedit.mobile",
+	"appName": "Coedit",
+	"webDir": "www",
+	"ios": {
+		"contentInset": "never",
+		"backgroundColor": "#ffffff"
+	},
+	"android": {
+		"allowMixedContent": false
+	},
+	"plugins": {
+		"SplashScreen": {
+			"launchAutoHide": true,
+			"launchShowDuration": 800
+		},
+		"Keyboard": {
+			"resize": "body"
+		}
+	}
+}
