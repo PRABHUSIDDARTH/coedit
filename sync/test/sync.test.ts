@@ -42,10 +42,12 @@ async function startServer(limits: Partial<SyncOptions> = {}): Promise<Server> {
 const serverDoc = (fileId: string) => server.hocuspocus.documents.get(fileId);
 
 async function storedText(fileId: string): Promise<string | null> {
-  const { rows } = await pool.query("select state from doc_states where file_id = $1", [fileId]);
-  if (rows.length === 0) return null;
+  const snap = await pool.query("select state from doc_states where file_id = $1", [fileId]);
+  const log = await pool.query("select update from doc_updates where file_id = $1 order by id", [fileId]);
+  if (snap.rows.length === 0 && log.rows.length === 0) return null;
   const doc = new Y.Doc();
-  Y.applyUpdate(doc, rows[0].state);
+  if (snap.rows[0]) Y.applyUpdate(doc, snap.rows[0].state);
+  for (const row of log.rows) Y.applyUpdate(doc, row.update);
   return doc.getText("t").toString();
 }
 
@@ -318,4 +320,69 @@ test("MEMBERSHIP_CHECK is on by default in optionsFromEnv", () => {
   assert.equal(optionsFromEnv(base).revalidateMs, 30_000);
   assert.equal(optionsFromEnv({ ...base, MEMBERSHIP_CHECK: "0" }).checkMembership, false);
   assert.equal(optionsFromEnv({ ...base, REVALIDATE_SECONDS: "0" }).revalidateMs, 0);
+});
+
+
+const counts = async (fileId: string) => {
+  const snap = await pool.query("select length(state) as n from doc_states where file_id = $1", [fileId]);
+  const log = await pool.query("select count(*)::int as rows from doc_updates where file_id = $1", [fileId]);
+  return { snapshotBytes: snap.rows[0]?.n ?? null, rows: log.rows[0].rows as number };
+};
+
+test("edits are appended to the log; the snapshot is rewritten only when the log has grown", async () => {
+  const big = await startServer({ compaction: { minBytes: 2000, maxRows: 1000 } });
+  try {
+    const fileId = await seedFile(pool);
+    const writer = await connected(big, fileId, "editor");
+    writer.doc.getText("t").insert(0, "x".repeat(10)); // first store: no snapshot yet, so one is written
+    await waitFor(async () => (await counts(fileId)).snapshotBytes !== null, "first snapshot");
+    const first = (await counts(fileId)).snapshotBytes;
+    for (let i = 0; i < 5; i++) {
+      writer.doc.getText("t").insert(0, "a");
+      await sleep(120); // a store per edit
+    }
+    await waitFor(async () => (await counts(fileId)).rows >= 3, "appended rows");
+    assert.equal((await counts(fileId)).snapshotBytes, first, "small edits leave the snapshot alone");
+    writer.doc.getText("t").insert(0, "y".repeat(3000)); // past minBytes: compaction
+    await waitFor(async () => (await counts(fileId)).rows === 0, "compaction");
+    assert.ok(((await counts(fileId)).snapshotBytes ?? 0) > 3000);
+    assert.equal((await storedText(fileId))?.length, 3015);
+  } finally {
+    await big.destroy();
+  }
+});
+
+test("a document is rebuilt from its snapshot plus the log after a restart, and a legacy snapshot-only file loads", async () => {
+  const fileId = await seedFile(pool);
+  const writer = await connected(server, fileId, "editor");
+  writer.doc.getText("t").insert(0, "base");
+  await waitFor(async () => (await storedText(fileId)) === "base", "first store");
+  writer.doc.getText("t").insert(4, "+log");
+  await waitFor(async () => (await counts(fileId)).rows >= 1 || (await storedText(fileId)) === "base+log", "log row");
+  await waitFor(async () => (await storedText(fileId)) === "base+log", "edit stored");
+  closeClients();
+  await server.destroy();
+  server = await startServer();
+  const reader = await connected(server, fileId, "viewer");
+  assert.equal(reader.doc.getText("t").toString(), "base+log");
+
+  // a file written before the log existed: snapshot only, no rows
+  const legacy = await seedFile(pool);
+  const old = new Y.Doc();
+  old.getText("t").insert(0, "from before");
+  await pool.query("insert into doc_states (file_id, state) values ($1, $2)", [legacy, Buffer.from(Y.encodeStateAsUpdate(old))]);
+  const r2 = await connected(server, legacy, "viewer");
+  assert.equal(r2.doc.getText("t").toString(), "from before");
+});
+
+test("closing the last connection folds the log into the snapshot", async () => {
+  const fileId = await seedFile(pool);
+  const writer = await connected(server, fileId, "editor");
+  writer.doc.getText("t").insert(0, "one");
+  await waitFor(async () => (await storedText(fileId)) === "one", "first store");
+  writer.doc.getText("t").insert(3, "two");
+  await waitFor(async () => (await storedText(fileId)) === "onetwo", "second store");
+  closeClients();
+  await waitFor(async () => (await counts(fileId)).rows === 0, "compaction on close");
+  assert.equal(await storedText(fileId), "onetwo");
 });

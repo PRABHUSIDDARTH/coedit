@@ -31,8 +31,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const peers = usePeers(session.provider);
   const cells = useMemo(() => session.doc.getMap<string>("cells"), [session]);
   const typeMap = useMemo(() => session.doc.getMap<string>("columnTypes"), [session]);
+  // No destroy(): React's dev double-mount would leave a destroyed manager that tracks nothing (Undo stayed disabled). It listens only to this doc's maps, which go away with the session.
   const history = useMemo(() => createSheetHistory(cells, typeMap), [cells, typeMap]);
-  useEffect(() => () => history.destroy(), [history]);
   const engine = useMemo(() => new SheetEngine(), []); // no destroy: React's dev double-mount would break it
 
   // Keep the engine and the grid in step with the shared map; `version` re-renders on every change.

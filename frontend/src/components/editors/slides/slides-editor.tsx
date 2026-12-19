@@ -2,10 +2,10 @@
 
 import { toast } from "sonner";
 import { exportPptx } from "@/lib/pptx";
-import { Bold, Download, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMe } from "@/api/auth";
-import type { FileEntry } from "@/api/workspaces";
+import { downloadUrl, useUpload, type FileEntry } from "@/api/workspaces";
 import { ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { usePageMeta } from "@/hooks/use-page-meta";
@@ -18,6 +18,11 @@ import {
   addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, loadDeck, moveSlide, slideIds, readDeck, restack,
   setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
+
+// Bigger grab handles on touch screens.
+const HANDLE = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches ? 28 : 14;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 import { cn } from "@/lib/utils";
 import { Present } from "./present";
 import { ElementView, SlideView } from "./slide-view";
@@ -25,7 +30,9 @@ import { ElementView, SlideView } from "./slide-view";
 type Handle = "nw" | "ne" | "sw" | "se";
 type Gesture = { kind: "move" | Handle; id: string; startX: number; startY: number; orig: SlideElement };
 
-function Surface({ session, file, synced, status }: { session: CollabSession; file: FileEntry; synced: boolean; status: string }) {
+function Surface({ session, file, synced, status, workspaceId }: { session: CollabSession; file: FileEntry; synced: boolean; status: string; workspaceId: string }) {
+  const upload = useUpload(workspaceId);
+  const imageInput = useRef<HTMLInputElement>(null);
   const me = useMe().data!;
   const peers = usePeers(session.provider);
   const doc = session.doc;
@@ -65,16 +72,20 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const [presenting, setPresenting] = useState(false);
   const [gesture, setGesture] = useState<{ g: Gesture; rect: { x: number; y: number; w: number; h: number } } | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
-  const stageBox = useRef<HTMLDivElement>(null);
+  const [stageBox, setStageBox] = useState<HTMLDivElement | null>(null); // state, not a ref: the box only exists once the first slide does
   const [stageW, setStageW] = useState(800);
   const slide = deck[index];
   const sel = slide?.elements.find((e) => e.id === selected) ?? null;
 
   useEffect(() => {
-    const el = stageBox.current; if (!el) return;
-    const ro = new ResizeObserver(() => setStageW(Math.max(240, Math.min(el.clientWidth - 32, (el.clientHeight - 32) * (SLIDE_W / SLIDE_H)))));
+    const el = stageBox; if (!el) return;
+    // Stacked (narrow) layout: the stage is as tall as it needs to be, so only the width limits it. Side by side: fit the box.
+    const ro = new ResizeObserver(() => {
+      const fitWidth = el.clientWidth - 32;
+      setStageW(Math.max(160, window.matchMedia("(min-width: 768px)").matches ? Math.min(fitWidth, (el.clientHeight - 32) * (SLIDE_W / SLIDE_H)) : fitWidth));
+    });
     ro.observe(el); return () => ro.disconnect();
-  }, []);
+  }, [stageBox]);
   usePageMeta({ title: file.name, kind: "slides", peers: [{ id: me.id, name: me.display_name, seat: seatForUser(me.id) }, ...peers] });
 
   const scale = stageW / SLIDE_W;
@@ -84,6 +95,21 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     if (!slide || readOnly) return;
     const id = addElement(doc, slide.id, type);
     if (id) { setSelected(id); if (type === "text") setEditing(id); }
+  };
+
+  const imageUrl = useCallback((blobId: string) => downloadUrl(blobId, 1), []);
+  const addImage = async (picked: File) => {
+    if (!slide || readOnly) return;
+    if (!IMAGE_TYPES.includes(picked.type)) { toast.error("Use a PNG, JPEG, GIF or WebP image."); return; }
+    if (picked.size > MAX_IMAGE_BYTES) { toast.error("That image is larger than 5 MB."); return; }
+    try {
+      const bitmap = await createImageBitmap(picked);
+      const w = Math.min(640, bitmap.width), h = Math.round(w * (bitmap.height / bitmap.width));
+      bitmap.close();
+      const stored = await upload.mutateAsync({ file: picked, folderId: null });
+      const id = addElement(doc, slide.id, "image", { blobId: stored.id, w, h: Math.min(h, SLIDE_H), x: Math.round((SLIDE_W - w) / 2), y: Math.max(0, Math.round((SLIDE_H - h) / 2)) });
+      if (id) setSelected(id);
+    } catch (err) { toast.error(err instanceof Error ? err.message : "Could not add that image."); }
   };
 
   // Drag and resize happen on a local copy; one write on release keeps it a single undo step.
@@ -133,95 +159,12 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     <Button type="button" variant="ghost" size="sm" aria-label={label} title={label} disabled={disabled || readOnly} onClick={onClick}><Icon className="size-4" /></Button>
   );
 
-  return (
-    <div className="flex h-full min-h-0 flex-col" onKeyDown={onKey} tabIndex={-1}>
-      <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label="Slide tools">
-        {tool("Undo", Undo2, () => history.undo(), history.undoStack.length === 0)}
-        {tool("Redo", Redo2, () => history.redo(), history.redoStack.length === 0)}
-        <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-        {tool("Add text box", Type, () => add("text"))}
-        {tool("Add rectangle", Square, () => add("rect"))}
-        {tool("Add ellipse", Circle, () => add("ellipse"))}
-        {tool("Add line", Minus, () => add("line"))}
-        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name).then((b) => downloadBlob(b, withExtension(file.name, ".pptx"))).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
-        <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
-        <Button type="button" size="sm" onClick={() => setPresenting(true)}><Play className="size-4" /> Present</Button>
-      </div>
-
-      <div className="flex min-h-0 flex-1">
-        <nav aria-label="Slides" className="w-40 shrink-0 overflow-y-auto border-r border-border p-2 sm:w-48">
-          <ol className="space-y-2">
-            {deck.map((s, i) => (
-              <li key={s.id} draggable={!readOnly} onDragStart={() => setDragFrom(i)} onDragOver={(e) => { if (dragFrom !== null) e.preventDefault(); }}
-                onDrop={() => { if (dragFrom !== null) moveSlide(doc, dragFrom, i); setDragFrom(null); setIndex(i); }}>
-                <button type="button" onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} aria-current={i === index}
-                  className={cn("flex w-full items-start gap-1.5 rounded-md p-1 text-left", i === index ? "bg-raised ring-2 ring-ring/60" : "hover:bg-raised/60")}>
-                  <span className="w-4 shrink-0 pt-1 text-right text-[11px] text-ink-3">{i + 1}</span>
-                  <span className="pointer-events-none block overflow-hidden rounded border border-border"><SlideView slide={s} scale={0.11} /></span>
-                </button>
-              </li>
-            ))}
-          </ol>
-          {!readOnly && (
-            <div className="mt-3 flex gap-1">
-              <Button type="button" variant="outline" size="sm" aria-label="New slide" onClick={() => { const id = addSlide(doc, index); if (id) setIndex(index + 1); }}><Plus className="size-4" /></Button>
-              <Button type="button" variant="outline" size="sm" aria-label="Duplicate slide" onClick={() => { if (duplicateSlide(doc, slide.id)) setIndex(index + 1); }}><Copy className="size-4" /></Button>
-              <Button type="button" variant="outline" size="sm" aria-label="Delete slide" disabled={deck.length <= 1} onClick={() => deleteSlide(doc, slide.id)}><Trash2 className="size-4" /></Button>
-            </div>
-          )}
-        </nav>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div ref={stageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={() => { setSelected(null); setEditing(null); }}>
-            <div className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => setGesture(null)}>
-              <SlideView slide={{ ...slide, elements: [] }} scale={scale}>
-                {slide.elements.map((raw) => {
-                  const e = shown(raw); const isSel = e.id === selected; const isEditing = e.id === editing;
-                  return (
-                    <div key={e.id}>
-                      {isEditing ? (
-                        <textarea autoFocus aria-label="Edit text" defaultValue={e.text}
-                          onBlur={(ev) => { setElementText(doc, slide.id, e.id, ev.target.value); setEditing(null); }}
-                          onKeyDown={(ev) => { if (ev.key === "Escape") (ev.target as HTMLTextAreaElement).blur(); }}
-                          onPointerDown={(ev) => ev.stopPropagation()}
-                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: Math.max(e.h, 40), fontSize: e.fontSize, fontWeight: e.bold ? 700 : 400, fontStyle: e.italic ? "italic" : "normal", textAlign: e.align, color: e.color, lineHeight: 1.2, fontFamily: "Arial, Helvetica, sans-serif", background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", resize: "none" }} />
-                      ) : (
-                        <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (!readOnly && e.type === "text") setEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move" }}>
-                          <ElementView e={e} />
-                          {/* A wider hit area so thin lines can be picked up. */}
-                          <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
-                        </div>
-                      )}
-                      {isSel && !isEditing && !readOnly && (
-                        <>
-                          <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, outline: "2px solid #3b82f6", pointerEvents: "none" }} />
-                          {(["nw", "ne", "sw", "se"] as Handle[]).map((h) => (
-                            <div key={h} role="presentation" data-handle={h} onPointerDown={(ev) => begin(ev, raw, h)}
-                              style={{ position: "absolute", width: 14 / scale, height: 14 / scale, background: "#fff", border: `${2 / scale}px solid #3b82f6`, left: (h.includes("w") ? e.x : e.x + e.w) - 7 / scale, top: (h.includes("n") ? e.y : e.y + e.h) - 7 / scale, cursor: `${h}-resize` }} />
-                          ))}
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-              </SlideView>
-            </div>
-          </div>
-
-          <div className="border-t border-border p-2">
-            <label className="sr-only" htmlFor="notes">Speaker notes</label>
-            <textarea id="notes" key={slide.id} rows={2} readOnly={readOnly} placeholder="Speaker notes" defaultValue={slide.notes}
-              onBlur={(e) => setNotes(doc, slide.id, e.target.value)}
-              className="w-full resize-none rounded-md border border-border bg-panel px-2 py-1 text-sm" />
-          </div>
-        </div>
-
-        <aside aria-label="Properties" className="hidden w-56 shrink-0 space-y-3 overflow-y-auto border-l border-border p-3 text-sm lg:block">
+  const inspector = (<>
           {sel ? (
             <>
               <div className="font-medium capitalize">{sel.type}</div>
-              {sel.type !== "line" && <Color label="Fill" value={sel.fill || "#ffffff"} disabled={readOnly} onChange={(v) => patch({ fill: v })} onClear={sel.type === "text" ? () => patch({ fill: "" }) : undefined} />}
-              <Color label={sel.type === "line" ? "Line colour" : "Outline"} value={sel.stroke || "#0f172a"} disabled={readOnly} onChange={(v) => patch({ stroke: v })} onClear={sel.type === "line" ? undefined : () => patch({ stroke: "" })} />
+              {sel.type !== "line" && sel.type !== "image" && <Color label="Fill" value={sel.fill || "#ffffff"} disabled={readOnly} onChange={(v) => patch({ fill: v })} onClear={sel.type === "text" ? () => patch({ fill: "" }) : undefined} />}
+              {sel.type !== "image" && <Color label={sel.type === "line" ? "Line colour" : "Outline"} value={sel.stroke || "#0f172a"} disabled={readOnly} onChange={(v) => patch({ stroke: v })} onClear={sel.type === "line" ? undefined : () => patch({ stroke: "" })} />}
               {sel.type === "text" && (
                 <>
                   <Color label="Text colour" value={sel.color} disabled={readOnly} onChange={(v) => patch({ color: v })} />
@@ -248,11 +191,115 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
           ) : (
             <Color label="Slide background" value={slide.bg} disabled={readOnly} onChange={(v) => setSlideBg(doc, slide.id, v)} />
           )}
-        </aside>
+        </>);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col" onKeyDown={onKey} tabIndex={-1}>
+      <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label="Slide tools">
+        {tool("Undo", Undo2, () => history.undo(), history.undoStack.length === 0)}
+        {tool("Redo", Redo2, () => history.redo(), history.redoStack.length === 0)}
+        <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+        {tool("Add text box", Type, () => add("text"))}
+        {tool("Add rectangle", Square, () => add("rect"))}
+        {tool("Add ellipse", Circle, () => add("ellipse"))}
+        {tool("Add line", Minus, () => add("line"))}
+        {<Button type="button" variant="ghost" size="sm" aria-label="Add image" title="Add image" disabled={readOnly || upload.isPending} onClick={() => imageInput.current?.click()}><ImageIcon className="size-4" /></Button>}
+        <input ref={imageInput} type="file" hidden accept={IMAGE_TYPES.join(",")} aria-label="Choose an image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addImage(f); }} />
+        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData).then((b) => downloadBlob(b, withExtension(file.name, ".pptx"))).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
+        <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
+        <Button type="button" size="sm" onClick={() => setPresenting(true)}><Play className="size-4" /> Present</Button>
       </div>
-      {presenting && <Present slides={deck} start={index} onExit={() => setPresenting(false)} />}
+
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <nav aria-label="Slides" className="shrink-0 overflow-x-auto border-b border-border p-2 md:w-48 md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r">
+          <ol className="flex gap-2 md:block md:space-y-2">
+            {deck.map((s, i) => (
+              <li key={s.id} className="shrink-0 md:shrink" draggable={!readOnly} onDragStart={() => setDragFrom(i)} onDragOver={(e) => { if (dragFrom !== null) e.preventDefault(); }}
+                onDrop={() => { if (dragFrom !== null) moveSlide(doc, dragFrom, i); setDragFrom(null); setIndex(i); }}>
+                <button type="button" onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} aria-current={i === index}
+                  className={cn("flex w-full items-start gap-1.5 rounded-md p-1 text-left", i === index ? "bg-raised ring-2 ring-ring/60" : "hover:bg-raised/60")}>
+                  <span className="w-4 shrink-0 pt-1 text-right text-[11px] text-ink-3">{i + 1}</span>
+                  <span className="pointer-events-none block overflow-hidden rounded border border-border"><SlideView slide={s} scale={0.11} imageUrl={imageUrl} /></span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {!readOnly && (
+            <div className="mt-2 flex gap-1 md:mt-3">
+              <Button type="button" variant="outline" size="sm" aria-label="New slide" onClick={() => { const id = addSlide(doc, index); if (id) setIndex(index + 1); }}><Plus className="size-4" /></Button>
+              <Button type="button" variant="outline" size="sm" aria-label="Duplicate slide" onClick={() => { if (duplicateSlide(doc, slide.id)) setIndex(index + 1); }}><Copy className="size-4" /></Button>
+              <Button type="button" variant="outline" size="sm" aria-label="Delete slide" disabled={deck.length <= 1} onClick={() => deleteSlide(doc, slide.id)}><Trash2 className="size-4" /></Button>
+            </div>
+          )}
+        </nav>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={() => { setSelected(null); setEditing(null); }}>
+            <div className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => setGesture(null)}>
+              <SlideView slide={{ ...slide, elements: [] }} scale={scale} imageUrl={imageUrl}>
+                {slide.elements.map((raw) => {
+                  const e = shown(raw); const isSel = e.id === selected; const isEditing = e.id === editing;
+                  return (
+                    <div key={e.id}>
+                      {isEditing ? (
+                        <textarea autoFocus aria-label="Edit text" defaultValue={e.text}
+                          onBlur={(ev) => { setElementText(doc, slide.id, e.id, ev.target.value); setEditing(null); }}
+                          onKeyDown={(ev) => { if (ev.key === "Escape") (ev.target as HTMLTextAreaElement).blur(); }}
+                          onPointerDown={(ev) => ev.stopPropagation()}
+                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: Math.max(e.h, 40), fontSize: e.fontSize, fontWeight: e.bold ? 700 : 400, fontStyle: e.italic ? "italic" : "normal", textAlign: e.align, color: e.color, lineHeight: 1.2, fontFamily: "Arial, Helvetica, sans-serif", background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", resize: "none" }} />
+                      ) : (
+                        <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (!readOnly && e.type === "text") setEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
+                          <ElementView e={e} imageUrl={imageUrl} />
+                          {/* A wider hit area so thin lines can be picked up. */}
+                          <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
+                        </div>
+                      )}
+                      {isSel && !isEditing && !readOnly && (
+                        <>
+                          <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, outline: "2px solid #3b82f6", pointerEvents: "none" }} />
+                          {(["nw", "ne", "sw", "se"] as Handle[]).map((h) => (
+                            <div key={h} role="presentation" data-handle={h} onPointerDown={(ev) => begin(ev, raw, h)}
+                              style={{ position: "absolute", touchAction: "none", width: HANDLE / scale, height: HANDLE / scale, background: "#fff", border: `${2 / scale}px solid #3b82f6`, left: (h.includes("w") ? e.x : e.x + e.w) - HANDLE / 2 / scale, top: (h.includes("n") ? e.y : e.y + e.h) - HANDLE / 2 / scale, cursor: `${h}-resize` }} />
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </SlideView>
+            </div>
+          </div>
+
+          <div className="border-t border-border p-2">
+            <label className="sr-only" htmlFor="notes">Speaker notes</label>
+            <textarea id="notes" key={slide.id} rows={2} readOnly={readOnly} placeholder="Speaker notes" defaultValue={slide.notes}
+              onBlur={(e) => setNotes(doc, slide.id, e.target.value)}
+              className="w-full resize-none rounded-md border border-border bg-panel px-2 py-1 text-sm" />
+          </div>
+          <details className="border-t border-border p-2 text-sm lg:hidden">
+            <summary className="cursor-pointer py-1 text-xs font-medium text-ink-2">{sel ? `Edit ${sel.type}` : "Slide background"}</summary>
+            <div className="space-y-3 pt-2">{inspector}</div>
+          </details>
+        </div>
+
+        <aside aria-label="Properties" className="hidden w-56 shrink-0 space-y-3 overflow-y-auto border-l border-border p-3 text-sm lg:block">{inspector}</aside>
+      </div>
+      {presenting && <Present slides={deck} start={index} onExit={() => setPresenting(false)} imageUrl={imageUrl} />}
     </div>
   );
+}
+
+/** A stored slide image as a data URL, for embedding in an exported .pptx. */
+async function fetchImageData(blobId: string): Promise<string | null> {
+  try {
+    const res = await fetch(downloadUrl(blobId, 1), { credentials: "same-origin" });
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const kind = bytes[0] === 0x89 ? "png" : bytes[0] === 0xff ? "jpeg" : bytes[0] === 0x47 ? "gif" : bytes[0] === 0x52 ? "webp" : null;
+    if (!kind) return null;
+    let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return `data:image/${kind};base64,${btoa(bin)}`;
+  } catch { return null; }
 }
 
 function Color({ label, value, onChange, onClear, disabled }: { label: string; value: string; onChange: (v: string) => void; onClear?: () => void; disabled?: boolean }) {
@@ -266,10 +313,10 @@ function Color({ label, value, onChange, onClear, disabled }: { label: string; v
   );
 }
 
-export default function SlidesEditor({ file }: { file: FileEntry }) {
+export default function SlidesEditor({ file, workspaceId }: { file: FileEntry; workspaceId: string }) {
   const collab = useCollab(file.id);
   usePageMeta(collab.session ? undefined : { title: file.name, kind: "slides", peers: [] });
   if (collab.error) return <ErrorState title="This deck didn't open" error={new Error(collab.error)} onRetry={() => location.reload()} />;
   if (!collab.session) return <div className="animate-pulse p-4" aria-busy="true" aria-label="Opening deck"><div className="h-8 rounded bg-raised" /><div className="mt-3 h-80 rounded bg-raised/60" /></div>;
-  return <Surface key={collab.session.fileId} session={collab.session} file={file} synced={collab.synced} status={collab.status} />;
+  return <Surface key={collab.session.fileId} session={collab.session} file={file} synced={collab.synced} status={collab.status} workspaceId={workspaceId} />;
 }
