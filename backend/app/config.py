@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     app_secret: str = Field(min_length=32)
     ws_ticket_secret: str = Field(min_length=32)
     key_encryption_key: str = Field(min_length=40)  # base64 of 32 bytes
+    # Master keys retired by a rotation, comma-separated base64. They only unwrap; new keys are
+    # always wrapped under KEY_ENCRYPTION_KEY. Drop one after `python -m app.keyvault_cli rewrap`.
+    key_encryption_key_previous: str = ""
     web_origin: str = "http://localhost:5173"
     # "production" (fixed in deploy/prod): Fix mistakes sends text to a provider only with a
     # stored record of the user's consent to the current notice (council/consent.py).

@@ -34,6 +34,7 @@ from app.routers.council import (
     get_seat_factory,
 )
 from app.routers.workspaces import WorkspaceOut, workspace_out
+from app.services import keyvault
 
 router = APIRouter(prefix="/api", tags=["rag"])
 log = logging.getLogger(__name__)
@@ -146,6 +147,9 @@ async def _adapter(
     chosen = _choose(keys, body.provider)
     if chosen:
         provider, demo = chosen
+        if not demo:
+            await keyvault.mark_used(db, user.id, [provider])
+            await db.commit()
         return provider.value, factory(keys)[provider], demo
     raise HTTPException(
         status.HTTP_409_CONFLICT,
