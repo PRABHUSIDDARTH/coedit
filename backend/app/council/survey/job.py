@@ -6,12 +6,14 @@ count against the council's token and cost caps. Revision and contracts are coun
 synthesis seat: they are budgeted, recorded as steps and retried once.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 
 import httpx
 from sqlalchemy import delete, func, select, update
@@ -20,7 +22,8 @@ from sqlalchemy.dialects.postgresql import insert
 from app.config import get_settings
 from app.council import pipeline, prompts
 from app.council.adapters.base import LLMAdapter
-from app.council.survey import aggregate, outputs, personas, runner
+from app.council.prices import Price, UnknownModelPrice
+from app.council.survey import aggregate, outputs, personas, runner, seat_runner
 from app.db import SessionLocal
 from app.models import (
     CouncilRun,
@@ -225,9 +228,94 @@ async def _rows(run_id: uuid.UUID) -> list[dict]:
         ]
 
 
-async def _ask_respondents(
-    run: CouncilRun, survey: SurveyRun, transport: httpx.AsyncBaseTransport | None
+def _charger(run_id: uuid.UUID, price: Price, cap: Decimal) -> Callable:
+    """Counts a seat survey's spend after every call; False once the cap is reached."""
+    spent = {"lock": asyncio.Lock()}
+
+    async def charge(tokens_in: int, tokens_out: int) -> bool:
+        cost = price.cost(tokens_in, tokens_out)
+        async with spent["lock"], SessionLocal() as db:
+            total = await db.scalar(
+                update(SurveyRun)
+                .where(SurveyRun.run_id == run_id)
+                .values(
+                    respondent_cost_usd=SurveyRun.respondent_cost_usd + cost,
+                    respondent_tokens=SurveyRun.respondent_tokens + tokens_in + tokens_out,
+                )
+                .returning(SurveyRun.respondent_cost_usd)
+            )
+            await db.commit()
+        return total is not None and total < cap
+
+    return charge
+
+
+async def _ask_seat_respondents(
+    run: CouncilRun, survey: SurveyRun, adapters: dict[str, LLMAdapter]
 ) -> bool:
+    """Respondents answered in batches by the user's own seat. The survey has its own spend cap
+    (respondent_cost_cap_usd), separate from the run's."""
+    adapter = adapters.get(survey.respondent_seat or "")
+    if adapter is None:
+        await pipeline._set_status(
+            run.id,
+            RunStatus.failed,
+            "The respondent seat is not available. Send its key again and resume the run.",
+        )
+        return False
+    try:
+        price = pipeline.seat_price(adapter)
+    except UnknownModelPrice as exc:
+        await pipeline._set_status(
+            run.id,
+            RunStatus.failed,
+            f"No price is configured for model '{exc.model}', so the survey cap cannot be "
+            "enforced. Add it to COUNCIL_PRICES and try again.",
+        )
+        return False
+    async with SessionLocal() as db:
+        done = set(
+            await db.scalars(
+                select(SurveyAnswer.persona_index).where(SurveyAnswer.run_id == run.id)
+            )
+        )
+        fresh = await db.get_one(SurveyRun, run.id)
+    cap = fresh.respondent_cost_cap_usd or Decimal(0)
+    if fresh.respondent_cost_usd >= cap:
+        await pipeline._set_status(
+            run.id, RunStatus.failed, "The survey spend cap was reached. Raise it and resume."
+        )
+        return False
+    people = personas.generate(
+        survey.n, seed=survey.seed, config=survey.weights, limit=seat_runner.MAX_N_SEAT
+    )
+    try:
+        await seat_runner.run_seat_survey(
+            run.brief,
+            people,
+            adapter,
+            batch_size=survey.batch_size or seat_runner.DEFAULT_BATCH,
+            concurrency=min(survey.concurrency, seat_runner.MAX_CONCURRENCY),
+            store=_store(run.id),
+            charge=_charger(run.id, price, cap),
+            timeout=pipeline.seat_timeout(adapter) + pipeline.TIMEOUT_MARGIN_SECONDS,
+            done=done,
+        )
+    except seat_runner.SurveyStopped as exc:
+        logger.warning("survey run %s stopped: respondent seat", run.id)
+        await pipeline._set_status(run.id, RunStatus.failed, str(exc))
+        return False
+    return True
+
+
+async def _ask_respondents(
+    run: CouncilRun,
+    survey: SurveyRun,
+    transport: httpx.AsyncBaseTransport | None,
+    adapters: dict[str, LLMAdapter] | None = None,
+) -> bool:
+    if survey.respondent_seat:
+        return await _ask_seat_respondents(run, survey, adapters or {})
     url = get_settings().doclm_url.strip()
     if not url:
         await pipeline._set_status(
@@ -368,6 +456,7 @@ async def run_survey_stages(
     editor: Editor,
     budget: "pipeline.Budget",
     transport: httpx.AsyncBaseTransport | None = None,
+    adapters: dict[str, LLMAdapter] | None = None,
 ) -> tuple[str, str | None] | None:
     """(the plan for the council's own stages, this pass's OpenAPI file or None), or None if
     the run has already ended."""
@@ -375,7 +464,7 @@ async def run_survey_stages(
         survey = await db.get_one(SurveyRun, run.id)
     await save_artifact(run.id, "original_plan.md", run.brief)
     await pipeline._set_status(run.id, RunStatus.surveying)
-    if not await _ask_respondents(run, survey, transport):
+    if not await _ask_respondents(run, survey, transport, adapters):
         return None
 
     stats, findings = aggregate.aggregate(

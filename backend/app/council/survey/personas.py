@@ -60,9 +60,12 @@ def resolve_config(overrides: Config | None) -> Config:
     return config
 
 
-def generate(n: int = DEFAULT_N, *, seed: int, config: Config | None = None) -> list[Persona]:
-    if not 1 <= n <= MAX_N:
-        raise ValueError(f"N must be from 1 to {MAX_N}")
+def generate(
+    n: int = DEFAULT_N, *, seed: int, config: Config | None = None, limit: int = MAX_N
+) -> list[Persona]:
+    """`limit` is the most the caller may ask for (a survey on the user's own seat allows more)."""
+    if not 1 <= n <= limit:
+        raise ValueError(f"N must be from 1 to {limit}")
     config = config or resolve_config(None)
     people = []
     for index in range(n):

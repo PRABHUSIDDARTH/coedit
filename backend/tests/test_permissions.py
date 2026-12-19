@@ -43,6 +43,12 @@ MUTATING: list[tuple[str, str, dict | None, str]] = [
         "owner",
     ),
     ("POST", "/api/workspaces/{workspace_id}/council/models", {"preset": "groq"}, "owner"),
+    (
+        "POST",
+        "/api/workspaces/{workspace_id}/council/survey/estimate",
+        {"model": "claude-haiku-5-5", "n": 10, "brief_chars": 100},
+        "owner",
+    ),
     ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/cancel", None, "owner"),
     ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/resume", {}, "owner"),
     ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/rerun", {}, "owner"),

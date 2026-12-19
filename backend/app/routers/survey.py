@@ -2,6 +2,7 @@
 Starting one is `POST .../council/runs` with a `survey` object. Owner only, like the council."""
 
 import uuid
+from decimal import Decimal
 from typing import Annotated
 
 import httpx
@@ -49,6 +50,12 @@ class SurveyOut(BaseModel):
     seed: int
     concurrency: int
     weights: dict
+    #: the seat that answered the respondents (None = the local server), and its own spend
+    respondent_seat: str | None = None
+    batch_size: int | None = None
+    respondent_cost_usd: Decimal = Decimal(0)
+    respondent_cost_cap_usd: Decimal | None = None
+    respondent_tokens: int = 0
     progress: ProgressOut
     stats: dict | None
     findings: dict | None
@@ -124,6 +131,11 @@ async def _view(run: CouncilRun, survey: SurveyRun) -> SurveyOut:
         seed=survey.seed,
         concurrency=survey.concurrency,
         weights=survey.weights,
+        respondent_seat=survey.respondent_seat,
+        batch_size=survey.batch_size,
+        respondent_cost_usd=survey.respondent_cost_usd,
+        respondent_cost_cap_usd=survey.respondent_cost_cap_usd,
+        respondent_tokens=survey.respondent_tokens,
         progress=ProgressOut(**await job.progress(run.id, survey.n, survey.stats)),
         earlier_files=await job.earlier_files(run.id),
         stats=survey.stats,
@@ -240,9 +252,10 @@ async def resume_survey(
 ) -> RunOut:
     """Continue a failed or cancelled survey run: stored answers are kept, only the remaining
     personas are asked, and the later stages run again. The run's caps and spend carry over."""
-    run, _ = await _load(db, user, workspace_id, run_id)
+    run, survey = await _load(db, user, workspace_id, run_id)
     await quota.require_room(db, run.created_by)
-    require_survey_available()
+    if survey.respondent_seat is None:
+        require_survey_available()
     adapters = await council_adapters(
         db, user, body.seats, run.synth_provider, factory, seat_factory
     )

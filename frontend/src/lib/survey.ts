@@ -25,10 +25,27 @@ export const PAY_LABEL: Record<string, string> = {
 
 export const clampN = (n: number, max: number): number => (Number.isFinite(n) ? Math.min(max, Math.max(1, Math.round(n))) : 1);
 
+/** Your own seat answers the respondents in batches of this many (one call per batch). */
+export const SEAT_BATCH = 20;
+export const SEAT_N_CHOICES = [200, 1000, 3000, 5000];
+
+export interface RespondentSeat { seat: string; capUsd: string }
+export interface SurveyBody { n: number; seed?: number; respondent_seat?: string; batch_size?: number; respondent_cost_cap_usd?: string }
+
 /** The `survey` object of a start request. An empty or unusable seed lets the server pick one. */
-export function surveyRequest(n: number, seed: string): { n: number; seed?: number } {
+export function surveyRequest(n: number, seed: string, respondent?: RespondentSeat): SurveyBody {
   const text = seed.trim();
-  return /^\d{1,9}$/.test(text) ? { n, seed: Number(text) } : { n };
+  const base: SurveyBody = /^\d{1,9}$/.test(text) ? { n, seed: Number(text) } : { n };
+  return respondent?.seat ? { ...base, respondent_seat: respondent.seat, batch_size: SEAT_BATCH, respondent_cost_cap_usd: respondent.capUsd } : base;
+}
+
+/** Why a seat survey cannot start yet, or null. The server checks the estimate again. */
+export function seatSurveyProblem(seat: string, capUsd: string, estimateUsd: string | undefined): string | null {
+  if (!seat) return null;
+  const cap = Number(capUsd);
+  if (!Number.isFinite(cap) || cap <= 0) return "Set a spend cap for the survey.";
+  if (estimateUsd !== undefined && Number(estimateUsd) > cap) return `This survey would cost about $${Number(estimateUsd).toFixed(2)}, over your cap of $${cap.toFixed(2)}. Lower N, use a cheaper model, or raise the cap.`;
+  return null;
 }
 
 export const progressPercent = (p: SurveyProgress): number => (p.total ? Math.round((100 * (p.valid + p.invalid)) / p.total) : 0);
