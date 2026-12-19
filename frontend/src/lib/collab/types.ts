@@ -1,7 +1,7 @@
 /** The collaboration contract. The UI only ever talks to this; `MockCollabProvider` implements it
  *  today and a Yjs + WebSocket provider will implement it later. */
 
-export type DocKind = "doc" | "sheet" | "canvas";
+export type DocKind = "doc" | "sheet" | "slides" | "canvas";
 
 export interface Collaborator {
   id: string;

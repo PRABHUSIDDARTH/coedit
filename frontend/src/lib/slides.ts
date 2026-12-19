@@ -1,0 +1,284 @@
+import * as Y from "yjs";
+
+/** Slide canvas size in design pixels; the stage scales it to fit. */
+export const SLIDE_W = 1280;
+export const SLIDE_H = 720;
+export const MAX_SLIDES = 200;
+export const MAX_ELEMENTS = 500;
+
+export type ElementType = "text" | "rect" | "ellipse" | "line" | "image";
+export type Align = "left" | "center" | "right";
+
+/** Plain snapshot of one element. Text lives in a shared Y.Text; `text` here is its current value. */
+export interface SlideElement {
+  id: string;
+  type: ElementType;
+  x: number; y: number; w: number; h: number;
+  z: number;
+  fill: string;
+  stroke: string;
+  color: string;
+  fontSize: number;
+  bold: boolean;
+  italic: boolean;
+  align: Align;
+  text: string;
+  blobId: string;
+}
+
+export interface SlideSnapshot { id: string; bg: string; notes: string; elements: SlideElement[] }
+
+/** Transaction origin of this client's own edits; only this origin is undoable. */
+export const LOCAL_EDIT = Symbol("slides-local-edit");
+
+export function editDeck(doc: Y.Doc, fn: () => void): void {
+  doc.transact(fn, LOCAL_EDIT);
+}
+
+const order = (doc: Y.Doc) => doc.getArray<string>("order");
+const slides = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>("slides");
+
+export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
+  x: 160, y: 120, w: 400, h: 120, z: 0,
+  fill: "#e2e8f0", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "",
+};
+
+export function slideIds(doc: Y.Doc): string[] {
+  return order(doc).toArray();
+}
+
+/** Create the deck skeleton (meta + one empty slide) when a brand-new deck is first opened. */
+export function ensureDeck(doc: Y.Doc): void {
+  if (order(doc).length > 0) return;
+  editDeckUntracked(doc, () => {
+    const meta = doc.getMap<unknown>("meta");
+    meta.set("version", 1); meta.set("width", SLIDE_W); meta.set("height", SLIDE_H);
+    addSlide(doc);
+  });
+}
+
+/** Setup that must not be undoable: undoing it would leave a deck with no slide. */
+function editDeckUntracked(doc: Y.Doc, fn: () => void): void {
+  doc.transact(fn, "slides-init");
+}
+
+function newSlideMap(bg = "#ffffff", notes = "", elements: [string, Y.Map<unknown>][] = []): Y.Map<unknown> {
+  const m = new Y.Map<unknown>();
+  m.set("bg", bg);
+  const n = new Y.Text(); if (notes) n.insert(0, notes);
+  m.set("notes", n);
+  const els = new Y.Map<Y.Map<unknown>>();
+  elements.forEach(([id, e]) => els.set(id, e));
+  m.set("elements", els);
+  return m;
+}
+
+const uid = () => crypto.randomUUID();
+
+export function addSlide(doc: Y.Doc, afterIndex?: number): string | null {
+  if (order(doc).length >= MAX_SLIDES) return null;
+  const id = uid();
+  doc.transact(() => {
+    slides(doc).set(id, newSlideMap());
+    const at = afterIndex === undefined ? order(doc).length : Math.min(afterIndex + 1, order(doc).length);
+    order(doc).insert(at, [id]);
+  }, doc.getMap("meta").size === 0 ? "slides-init" : LOCAL_EDIT);
+  return id;
+}
+
+export function deleteSlide(doc: Y.Doc, id: string): void {
+  editDeck(doc, () => {
+    if (order(doc).length <= 1) return; // a deck always keeps one slide
+    const i = order(doc).toArray().indexOf(id);
+    if (i < 0) return;
+    order(doc).delete(i, 1);
+    slides(doc).delete(id);
+  });
+}
+
+export function moveSlide(doc: Y.Doc, from: number, to: number): void {
+  editDeck(doc, () => {
+    const arr = order(doc);
+    if (from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) return;
+    const id = arr.get(from);
+    arr.delete(from, 1);
+    arr.insert(to, [id]);
+  });
+}
+
+export function duplicateSlide(doc: Y.Doc, id: string): string | null {
+  const src = slides(doc).get(id);
+  if (!src || order(doc).length >= MAX_SLIDES) return null;
+  const copy = uid();
+  editDeck(doc, () => {
+    const els: [string, Y.Map<unknown>][] = [];
+    (src.get("elements") as Y.Map<Y.Map<unknown>>).forEach((el) => {
+      const e = new Y.Map<unknown>();
+      el.forEach((v, k) => { if (!(v instanceof Y.Text)) e.set(k, v); });
+      const t = new Y.Text();
+      const text = (el.get("text") as Y.Text | undefined)?.toString() ?? "";
+      if (text) t.insert(0, text);
+      e.set("text", t);
+      els.push([uid(), e]);
+    });
+    const m = newSlideMap(src.get("bg") as string, (src.get("notes") as Y.Text).toString(), els);
+    slides(doc).set(copy, m);
+    order(doc).insert(order(doc).toArray().indexOf(id) + 1, [copy]);
+  });
+  return copy;
+}
+
+export function setSlideBg(doc: Y.Doc, id: string, bg: string): void {
+  editDeck(doc, () => slides(doc).get(id)?.set("bg", bg));
+}
+
+/** Replace a Y.Text's content with `next` by touching only the changed middle, so concurrent typing elsewhere survives. */
+export function setText(t: Y.Text, next: string): void {
+  const prev = t.toString();
+  if (prev === next) return;
+  let a = 0;
+  while (a < prev.length && a < next.length && prev[a] === next[a]) a++;
+  let b = 0;
+  while (b < prev.length - a && b < next.length - a && prev[prev.length - 1 - b] === next[next.length - 1 - b]) b++;
+  const run = () => {
+    if (prev.length - a - b > 0) t.delete(a, prev.length - a - b);
+    if (next.length - a - b > 0) t.insert(a, next.slice(a, next.length - b));
+  };
+  if (t.doc) editDeck(t.doc, run); else run();
+}
+
+export function setNotes(doc: Y.Doc, id: string, text: string): void {
+  const t = slides(doc).get(id)?.get("notes") as Y.Text | undefined;
+  if (t) setText(t, text);
+}
+
+function elementsOf(doc: Y.Doc, slideId: string): Y.Map<Y.Map<unknown>> | undefined {
+  return slides(doc).get(slideId)?.get("elements") as Y.Map<Y.Map<unknown>> | undefined;
+}
+
+export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init: Partial<SlideElement> = {}): string | null {
+  const els = elementsOf(doc, slideId);
+  if (!els || els.size >= MAX_ELEMENTS) return null;
+  const id = uid();
+  editDeck(doc, () => {
+    const z = Math.max(-1, ...[...els.values()].map((e) => (e.get("z") as number) ?? 0)) + 1;
+    const base = { ...DEFAULTS, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...init, z };
+    const e = new Y.Map<unknown>();
+    e.set("type", type);
+    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type") e.set(k, v);
+    const t = new Y.Text();
+    t.insert(0, type === "text" ? (init.text ?? "Text") : "");
+    e.set("text", t);
+    els.set(id, e);
+  });
+  return id;
+}
+
+export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text">>;
+
+export function updateElements(doc: Y.Doc, slideId: string, ids: string[], patch: ElementPatch): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  editDeck(doc, () => {
+    for (const id of ids) {
+      const e = els.get(id);
+      if (!e) continue;
+      for (const [k, v] of Object.entries(patch)) if (e.get(k) !== v) e.set(k, v);
+    }
+  });
+}
+
+export function setElementText(doc: Y.Doc, slideId: string, id: string, text: string): void {
+  const t = elementsOf(doc, slideId)?.get(id)?.get("text") as Y.Text | undefined;
+  if (t) setText(t, text);
+}
+
+export function deleteElements(doc: Y.Doc, slideId: string, ids: string[]): void {
+  const els = elementsOf(doc, slideId);
+  if (els) editDeck(doc, () => ids.forEach((id) => els.delete(id)));
+}
+
+/** Move to the top (`front`) or bottom of the stack. */
+export function restack(doc: Y.Doc, slideId: string, id: string, where: "front" | "back"): void {
+  const els = elementsOf(doc, slideId);
+  const e = els?.get(id);
+  if (!els || !e) return;
+  const zs = [...els.values()].map((m) => (m.get("z") as number) ?? 0);
+  editDeck(doc, () => e.set("z", where === "front" ? Math.max(...zs) + 1 : Math.min(...zs) - 1));
+}
+
+const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
+
+export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
+  const s = slides(doc).get(id);
+  if (!s) return null;
+  const els = s.get("elements") as Y.Map<Y.Map<unknown>>;
+  const elements: SlideElement[] = [];
+  els.forEach((e, eid) => {
+    const type = str(e.get("type"), "rect") as ElementType;
+    elements.push({
+      id: eid, type,
+      x: num(e.get("x"), DEFAULTS.x), y: num(e.get("y"), DEFAULTS.y), w: num(e.get("w"), DEFAULTS.w), h: num(e.get("h"), DEFAULTS.h),
+      z: num(e.get("z"), 0),
+      fill: str(e.get("fill"), ""), stroke: str(e.get("stroke"), ""), color: str(e.get("color"), DEFAULTS.color),
+      fontSize: num(e.get("fontSize"), DEFAULTS.fontSize), bold: e.get("bold") === true, italic: e.get("italic") === true,
+      align: (["left", "center", "right"].includes(e.get("align") as string) ? e.get("align") : "left") as Align,
+      text: (e.get("text") as Y.Text | undefined)?.toString() ?? "",
+      blobId: str(e.get("blobId"), ""),
+    });
+  });
+  elements.sort((a, b) => a.z - b.z || a.id.localeCompare(b.id));
+  return { id, bg: str(s.get("bg"), "#ffffff"), notes: (s.get("notes") as Y.Text | undefined)?.toString() ?? "", elements };
+}
+
+export function readDeck(doc: Y.Doc): SlideSnapshot[] {
+  return slideIds(doc).flatMap((id) => readSlide(doc, id) ?? []);
+}
+
+/** Undo and redo for this client's own edits to the whole deck; collaborators' changes are never touched. */
+export function createDeckHistory(doc: Y.Doc): Y.UndoManager {
+  return new Y.UndoManager([order(doc), slides(doc)], { trackedOrigins: new Set([LOCAL_EDIT]), captureTimeout: 400 });
+}
+
+/** Clamp a rectangle so some of it stays on the slide. */
+export function clampRect(r: { x: number; y: number; w: number; h: number }) {
+  const w = Math.min(Math.max(r.w, 8), SLIDE_W * 2), h = Math.min(Math.max(r.h, 0), SLIDE_H * 2);
+  return { x: Math.min(Math.max(r.x, -w + 24), SLIDE_W - 24), y: Math.min(Math.max(r.y, -h + 24), SLIDE_H - 24), w, h };
+}
+
+export type ImportedElement = Partial<SlideElement> & { type: ElementType };
+
+/** Plain deck content, as read from a .pptx. */
+export interface DeckContent { slides: { bg: string; notes: string; elements: ImportedElement[] }[] }
+
+/** Fill an empty deck from parsed content in one non-undoable step. Replaces the placeholder first slide. */
+export function loadDeck(doc: Y.Doc, content: DeckContent): void {
+  doc.transact(() => {
+    const meta = doc.getMap<unknown>("meta");
+    meta.set("version", 1); meta.set("width", SLIDE_W); meta.set("height", SLIDE_H);
+    const arr = order(doc);
+    arr.delete(0, arr.length);
+    slides(doc).clear();
+    for (const s of content.slides.slice(0, MAX_SLIDES)) {
+      const els: [string, Y.Map<unknown>][] = s.elements.slice(0, MAX_ELEMENTS).map((el, z) => {
+        const e = new Y.Map<unknown>();
+        const merged = { ...DEFAULTS, z, ...(el.type === "text" ? { fill: "" } : {}), ...el };
+        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id") e.set(k, v);
+        const t = new Y.Text(); if (el.text) t.insert(0, el.text);
+        e.set("text", t);
+        return [uid(), e];
+      });
+      const id = uid();
+      slides(doc).set(id, newSlideMap(s.bg || "#ffffff", s.notes, els));
+      arr.push([id]);
+    }
+    if (arr.length === 0) addSlideRaw(doc);
+  }, "slides-init");
+}
+
+function addSlideRaw(doc: Y.Doc): void {
+  const id = uid();
+  slides(doc).set(id, newSlideMap());
+  order(doc).push([id]);
+}

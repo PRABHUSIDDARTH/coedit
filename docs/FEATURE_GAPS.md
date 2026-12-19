@@ -26,10 +26,10 @@ A short, prioritised list, not full parity. Written 2026-11-29 against commit `0
 | 11 | **Insert, delete and resize rows and columns; bigger grid** (Sheets) | Excel | **Missing.** Fixed at 26 columns × 100 rows; a larger CSV is cut off | **L, highest risk**: cells are stored by address (such as `B7`), so inserting a row must move cells and formula references while others edit. **Design this before building** | beta |
 | 12 | **Cell and number formatting** (Sheets) | Excel | **Partial.** One type per column (text, number, currency in USD, percent, date, status). No bold, colour, alignment, per-cell format or decimal places | **M** | beta |
 | 13 | **Sort, filter and freeze** (Sheets) | Excel | **Missing.** Only the letter row and number column stay in view | **M**: sorting rewrites shared cells; filtering should be per person | beta |
-| 14 | **Open and save Office files and PDF** | .docx, .xlsx, .pptx | **Partial.** Imports `.md` and `.csv` (2 MB); exports `.md` from docs, `.csv` from sheets, PNG or SVG from the canvas. No Office formats and no print layout | **L**: new libraries (note them in the README), fidelity testing, safe parsing of uploads | later |
+| 14 | **Open and save Office files and PDF** | .docx, .xlsx, .pptx | **Partial.** Imports `.md` and `.csv` (2 MB); exports `.md` from docs, `.csv` from sheets, PNG or SVG from the canvas. `.pptx` for slides (branch above); no .docx or .xlsx and no print layout | **L**: new libraries (note them in the README), fidelity testing, safe parsing of uploads | later |
 | 15 | **Images in documents** | Word pictures | **Missing** | **M**: upload, permissions, size limits, export | later |
 | 16 | **Charts** (Sheets) | Excel charts | **Missing** | **L**: chart editor, live data, export, a charting library | later |
-| 17 | **Slide decks with a present mode** | PowerPoint | **Missing.** The canvas is a single-user drawing board (it keeps frames), not a deck | **L**: a new editor | later |
+| 17 | **Slide decks with a present mode** | PowerPoint | **Partial** (branch `claude/project-thread-h8av02`, see `docs/superpowers/specs/2026-12-19-slides-editor-design.md`): live co-editing, text/shape/line elements, speaker notes, own-edit undo, present mode, .pptx export and import. No images, animations, tables or charts yet | **M** for images, then tables | later |
 
 ## Grouped
 

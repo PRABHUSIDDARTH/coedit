@@ -20,7 +20,7 @@ test("a .csv file becomes sheet cells, with a warning when it does not fit", asy
 });
 
 test("other file types are refused with a pointer to upload", async () => {
-  await expect(parseImport(file("page.html", "<b>x</b>"))).rejects.toThrow(/Only \.md and \.csv/);
+  await expect(parseImport(file("page.html", "<b>x</b>"))).rejects.toThrow(/Only \.md, \.csv and \.pptx/);
   await expect(parseImport(file("noextension", "x"))).rejects.toThrow();
 });
 
