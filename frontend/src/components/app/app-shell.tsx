@@ -22,7 +22,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </Sheet>
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
-        <main id="app-main" className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+        <main id="app-main" className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">{children}</main>
       </div>
       <CommandPalette />
       <ShareDialog />

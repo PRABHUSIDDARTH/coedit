@@ -440,6 +440,16 @@ class SurveyRun(Base):
     # {file: [problem]}; {} = both contract kinds passed; NULL = the stage has not run
     contract_problems: Mapped[dict | None] = mapped_column(JSONB)
     architecture_problems: Mapped[dict | None] = mapped_column(JSONB)  # same convention
+    # Respondents answered by one of the user's own seats (their API key) instead of the local
+    # server. NULL respondent_seat = the local server. The spend is the survey's own and is
+    # capped separately from the run's.
+    respondent_seat: Mapped[str | None] = mapped_column(Text)
+    batch_size: Mapped[int | None]
+    respondent_cost_cap_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    respondent_cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), default=Decimal(0), server_default="0"
+    )
+    respondent_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     created_at: Mapped[datetime] = _created_at()
 
 

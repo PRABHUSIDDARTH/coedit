@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   artifactMime, citedFindings, clampN, distributionRows, ECHO_LABEL, payRows, percent, phaseText, progressPercent, segmentRows, SINGLE_MODEL_TEXT,
-  surveyRequest, SURVEY_LABEL, NO_CHANGE_TEXT, orderedSegmentRows, rejectedText, rejectReason, stageSeatChoice, isEarlierFile, rerunLabel, rerunNote,
+  surveyRequest, seatSurveyProblem, SURVEY_LABEL, NO_CHANGE_TEXT, orderedSegmentRows, rejectedText, rejectReason, stageSeatChoice, isEarlierFile, rerunLabel, rerunNote,
 } from "./survey";
 import { isActive } from "@/api/council";
 
@@ -26,6 +26,18 @@ describe("survey helpers", () => {
     expect(surveyRequest(50, " 7 ")).toEqual({ n: 50, seed: 7 });
     expect(surveyRequest(50, "-1")).toEqual({ n: 50 });
     expect(surveyRequest(50, "abc")).toEqual({ n: 50 });
+  });
+
+  it("asks your own seat to play the respondents, in batches, with its own cap", () => {
+    expect(surveyRequest(3000, "", { seat: "openai", capUsd: "2.00" })).toEqual({ n: 3000, respondent_seat: "openai", batch_size: 20, respondent_cost_cap_usd: "2.00" });
+    expect(surveyRequest(50, "", { seat: "", capUsd: "2.00" })).toEqual({ n: 50 });
+  });
+
+  it("blocks a seat survey that the estimate says is over the cap", () => {
+    expect(seatSurveyProblem("", "0", undefined)).toBeNull();
+    expect(seatSurveyProblem("openai", "0", undefined)).toMatch(/spend cap/);
+    expect(seatSurveyProblem("openai", "1", "0.5")).toBeNull();
+    expect(seatSurveyProblem("openai", "1", "15.07")).toMatch(/about \$15\.07, over your cap of \$1\.00/);
   });
 
   it("counts valid and invalid answers as progress", () => {
