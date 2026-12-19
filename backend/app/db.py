@@ -10,7 +10,15 @@ class Base(DeclarativeBase):
     pass
 
 
-engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+_s = get_settings()
+engine = create_async_engine(
+    _s.database_url,
+    pool_pre_ping=True,
+    pool_size=_s.db_pool_size,
+    max_overflow=_s.db_max_overflow,
+    pool_timeout=_s.db_pool_timeout,
+    pool_recycle=_s.db_pool_recycle,
+)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 
