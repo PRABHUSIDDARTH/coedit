@@ -19,8 +19,9 @@ from app.council.adapters.base import LLMAdapter
 from app.council.adapters.openai_compat import OpenAICompatAdapter
 from app.council.models_list import list_models
 from app.council.presets import get_presets, preset_hosts
+from app.council.prices import Price, UnknownModelPrice, price_for
 from app.council.seats import SeatConfig
-from app.council.survey import job, outputs, personas
+from app.council.survey import job, outputs, personas, seat_runner
 from app.council.survey.runner import MAX_CONCURRENCY
 from app.deps import CurrentUser, DbSession, require_role
 from app.models import (
@@ -86,7 +87,16 @@ def get_survey_transport() -> httpx.AsyncBaseTransport | None:
 class SurveyIn(BaseModel):
     """Run a founder survey before the council. `weights` replaces whole persona attributes."""
 
-    n: int = Field(default=personas.DEFAULT_N, ge=1, le=personas.MAX_N)
+    # up to MAX_N on the local server; up to seat_runner.MAX_N_SEAT with `respondent_seat`
+    n: int = Field(default=personas.DEFAULT_N, ge=1, le=seat_runner.MAX_N_SEAT)
+    #: one of this run's seats (its key is yours): it answers the respondents in batches
+    #: instead of the local server. The survey then has its own spend cap.
+    respondent_seat: Annotated[str, StringConstraints(max_length=40)] | None = None
+    batch_size: int = Field(
+        default=seat_runner.DEFAULT_BATCH, ge=seat_runner.MIN_BATCH, le=seat_runner.MAX_BATCH
+    )
+    #: survey spend cap in USD, for respondent_seat surveys; required there
+    respondent_cost_cap_usd: Decimal | None = Field(default=None, gt=0)
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)  # None = pick one and store it
     concurrency: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY)
     weights: dict[str, dict[str, float]] | None = None
@@ -105,6 +115,9 @@ class RunIn(BaseModel):
     #: (no drafts, critiques, final files or personas). The run's cost cap is then at most $1.
     stage_seat: Annotated[str, StringConstraints(max_length=40)] | None = None
 
+
+#: hard spending cap of a survey answered by a user's own seat
+HARD_SURVEY_COST_CAP_USD = Decimal(10)
 
 #: hard spending cap of a run (or re-run) that uses a stage seat
 STAGE_SEAT_COST_CAP_USD = Decimal(1)
@@ -211,6 +224,9 @@ class ConfigOut(BaseModel):
     rag_available: bool  # RAG_EMBED_DIR is set: the "Ask workspace" panel is shown
     survey_default_n: int
     survey_max_n: int
+    survey_max_n_seat: int  # with a respondent seat (your own key)
+    survey_default_batch: int = seat_runner.DEFAULT_BATCH
+    max_survey_cost_cap_usd: Decimal = HARD_SURVEY_COST_CAP_USD
 
 
 @router.get("/council/config", response_model=ConfigOut)
@@ -257,6 +273,7 @@ async def council_config(user: CurrentUser, db: DbSession) -> ConfigOut:
         rag_available=bool(settings.rag_embed_dir.strip()),
         survey_default_n=personas.DEFAULT_N,
         survey_max_n=personas.MAX_N,
+        survey_max_n_seat=seat_runner.MAX_N_SEAT,
     )
 
 
@@ -378,11 +395,11 @@ async def start_run(
     await quota.require_room(db, user.id)  # before any model is paid for
     if body.stage_seat is not None and body.survey is None:
         raise _bad("A stage seat is only for a run with a founder survey.")
-    survey = _survey_row(body.survey) if body.survey else None
     adapters = await council_adapters(
         db, user, body.seats, body.synth_provider, factory, seat_factory
     )
     adapters, stage = split_stage_seat(adapters, body.stage_seat, body.synth_provider)
+    survey = _survey_row(body.survey, adapters, body.brief) if body.survey else None
     cost_cap = min(body.cost_cap_usd, pipeline.HARD_COST_CAP_USD)
     if stage is not None:
         cost_cap = min(cost_cap, STAGE_SEAT_COST_CAP_USD)
@@ -431,19 +448,55 @@ def require_survey_available() -> None:
         )
 
 
-def _survey_row(body: SurveyIn) -> SurveyRun:
-    require_survey_available()
+def _survey_row(body: SurveyIn, adapters: dict[str, LLMAdapter], brief: str) -> SurveyRun:
+    if body.respondent_seat is None:
+        if body.n > personas.MAX_N:
+            raise _bad(
+                f"N is at most {personas.MAX_N} with the local server; use a respondent seat."
+            )
+        require_survey_available()
+    else:
+        _check_seat_survey(body, adapters, brief)
     try:
         weights = personas.resolve_config(body.weights)
     except ValueError as exc:
         raise _bad(f"Survey weights: {exc}") from None
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
+    seat = body.respondent_seat is not None
     return SurveyRun(
         n=body.n,
         seed=seed,
         concurrency=body.concurrency or get_settings().survey_concurrency,
         weights=weights,
+        respondent_seat=body.respondent_seat,
+        batch_size=body.batch_size if seat else None,
+        respondent_cost_cap_usd=(
+            min(body.respondent_cost_cap_usd or Decimal(0), HARD_SURVEY_COST_CAP_USD)
+            if seat
+            else None
+        ),
     )
+
+
+def _check_seat_survey(body: SurveyIn, adapters: dict[str, LLMAdapter], brief: str) -> None:
+    """Refuse before any call is paid for: the seat must exist, have a price, and the estimated
+    spend must fit the survey's cap."""
+    adapter = adapters.get(body.respondent_seat or "")
+    if adapter is None:
+        raise _bad("The respondent seat is not one of the seats of this run.")
+    if body.respondent_cost_cap_usd is None:
+        raise _bad("Set a spend cap for the survey (respondent_cost_cap_usd).")
+    try:
+        price = pipeline.seat_price(adapter)
+    except UnknownModelPrice as exc:
+        raise _bad(f"No price is configured for model '{exc.model}'.") from None
+    cap = min(body.respondent_cost_cap_usd, HARD_SURVEY_COST_CAP_USD)
+    est = seat_runner.estimate(body.n, body.batch_size, len(brief), price)
+    if est["cost_usd"] > cap:
+        raise _bad(
+            f"This survey would cost about ${est['cost_usd']:.2f} but its cap is ${cap:.2f}. "
+            "Lower N, use a cheaper model, or raise the cap."
+        )
 
 
 async def council_adapters(
@@ -568,3 +621,48 @@ async def get_run(run_id: uuid.UUID, user: CurrentUser, db: DbSession) -> RunOut
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
     await require_role(db, user, run.workspace_id, Role.owner)
     return await _run_out(db, run)
+
+
+class EstimateIn(BaseModel):
+    model: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    n: int = Field(ge=1, le=seat_runner.MAX_N_SEAT)
+    batch_size: int = Field(
+        default=seat_runner.DEFAULT_BATCH, ge=seat_runner.MIN_BATCH, le=seat_runner.MAX_BATCH
+    )
+    brief_chars: int = Field(ge=1, le=20_000)
+    #: a custom seat's own price (USD per million tokens); left out = the price table
+    price_in: Decimal | None = Field(default=None, ge=0, le=10_000)
+    price_out: Decimal | None = Field(default=None, ge=0, le=10_000)
+
+
+class EstimateOut(BaseModel):
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: Decimal
+    max_cost_cap_usd: Decimal = HARD_SURVEY_COST_CAP_USD
+    note: str = (
+        "An estimate. Simulated respondents are hypotheses to test, not market evidence. "
+        "The cap you set is enforced on the metered spend and stops the survey, resumable."
+    )
+
+
+@router.post("/workspaces/{workspace_id}/council/survey/estimate", response_model=EstimateOut)
+async def estimate_survey(
+    workspace_id: uuid.UUID, body: EstimateIn, user: CurrentUser, db: DbSession
+) -> EstimateOut:
+    """What a survey answered by your own model would roughly cost, before you start it. Sends
+    nothing to any provider."""
+    await require_role(db, user, workspace_id, Role.owner)
+    if (body.price_in is None) != (body.price_out is None):
+        raise _bad("Give both prices or neither.")
+    if body.price_in is not None and body.price_out is not None:
+        price = Price(body.price_in, body.price_out)
+    else:
+        try:
+            price = price_for(body.model)
+        except UnknownModelPrice:
+            raise _bad(
+                "No price is configured for this model; give price_in and price_out."
+            ) from None
+    return EstimateOut(**seat_runner.estimate(body.n, body.batch_size, body.brief_chars, price))

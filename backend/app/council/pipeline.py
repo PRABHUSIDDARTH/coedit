@@ -470,7 +470,9 @@ async def _run(
     elif later_stages_only:  # a finished survey: no persona is asked
         prepared = await job.prepare_rerun(run, editor, budget)
     else:
-        prepared = await job.run_survey_stages(run, editor, budget, survey_transport)
+        prepared = await job.run_survey_stages(
+            run, editor, budget, survey_transport, adapters=adapters
+        )
     if prepared is None:
         return
     plan, contract = prepared  # the stages below work from this plan

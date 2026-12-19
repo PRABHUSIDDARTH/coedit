@@ -146,6 +146,11 @@ def parse_answer(text: str) -> dict:
             raise InvalidAnswer("not_parsed")
         else:
             raise InvalidAnswer("missing_keys")
+    return answers_from_data(data)
+
+
+def answers_from_data(data: dict) -> dict:
+    """The six answers from an object that has all six keys (see parse_answer)."""
     out: dict = {}
     for key in SCORE_FIELDS:
         score = _code(data[key], 1, 5)

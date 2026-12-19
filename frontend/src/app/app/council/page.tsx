@@ -3,7 +3,7 @@
 import { Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { isActive, PROVIDER_LABEL, PROVIDERS, useCouncilConfig, useRun, useRuns, useStartRun } from "@/api/council";
+import { isActive, PROVIDER_LABEL, PROVIDERS, useCouncilConfig, useRun, useRuns, useStartRun, useSurveyEstimate } from "@/api/council";
 import type { Tree } from "@/api/workspaces";
 import { CustomSeats, seatProblem, toRequest, type SeatDraft } from "@/components/council/custom-seats";
 import { ProviderKeys } from "@/components/council/keys";
@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { useCurrentWorkspace } from "@/hooks/use-workspace";
-import { surveyRequest, clampN, stageSeatChoice } from "@/lib/survey";
+import { surveyRequest, clampN, stageSeatChoice, seatSurveyProblem, SEAT_BATCH } from "@/lib/survey";
 import { timeAgo } from "@/lib/utils";
 import { useUi } from "@/stores/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -45,7 +45,7 @@ export default function CouncilPage() {
   const [tokenCap, setTokenCap] = useState(60_000);
   const [costCap, setCostCap] = useState("1.00");
   const [pickedId, setPickedId] = useState<string | null>(null);
-  const [survey, setSurvey] = useState<SurveyDraft>({ on: false, n: 200, seed: "" });
+  const [survey, setSurvey] = useState<SurveyDraft>({ on: false, n: 200, seed: "", respondentSeat: "", capUsd: "2.00" });
   const [pickedStageSeat, setStageSeat] = useState("");
 
   useEffect(() => { if (seed) setSeed(""); }, [seed, setSeed]);
@@ -66,6 +66,17 @@ export default function CouncilPage() {
   const isOwner = current?.role === "owner";
   const busy = start.isPending || (run.data ? isActive(run.data.status) : false);
   const maxN = config.data?.survey_max_n ?? 1000;
+  const maxNSeat = config.data?.survey_max_n_seat ?? 5000;
+  // Respondents can also be played by one of your own seats (your key, batched, own spend cap).
+  const respondentOptions = usable.filter((id) => id !== stageSeat).map((id) => ({ id, label: PROVIDER_LABEL[id as keyof typeof PROVIDER_LABEL] ?? id }));
+  const surveyShown = surveyAvailable || respondentOptions.length > 0;
+  const respondentSeat = respondentOptions.some((o) => o.id === survey.respondentSeat) ? survey.respondentSeat : surveyAvailable ? "" : (respondentOptions[0]?.id ?? "");
+  const customSeat = seats.find((s) => s.id === respondentSeat);
+  const nativeModel = config.data?.providers.find((p) => p.provider === respondentSeat)?.model ?? "";
+  const surveyN = clampN(survey.n, respondentSeat ? maxNSeat : maxN);
+  const estimate = useSurveyEstimate(current?.id ?? "", survey.on && respondentSeat && brief.trim().length > 0 ? { model: customSeat ? customSeat.model : nativeModel, n: surveyN, batchSize: SEAT_BATCH, briefChars: brief.trim().length, ...(customSeat ? { priceIn: customSeat.priceIn, priceOut: customSeat.priceOut } : {}) } : null);
+  const estimateText = estimate.data ? `${estimate.data.calls.toLocaleString()} calls, about $${Number(estimate.data.cost_usd).toFixed(2)}` : null;
+  const surveyProblem = survey.on ? seatSurveyProblem(respondentSeat, survey.capUsd, estimate.data?.cost_usd) : null;
   const anyDemo = usableNative.some((p) => modes.get(p) === "demo");
 
   // When a run finishes its files appear in the tree.
@@ -75,7 +86,7 @@ export default function CouncilPage() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!synthChoice) return;
-    start.mutate({ brief: brief.trim(), output_folder_id: folderId || null, synth_provider: synthChoice, seats: seats.map(toRequest), token_cap: tokenCap, cost_cap_usd: costCap, ...(surveyAvailable && survey.on ? { survey: surveyRequest(clampN(survey.n, maxN), survey.seed), ...(stageSeat ? { stage_seat: stageSeat } : {}) } : {}) },
+    start.mutate({ brief: brief.trim(), output_folder_id: folderId || null, synth_provider: synthChoice, seats: seats.map(toRequest), token_cap: tokenCap, cost_cap_usd: costCap, ...(surveyShown && survey.on ? { survey: surveyRequest(surveyN, survey.seed, { seat: respondentSeat, capUsd: survey.capUsd }),...(stageSeat ? { stage_seat: stageSeat } : {}) } : {}) },
       { onSuccess: (created) => { setPickedId(created.id); toast.success("The Council is working"); }, onError: (err) => toast.error(err.message) });
   };
 
@@ -113,7 +124,7 @@ export default function CouncilPage() {
               <input type="number" min={0.01} max={Number(config.data?.max_cost_cap_usd ?? 5)} step={0.01} value={costCap} onChange={(e) => setCostCap(e.target.value)} disabled={busy} className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm font-normal" />
             </label>
           </div>
-          {surveyAvailable && <SurveyStep value={survey} maxN={maxN} disabled={busy || !isOwner} onChange={setSurvey} />}
+          {surveyShown && <SurveyStep value={{ ...survey, respondentSeat }} maxN={maxN} maxNSeat={maxNSeat} localAvailable={surveyAvailable} seatOptions={respondentOptions} estimate={estimateText} problem={surveyProblem} disabled={busy || !isOwner} onChange={setSurvey} />}
           <CustomSeats seats={seats} setSeats={setSeats} presets={config.data?.presets ?? []} allowLocal={config.data?.allow_local_providers ?? false} workspaceId={current.id} disabled={busy || !isOwner} />
           {surveyAvailable && <StageSeatPicker value={stageSeat} seatIds={seats.map((s) => s.id)} disabled={busy || !isOwner} onChange={setStageSeat} />}
           {seatIssue && <p role="status" className="text-sm text-warning">{seatIssue}</p>}
@@ -121,7 +132,7 @@ export default function CouncilPage() {
           {anyDemo && <p className="text-xs text-warning">Seats marked demo return canned text instead of calling a model.</p>}
           {!isOwner && <p className="text-sm text-ink-2">Only a workspace owner can start a run. You can still see the results.</p>}
           {usable.length === 0 && config.isSuccess && <p className="text-sm text-ink-2">Add at least one provider key below, or an OpenAI-compatible seat above, to start.</p>}
-          <Button type="submit" className="h-10 w-full bg-tidal text-on-fill hover:opacity-90" disabled={busy || !isOwner || brief.trim().length < 3 || !synthChoice || seatIssue !== null}>{busy ? "Council is working…" : "Run the Council"}</Button>
+          <Button type="submit" className="h-10 w-full bg-tidal text-on-fill hover:opacity-90" disabled={busy || !isOwner || brief.trim().length < 3 || !synthChoice || seatIssue !== null || surveyProblem !== null}>{busy ? "Council is working…" : "Run the Council"}</Button>
         </form>
 
         <div>
