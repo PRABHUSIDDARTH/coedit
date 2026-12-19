@@ -3,8 +3,8 @@
 Adds nullable respondent_seat/batch_size/respondent_cost_cap_usd and the survey's own spend
 counters to survey_runs. Existing rows are local-server surveys (respondent_seat NULL).
 
-Revision ID: 0024
-Revises: 0023
+Revision ID: 0026
+Revises: 0025
 Create Date: 2026-12-19
 """
 
@@ -12,8 +12,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0024"
-down_revision = "0023"
+revision = "0026"
+down_revision = "0025"
 branch_labels = None
 depends_on = None
 
