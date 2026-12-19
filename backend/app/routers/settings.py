@@ -2,6 +2,7 @@
 encrypts them. A saved key is never returned: only the last four characters and usage."""
 
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field, SecretStr
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from app.deps import CurrentUser, DbSession
 from app.models import Provider, ProviderKey, ProviderKeyEvent
 from app.ratelimit import limiter
-from app.services import keyvault
+from app.services import keycheck, keyvault
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -30,6 +31,8 @@ class KeyOut(BaseModel):
     rotated_at: datetime | None
     last_used_at: datetime | None
     use_count: int
+    # set on save only: "valid" (the provider accepted it) or "unverified" (could not tell)
+    check: Literal["valid", "unverified"] | None = None
 
 
 class KeyEventOut(BaseModel):
@@ -87,7 +90,14 @@ async def put_key(provider: Provider, body: KeyIn, user: CurrentUser, db: DbSess
     secret = body.api_key.get_secret_value().strip()
     if len(secret) < 8 or not secret.isprintable() or any(c.isspace() for c in secret):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "That is not a valid API key")
-    return _out(await keyvault.store_key(db, user.id, provider, secret))
+    result = await keycheck.check_key(provider, secret)
+    if result == "invalid":
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The provider did not accept that key"
+        )
+    out = _out(await keyvault.store_key(db, user.id, provider, secret))
+    out.check = result
+    return out
 
 
 @router.delete("/keys/{provider}", status_code=status.HTTP_204_NO_CONTENT)

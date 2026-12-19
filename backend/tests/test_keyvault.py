@@ -142,3 +142,50 @@ async def test_bad_shapes_rejected_and_writes_throttled(world: World, monkeypatc
         for _ in range(3)
     ]
     assert codes == [200, 200, 429]
+
+
+def _stub(status: int, text: str = "{}"):
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status, text=text)
+
+    return httpx.MockTransport(handler), seen
+
+
+@pytest.mark.parametrize(
+    ("provider", "status", "text", "expected"),
+    [
+        (Provider.anthropic, 200, "{}", "valid"),
+        (Provider.openai, 401, "", "invalid"),
+        (Provider.google, 400, "API key not valid. Please pass a valid API key.", "invalid"),
+        (Provider.google, 400, "bad request", "unverified"),
+        (Provider.openai, 429, "", "unverified"),
+        (Provider.anthropic, 503, "", "unverified"),
+    ],
+)
+async def test_key_check_outcomes(monkeypatch, provider, status, text, expected) -> None:
+    from app.config import get_settings
+    from app.services import keycheck
+
+    monkeypatch.setattr(get_settings(), "key_check_enabled", True)
+    transport, seen = _stub(status, text)
+    assert await keycheck.check_key(provider, KEY, transport) == expected
+    assert KEY not in str(seen[0].url) and KEY in "".join(seen[0].headers.values())
+
+
+async def test_invalid_key_is_refused_and_not_stored(world: World, monkeypatch) -> None:
+    from app.services import keycheck
+
+    async def fake(provider, key, transport=None):
+        return "invalid" if key.endswith("0000") else "valid"
+
+    monkeypatch.setattr(keycheck, "check_key", fake)
+    bad = await world.owner.put("/api/settings/keys/openai", json={"api_key": "sk-bad-key-0000"})
+    assert bad.status_code == 422 and "sk-bad" not in bad.text
+    assert (await world.owner.get("/api/settings/keys")).json() == []
+    good = await world.owner.put("/api/settings/keys/openai", json={"api_key": "sk-good-key-1111"})
+    assert good.status_code == 200 and good.json()["check"] == "valid"
