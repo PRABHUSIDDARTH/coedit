@@ -4,13 +4,11 @@
 import hashlib
 
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import select
 
-from app.config import get_settings
 from app.db import SessionLocal
 from app.models import FileVersion, StorageConnection
-from app.services import crypto, gdrive, gdrive_oauth, storage_drive
+from app.services import crypto
 from app.services.storage import StorageMissing
 from app.services.storage_contract import (
     StoragePermissionDenied,
@@ -18,28 +16,8 @@ from app.services.storage_contract import (
     StorageUnavailable,
 )
 from tests.conftest import register
-from tests.storage_contract.fake_drive import CLIENT_ID, CLIENT_SECRET, FakeDrive
-
-
-class Bytes:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    async def read(self, size: int = -1) -> bytes:
-        chunk, self.data = self.data[:size], self.data[size:]
-        return chunk
-
-
-@pytest.fixture
-def drive(tmp_path, monkeypatch) -> FakeDrive:
-    monkeypatch.setattr(gdrive, "_BACKOFF", 0)
-    return FakeDrive(tmp_path)
-
-
-def backend(drive: FakeDrive, refresh: str, **kw) -> gdrive.GoogleDriveBackend:
-    return gdrive.GoogleDriveBackend(
-        refresh, client_id=CLIENT_ID, client_secret=CLIENT_SECRET, http=drive.client, **kw
-    )
+from tests.gdrive_fixtures import Bytes, backend
+from tests.storage_contract.fake_drive import CLIENT_SECRET, FakeDrive
 
 
 async def test_access_token_is_reused_and_folder_is_made_once(drive) -> None:
@@ -161,17 +139,6 @@ async def test_list_pages_through_every_object(drive) -> None:
 
 
 # --- through the real download route ------------------------------------------------------------
-
-
-@pytest.fixture
-def configured(drive, monkeypatch):
-    s = get_settings()
-    monkeypatch.setattr(s, "google_oauth_client_id", CLIENT_ID)
-    monkeypatch.setattr(s, "google_oauth_client_secret", SecretStr(CLIENT_SECRET))
-    monkeypatch.setattr(s, "google_oauth_redirect_uri", "http://test/cb")
-    monkeypatch.setattr(gdrive_oauth, "new_client", drive.client)
-    storage_drive._backends.clear()
-    return drive
 
 
 async def drive_file(client, drive: FakeDrive, content: bytes):

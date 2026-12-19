@@ -1,7 +1,7 @@
 """Storage caps, per user and for the whole server (0 = no cap).
 
-What counts: every uploaded version (deleted files too: nothing is purged, so they still take
-disk), canvas scenes, and the stored state of docs and sheets. Identical uploads count once each,
+What counts: every uploaded version kept on this server (deleted files too: nothing is purged, so
+they still take disk; versions in a user's own Google Drive do not), canvas scenes, and the stored state of docs and sheets. Identical uploads count once each,
 although the local backend stores them once, so the figure is never below what is on disk.
 
 What is enforced: the API refuses uploads and growing canvas saves that would pass a cap, and new
@@ -25,7 +25,10 @@ _LOCK = "coedit.storage-quota"
 async def usage(db: AsyncSession, user_id: uuid.UUID | str | None = None) -> int:
     """Bytes in use by one user, or by everyone. Uploads belong to whoever uploaded them;
     canvases, docs and sheets to whoever created the file."""
-    versions = select(func.coalesce(func.sum(FileVersion.size_bytes), 0))
+    # Versions kept in a user's own Google Drive take no room on this server.
+    versions = select(func.coalesce(func.sum(FileVersion.size_bytes), 0)).where(
+        FileVersion.storage_connection_id.is_(None)
+    )
     canvases = select(func.coalesce(func.sum(CanvasScene.size_bytes), 0)).join(
         File, File.id == CanvasScene.file_id
     )

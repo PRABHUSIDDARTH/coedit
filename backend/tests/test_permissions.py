@@ -77,6 +77,8 @@ EXEMPT = {
     # The caller's own Drive connection; no workspace involved. Covered by tests/test_gdrive_oauth.py.
     ("POST", "/api/storage/gdrive/connect"),
     ("DELETE", "/api/storage/gdrive"),
+    ("PUT", "/api/storage/gdrive/preference"),
+    ("POST", "/api/storage/gdrive/move-back"),
 }
 
 READS = [

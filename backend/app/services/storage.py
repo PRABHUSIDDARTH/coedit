@@ -187,12 +187,13 @@ async def save_bytes(data: bytes) -> Stored:
     return await save_stream(_Once(), max_bytes=len(data))
 
 
-async def discard(stored: Stored) -> None:
-    """Best-effort removal of an object whose database row was never committed."""
-    backend = backend_named(stored.backend)
-    if backend.shared_keys:
-        return
+async def discard(stored: Stored, backend: StorageBackend | None = None) -> None:
+    """Best-effort removal of an object whose database row was never committed. Pass `backend`
+    for a per-user one (Google Drive), which `backend_named` cannot build."""
     try:
+        backend = backend or backend_named(stored.backend)
+        if backend.shared_keys:
+            return
         await backend.delete(stored.key)
     except Exception:  # noqa: BLE001,S110  (cleanup must not mask the original failure)
         pass

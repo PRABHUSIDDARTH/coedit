@@ -169,3 +169,31 @@ async def world() -> AsyncIterator[World]:
     yield w
     for c in (w.owner, w.editor, w.viewer, w.outsider):
         await c.aclose()
+
+
+@pytest.fixture
+def drive(tmp_path, monkeypatch):
+    """A fake Google Drive; no request leaves the process (tests/storage_contract/fake_drive.py)."""
+    from app.services import gdrive
+    from tests.storage_contract.fake_drive import FakeDrive
+
+    monkeypatch.setattr(gdrive, "_BACKOFF", 0)
+    return FakeDrive(tmp_path)
+
+
+@pytest.fixture
+def configured(drive, monkeypatch):
+    """Google OAuth settings pointed at the fake Drive, for tests through the real routes."""
+    from pydantic import SecretStr
+
+    from app.config import get_settings
+    from app.services import gdrive_oauth, storage_drive
+    from tests.storage_contract.fake_drive import CLIENT_ID, CLIENT_SECRET
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "google_oauth_client_id", CLIENT_ID)
+    monkeypatch.setattr(settings, "google_oauth_client_secret", SecretStr(CLIENT_SECRET))
+    monkeypatch.setattr(settings, "google_oauth_redirect_uri", "http://test/cb")
+    monkeypatch.setattr(gdrive_oauth, "new_client", drive.client)
+    storage_drive._backends.clear()
+    return drive

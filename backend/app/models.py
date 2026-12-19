@@ -8,6 +8,7 @@ from decimal import Decimal
 from sqlalchemy import (
     REAL,
     BigInteger,
+    Boolean,
     Computed,
     DateTime,
     Enum,
@@ -222,6 +223,8 @@ class StorageConnection(Base):
     scopes: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default="ok")  # "ok" | "needs_reconnect"
     folder_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # New files this user owns (and new versions of them) go to this Drive. Off until chosen.
+    use_for_new_files: Mapped[bool] = mapped_column(Boolean, server_default=false())
     created_at: Mapped[datetime] = _created_at()
 
 
