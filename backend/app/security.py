@@ -1,6 +1,8 @@
 """Password hashing (argon2id) and session JWTs."""
 
 import asyncio
+import hashlib
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -47,7 +49,8 @@ def create_session_token(user_id: uuid.UUID) -> str:
 
 
 def read_session_token(token: str) -> uuid.UUID | None:
-    """Return the user id for a valid, unexpired token, else None."""
+    """Return the user id for a valid, unexpired cookie token, else None. A mobile access token
+    is refused here: it carries a `typ` claim and is read by `read_access_token` instead."""
     try:
         payload = jwt.decode(
             token,
@@ -55,6 +58,52 @@ def read_session_token(token: str) -> uuid.UUID | None:
             algorithms=[_ALGORITHM],
             options={"require": ["sub", "exp"]},
         )
+        if "typ" in payload:
+            return None
         return uuid.UUID(payload["sub"])
     except (jwt.PyJWTError, ValueError):
         return None
+
+
+# ---- mobile app: short access JWT + rotating opaque refresh token, one device session each ----
+
+ACCESS_TTL = timedelta(minutes=15)
+REFRESH_TTL = timedelta(days=60)
+_ACCESS_TYP = "mobile_access"
+
+
+def create_access_token(user_id: uuid.UUID, device_session_id: uuid.UUID) -> str:
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(user_id),
+        "sid": str(device_session_id),
+        "typ": _ACCESS_TYP,
+        "iat": now,
+        "exp": now + ACCESS_TTL,
+    }
+    return jwt.encode(payload, get_settings().app_secret, algorithm=_ALGORITHM)
+
+
+def read_access_token(token: str) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """Return (user id, device session id) for a valid, unexpired access token, else None."""
+    try:
+        payload = jwt.decode(
+            token,
+            get_settings().app_secret,
+            algorithms=[_ALGORITHM],
+            options={"require": ["sub", "sid", "exp", "typ"]},
+        )
+        if payload["typ"] != _ACCESS_TYP:
+            return None
+        return uuid.UUID(payload["sub"]), uuid.UUID(payload["sid"])
+    except (jwt.PyJWTError, ValueError):
+        return None
+
+
+def new_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(token: str) -> str:
+    """Refresh tokens are random 384-bit values, so a plain SHA-256 is enough to store them."""
+    return hashlib.sha256(token.encode()).hexdigest()
