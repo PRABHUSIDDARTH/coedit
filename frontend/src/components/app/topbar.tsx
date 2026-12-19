@@ -11,7 +11,7 @@ export function TopBar() {
   const { meta, setSidebarOpen, setPaletteOpen, setShareOpen } = useUi();
   const KindIcon = meta?.kind ? KIND_META[meta.kind].icon : null;
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
+    <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b border-border bg-background px-3 pt-[env(safe-area-inset-top)]">
       <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu /></Button>
       <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
         {KindIcon && <KindIcon className="size-4 shrink-0 text-ink-3" aria-hidden />}
