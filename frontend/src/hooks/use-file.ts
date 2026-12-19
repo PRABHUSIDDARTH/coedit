@@ -2,7 +2,6 @@
 
 import { useQueries } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { api } from "@/api/client";
 import { fetchTree, useWorkspaces, type FileEntry, type Tree, type Workspace } from "@/api/workspaces";
 import { useUi } from "@/stores/ui";
 

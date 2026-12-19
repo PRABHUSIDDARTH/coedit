@@ -294,7 +294,7 @@ test("the periodic re-check is one query for many connections, and a deleted fil
   };
   try {
     const files = [await seedFile(pool), await seedFile(pool), await seedFile(pool)];
-    const clients = [];
+    const clients: ReturnType<typeof connect>[] = [];
     for (const f of files) {
       for (let i = 0; i < 2; i++) clients.push(connect(checked, f, ticket(f, "editor", { sub: await addMember(pool, f, "editor") })));
     }
