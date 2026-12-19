@@ -74,3 +74,12 @@ async def new_file(client, workspace_id: str, name: str, state: bytes, kind: str
     assert resp.status_code == 201, resp.text
     await set_state(resp.json()["id"], state)
     return resp.json()["id"]
+
+
+async def append_update(file_id: str, update: bytes) -> None:
+    """What the sync server does between snapshots: append a change to the update log."""
+    from app.models import DocUpdate
+
+    async with SessionLocal() as db:
+        db.add(DocUpdate(file_id=uuid.UUID(file_id), update=update))
+        await db.commit()

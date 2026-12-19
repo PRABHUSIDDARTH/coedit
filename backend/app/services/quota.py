@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import CanvasScene, DocState, File, FileVersion
+from app.models import CanvasScene, DocState, DocUpdate, File, FileVersion
 
 _LOCK = "coedit.storage-quota"
 
@@ -35,11 +35,16 @@ async def usage(db: AsyncSession, user_id: uuid.UUID | str | None = None) -> int
     states = select(func.coalesce(func.sum(func.octet_length(DocState.state)), 0)).join(
         File, File.id == DocState.file_id
     )
+    # appended updates not yet folded into a snapshot (a little more than the state they become)
+    logged = select(func.coalesce(func.sum(func.octet_length(DocUpdate.update)), 0)).join(
+        File, File.id == DocUpdate.file_id
+    )
     if user_id is not None:
         versions = versions.where(FileVersion.created_by == user_id)
         canvases = canvases.where(File.created_by == user_id)
         states = states.where(File.created_by == user_id)
-    return sum([int(await db.scalar(query)) for query in (versions, canvases, states)])
+        logged = logged.where(File.created_by == user_id)
+    return sum([int(await db.scalar(query)) for query in (versions, canvases, states, logged)])
 
 
 def _full(message: str) -> HTTPException:

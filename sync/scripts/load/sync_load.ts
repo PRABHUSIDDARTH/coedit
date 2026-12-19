@@ -60,6 +60,10 @@ async function seed(fileId: string) {
   p.destroy();
 }
 for (const id of fileIds) await seed(id);
+if (seedKb) {
+  await sleep(3000);
+  console.log("SEEDED: seeding done, editing starts (take your database baseline now)");
+}
 
 const stopAt = Date.now() + seconds * 1000 + (sockets / rampPerSecond) * 1000;
 
