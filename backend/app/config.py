@@ -92,6 +92,14 @@ class Settings(BaseSettings):
     # until it expires (no server-side revocation list).
     session_ttl_hours: int = Field(default=24, ge=1)
     # Login/register rate limits (in-memory, per process; 0 disables a limit). See app/ratelimit.py.
+    # Who runs council runs. "inline": tasks in the API process (default). "worker": runs that need
+    # no key typed into the request wait for `python -m app.worker`; the rest still run inline, because
+    # a key typed into a request is used for that run only and is never stored (docs/SCALE_AUDIT.md, G3).
+    council_execution: Literal["inline", "worker"] = "inline"
+    worker_concurrency: int = Field(default=4, ge=1, le=64)
+    worker_poll_seconds: float = Field(default=2.0, gt=0)
+    # A worker-run run nobody claimed for this long is failed, so a missing worker is seen, not silent.
+    worker_unclaimed_seconds: int = Field(default=600, ge=30)
     # Shared store for rate limits (redis://host:6379/0). Empty = per-process memory, which is
     # only correct with a single API process. See app/ratelimit.py.
     redis_url: str = ""
