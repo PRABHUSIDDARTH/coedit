@@ -140,6 +140,7 @@ services:
       APP_SECRET: ${APP_SECRET:?APP_SECRET is not set}
       WS_TICKET_SECRET: ${WS_TICKET_SECRET:?WS_TICKET_SECRET is not set}
       KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}
+      KEY_ENCRYPTION_KEY_PREVIOUS: ${KEY_ENCRYPTION_KEY_PREVIOUS:-}
       WEB_ORIGIN: https://${SITE_DOMAIN:?SITE_DOMAIN is not set}
       BLOB_DIR: /data/blobs
       # fixed: Fix mistakes sends text to a provider only with the user's recorded consent

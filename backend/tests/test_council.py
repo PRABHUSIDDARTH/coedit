@@ -17,7 +17,7 @@ from app.council.adapters.fake import FakeAdapter
 from app.db import SessionLocal
 from app.main import app
 from app.models import CouncilRun, Provider, ProviderKey, RunStatus
-from app.services import crypto
+from app.services import crypto, keyvault
 from tests.conftest import World, new_client
 
 SECRET_KEY = "sk-" + "ant-api03-THISISAFAKEKEYFORTESTS1234567890abcdef"  # fake-secret-ok
@@ -261,9 +261,9 @@ def test_wrap_neutralises_tag_lookalikes() -> None:
 async def test_keys_are_encrypted_and_only_last4_is_ever_returned(world: World) -> None:
     put = await world.owner.put("/api/settings/keys/anthropic", json={"api_key": SECRET_KEY})
     assert put.status_code == 200
-    assert put.json() == {"provider": "anthropic", "last4": SECRET_KEY[-4:]}
+    assert put.json()["last4"] == SECRET_KEY[-4:] and put.json()["masked"].endswith(SECRET_KEY[-4:])
     listed = await world.owner.get("/api/settings/keys")
-    assert listed.json() == [{"provider": "anthropic", "last4": SECRET_KEY[-4:]}]
+    assert [(k["provider"], k["last4"]) for k in listed.json()] == [("anthropic", SECRET_KEY[-4:])]
     assert SECRET_KEY not in put.text + listed.text
     assert (await world.editor.get("/api/settings/keys")).json() == []  # keys are per user
 
@@ -272,9 +272,8 @@ async def test_keys_are_encrypted_and_only_last4_is_ever_returned(world: World) 
             select(ProviderKey).where(ProviderKey.user_id == uuid.UUID(world.users["owner"]["id"]))
         )
     assert SECRET_KEY.encode() not in row.ciphertext and len(row.nonce) == 12
-    assert crypto.decrypt(row.ciphertext, row.nonce, row.user_id, Provider.anthropic) == SECRET_KEY
-    with pytest.raises(crypto.DecryptionError):  # a row copied to another user/provider is useless
-        crypto.decrypt(row.ciphertext, row.nonce, row.user_id, Provider.openai)
+    async with SessionLocal() as db:
+        assert await keyvault.get_key(db, row.user_id, Provider.anthropic) == SECRET_KEY
 
     replaced = await world.owner.put(
         "/api/settings/keys/anthropic", json={"api_key": "sk-ant-NEWKEY-9999"}

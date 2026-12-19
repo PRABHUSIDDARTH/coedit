@@ -14,6 +14,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Integer,
     LargeBinary,
     Numeric,
     Text,
@@ -39,6 +40,7 @@ __all__ = [
     "Membership",
     "Provider",
     "ProviderKey",
+    "ProviderKeyEvent",
     "RagChunk",
     "RagConsent",
     "RagFile",
@@ -286,6 +288,26 @@ class ProviderKey(Base):
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
     last4: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
+    # enc_version 1: ciphertext sealed directly under the master key (legacy). 2: envelope, a
+    # random per-row data key seals the secret and the master key (kek_id) wraps the data key.
+    enc_version: Mapped[int] = mapped_column(Integer, server_default="1")
+    wrapped_dek: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    kek_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    use_count: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class ProviderKeyEvent(Base):
+    """What happened to a user's provider key, never the key: saved, rotated, revoked."""
+
+    __tablename__ = "provider_key_events"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    provider: Mapped[Provider] = mapped_column(Enum(Provider, name="llm_provider"))
+    event: Mapped[str] = mapped_column(Text)  # "saved" | "rotated" | "revoked"
     created_at: Mapped[datetime] = _created_at()
 
 

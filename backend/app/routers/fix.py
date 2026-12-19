@@ -38,6 +38,7 @@ from app.models import FileKind, Provider, Role, User
 from app.ratelimit import ahit
 from app.routers.council import _decrypted_keys
 from app.routers.files import load_file
+from app.services import keyvault
 
 router = APIRouter(prefix="/api", tags=["fix"])
 
@@ -183,6 +184,8 @@ async def _own_adapter(
     key = (await _decrypted_keys(db, user)).get(provider)
     if key is None or provider_modes({provider})[provider] != "live":
         return None
+    await keyvault.mark_used(db, user.id, [provider])
+    await db.commit()
     return factory({provider: key})[provider]
 
 
