@@ -18,3 +18,5 @@ bd1a266d52cda6a269d2df8866df2b0e52c55921:backend/app/rag/onnx_embedder.py:generi
 # files (all-MiniLM-L6-v2 and bge-small-en-v1.5), pinned in the code that checks the download.
 6a3f997e3cb5f4adde0384aca17c7fb1cbd93172:backend/app/rag/onnx_embedder.py:generic-api-key:33
 6a3f997e3cb5f4adde0384aca17c7fb1cbd93172:backend/app/rag/onnx_embedder.py:generic-api-key:45
+# A deliberately wrong ticket secret in a sync metrics test (replaced by "x".repeat(40) afterwards).
+bd575ab7557fe0bfcc0135757f98b173b411d7c1:sync/test/metrics.test.ts:generic-api-key:65

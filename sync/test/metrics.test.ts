@@ -62,7 +62,7 @@ test("connections, flushes and auth failures are counted", async () => {
   assert.ok((sample(during, "coedit_sync_documents") ?? 0) >= 1);
 
   const doc = randomUUID();
-  const bad = connect(server, doc, ticket(doc, "editor", { secret: "wrong-secret-0123456789abcdefghijk" }));
+  const bad = connect(server, doc, ticket(doc, "editor", { secret: "x".repeat(40) }));
   await waitFor(() => bad.status() === "rejected", "a rejected connection");
   const after = await (await scrape(auth)).text();
   assert.ok((sample(after, "coedit_sync_auth_failures_total") ?? 0) >= 1);
