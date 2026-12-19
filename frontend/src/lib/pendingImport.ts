@@ -2,7 +2,8 @@
  * Hand-off for imports. Importing creates an empty doc/sheet through the API, then the editor
  * that opens it writes the content into the shared document (import runs client-side). The content waits here, keyed by file id, and is taken exactly once.
  */
-export type PendingImport = { kind: "doc"; html: string } | { kind: "sheet"; cells: [string, string][] };
+export type PendingImport = { kind: "doc"; html: string } | { kind: "sheet"; cells: [string, string][] }
+  | { kind: "slides"; deck: import("./slides").DeckContent };
 
 const pending = new Map<string, PendingImport>();
 
