@@ -1027,6 +1027,6 @@ queue), rebuilds the seats from the creator's key vault, and holds a lease while
 - A run no worker claims within 10 minutes (`WORKER_UNCLAIMED_SECONDS`) is failed with "No worker picked
   this run up", so a stopped worker shows. A worker that dies mid-run lets its lease lapse and the run is
   failed ("Interrupted by a server restart"); it is not resumed.
-- Order of upgrade: migrate (0028), then API and worker. Scale with `docker compose up -d --scale worker=N`
+- Order of upgrade: migrate (0029), then API and worker. Scale with `docker compose up -d --scale worker=N`
   and `WORKER_CONCURRENCY` (runs per worker, default 4); each run holds a database connection only while
   it writes, but size `max_connections` for the extra processes.

@@ -4,7 +4,7 @@ worker_job is null for a run the API process runs itself (today's behaviour, and
 run that carries a key typed into the request: custom seats). A run with worker_job set waits in `queued`
 until a worker (`python -m app.worker`) claims it with a lease.
 
-Revision ID: 0028
+Revision ID: 0029
 Revises: 0027
 Create Date: 2026-12-19
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision = "0028"
+revision = "0029"
 down_revision = "0027"
 branch_labels = None
 depends_on = None
