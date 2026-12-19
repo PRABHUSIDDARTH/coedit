@@ -6,8 +6,8 @@ has grown (docs/SCALE_AUDIT.md, G1). The current state of a file is its snapshot
 order. Existing documents keep their doc_states row and have no updates. A downgrade drops the log: edits
 not yet folded into a snapshot are lost, so run it only with the sync service stopped after it has flushed.
 
-Revision ID: 0026
-Revises: 0025
+Revision ID: 0027
+Revises: 0026
 Create Date: 2026-12-19
 """
 
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0026"
-down_revision = "0025"
+revision = "0027"
+down_revision = "0026"
 branch_labels = None
 depends_on = None
 
