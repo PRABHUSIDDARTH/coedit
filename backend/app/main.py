@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -35,17 +37,31 @@ from app.startup_checks import log_warnings
 logging_redact.install()
 
 
+async def _sweep_dead_runs() -> None:
+    """Fail runs whose process died while this one lives (another replica was killed)."""
+    while True:
+        await asyncio.sleep(pipeline.LEASE_SECONDS)
+        try:
+            await pipeline.fail_interrupted_runs(grace_for_unleased=True)
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).error("run sweep failed: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     log_warnings(get_settings())
     await pipeline.fail_interrupted_runs()
+    sweeper = asyncio.create_task(_sweep_dead_runs(), name="council-sweeper")
     if get_settings().storage_backend == "nexuscloud":
         # Refuses to start on an unsafe NEXUSCLOUD_BASE_URL (SSRF policy in services/nexuscloud.py).
         backend = storage.get_backend()
         await backend.check_config()  # type: ignore[attr-defined]
         # Refuses to start on a NexusCloud without its free-tier guard, or without a limits file.
         await backend.check_guard(get_settings().nexuscloud_limits_file)  # type: ignore[attr-defined]
-    yield
+    try:
+        yield
+    finally:
+        sweeper.cancel()
 
 
 app = FastAPI(title="coedit API", dependencies=[Depends(csrf_guard)], lifespan=lifespan)
