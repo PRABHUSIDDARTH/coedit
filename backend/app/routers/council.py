@@ -386,6 +386,9 @@ async def start_run(
     cost_cap = min(body.cost_cap_usd, pipeline.HARD_COST_CAP_USD)
     if stage is not None:
         cost_cap = min(cost_cap, STAGE_SEAT_COST_CAP_USD)
+    # a worker rebuilds the adapters from the vault, so only a run that needs nothing typed into
+    # this request can go to one
+    on_worker = pipeline.worker_eligible(bool(body.seats), stage, survey_transport)
     run = CouncilRun(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -399,6 +402,7 @@ async def start_run(
         cost_cap_usd=cost_cap,
         tokens_used=0,
         cost_usd=Decimal(0),
+        worker_job={"v": 1} if on_worker else None,
     )
     db.add(run)
     if survey is not None:
@@ -407,8 +411,9 @@ async def start_run(
         db.add(survey)
     await db.commit()
     await db.refresh(run)
-    # the decrypted keys live only inside these adapters
-    pipeline.launch(run.id, adapters, survey_transport, stage_seat=stage)
+    if not on_worker:
+        # the decrypted keys live only inside these adapters
+        pipeline.launch(run.id, adapters, survey_transport, stage_seat=stage)
     return run_summary(run, survey is not None)
 
 

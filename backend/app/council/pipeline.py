@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import httpx
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, not_, or_, select, update
 
 from app.council import model_text, prompts
 from app.council.adapters.base import (
@@ -747,10 +747,20 @@ async def cancel(run_id: uuid.UUID) -> bool:
     return True
 
 
+def _waiting_for_worker():
+    """Queued for a worker that has not claimed it yet: nothing has died."""
+    return and_(
+        CouncilRun.worker_job.is_not(None),
+        CouncilRun.status == RunStatus.queued,
+        CouncilRun.lease_expires_at.is_(None),
+    )
+
+
 def _not_leased():
     """Active, and no live process vouches for it."""
     return and_(
         CouncilRun.status.in_(ACTIVE),
+        not_(_waiting_for_worker()),
         or_(CouncilRun.lease_expires_at.is_(None), CouncilRun.lease_expires_at < func.now()),
     )
 
@@ -780,4 +790,47 @@ async def fail_interrupted_runs(*, grace_for_unleased: bool = False) -> int:
                 )
             )
             await db.commit()
+        return len(ids)
+
+
+def worker_eligible(
+    custom_seats: bool, stage_seat: object, survey_transport: object, resumed: bool = False
+) -> bool:
+    """Can a worker process run this? Only if nothing it needs lives only in the request: a key
+    typed into a custom seat (never stored), a stage seat (same), a test transport, a resume point."""
+    from app.config import get_settings
+
+    settings = get_settings()
+    return (
+        settings.council_execution == "worker"
+        and settings.storage_backend == "local"  # the worker is given no NexusCloud settings
+        and not custom_seats
+        and stage_seat is None
+        and survey_transport is None
+        and not resumed
+    )
+
+
+async def fail_unclaimed(max_age_seconds: int) -> int:
+    """Fail worker-run runs no worker picked up: usually there is no worker."""
+    async with SessionLocal() as db:
+        ids = (
+            await db.scalars(
+                select(CouncilRun.id).where(
+                    _waiting_for_worker(),
+                    CouncilRun.created_at < func.now() - timedelta(seconds=max_age_seconds),
+                )
+            )
+        ).all()
+        for run_id in ids:
+            await db.execute(
+                update(CouncilRun)
+                .where(CouncilRun.id == run_id, _waiting_for_worker())
+                .values(
+                    status=RunStatus.failed,
+                    error="No worker picked this run up. Is the worker running?",
+                    finished_at=func.now(),
+                )
+            )
+        await db.commit()
         return len(ids)
