@@ -65,6 +65,11 @@ jobs:
         working-directory: backend
       # -o db: the Makefile's db target starts Compose; here the service above is the database
       - run: make -o db test-backend
+      # again with the API connected as coedit_app, a role that owns nothing, as in production
+      # (backend/sql/app_role_grants.sql): row-level security applies to every test
+      - run: make -o db test-backend
+        env:
+          TEST_AS_APP_ROLE: "1"
 
   sync-tests:
     runs-on: ubuntu-24.04

@@ -146,6 +146,7 @@ The weights and training data are not in this repository. By default the server 
 
 A chat panel answers questions from a workspace's documents, sheets and comments with citations, or says "not found in this workspace". Retrieval only reads files the asking user can read, enforced in the SQL query. It is off unless `RAG_EMBED_DIR` points at the local CPU embedding model, and answers from a hosted model are **off for each workspace until its owner turns them on**. There is a daily question cap per user. The model decides whether the retrieved text answers a question, and may abstain; **this has only been tested with scripted and fake models**. Setup, limits, eval numbers and what was not tested: [docs/RAG.md](docs/RAG.md).
 
+- **Database role:** row-level security on the search index only applies when the API connects as the `coedit_app` role, which `deploy/prod` now sets up (`DATABASE_URL` for the API, `MIGRATION_DATABASE_URL` for migrations); the development compose file still uses one owner role, where it does nothing. Existing installs must run `deploy/prod/scripts/create_app_role.sh` once ([DEPLOY.md](docs/DEPLOY.md#database-roles)). Tested against local PostgreSQL 16, not the production stack.
 - New direct dependencies: `pycrdt`, `onnxruntime`, `tokenizers`, `numpy`. The model weights (bge-small-en-v1.5, MIT per its model card; see docs/RAG.md) are downloaded separately and not committed.
 
 ## Honest status

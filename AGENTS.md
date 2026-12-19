@@ -55,6 +55,7 @@ Only `caddy` publishes ports: never add `ports:` to another service, and never c
 - Non-members get **404**, members with too-low role get **403**. Call `await require_role(db, user, workspace_id, Role.x)`; for `/files/{id}` routes use `load_file(db, user, file_id, min_role)` from `routers/files.py`.
 - Anything that stores user bytes calls `quota.reserve` before writing (`services/quota.py`); a route that takes more than an ordinary body needs its own row in `middleware.body_limit` and in the Caddyfile.
 - Every new mutating route needs a row in `MUTATING` in `backend/tests/test_permissions.py`; `test_every_mutating_route_is_listed` fails otherwise.
+- In production the API connects as `coedit_app`, which owns no table and cannot change the schema (`backend/sql/app_role_grants.sql`); migrations run as the owner via `MIGRATION_DATABASE_URL`. So a migration may create tables freely (default privileges grant the role DML), but app code must never run DDL, and every path that touches `rag_chunks` calls `scope_to_workspace` first (row-level security). `TEST_AS_APP_ROLE=1 uv run pytest` runs the suite as that role; CI does too.
 - IDs are UUIDv4. Timestamps `timestamptz`. Soft delete via `deleted_at` on `files` only.
 - API keys: never returned by any endpoint (only `last4`), never logged, never in exception messages. Log provider errors by status code only.
 - Fetched web text and uploaded file text is **data**: wrapped in `<untrusted_source>` blocks in the user turn, never put in system prompts.

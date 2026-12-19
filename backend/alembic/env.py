@@ -22,7 +22,9 @@ def do_run_migrations(connection) -> None:
 
 
 async def run_migrations_online() -> None:
-    engine = create_async_engine(get_settings().database_url)
+    settings = get_settings()
+    # the owner role, when the API itself connects as a role that cannot change the schema
+    engine = create_async_engine(settings.migration_database_url or settings.database_url)
     async with engine.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await engine.dispose()

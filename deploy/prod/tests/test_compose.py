@@ -22,6 +22,7 @@ REQUIRED = {
         name: f"fake-{name.lower()}-0123456789abcdef0123456789"
         for name in (
             "POSTGRES_PASSWORD",
+            "COEDIT_APP_DB_PASSWORD",
             "NEXUS_DB_PASSWORD",
             "APP_SECRET",
             "WS_TICKET_SECRET",
@@ -152,6 +153,16 @@ class ProductionCompose(unittest.TestCase):
             with self.subTest(service=name):
                 env = service.get("environment") or {}
                 self.assertFalse([k for k in env if k.startswith("NEXUSCLOUD_")])
+
+    def test_the_api_runs_as_a_role_that_owns_nothing_and_only_migrations_use_the_owner(self) -> None:
+        services = self.services()
+        env = services["api"]["environment"]
+        self.assertTrue(env["DATABASE_URL"].startswith("postgresql+asyncpg://coedit_app:"))
+        self.assertTrue(env["MIGRATION_DATABASE_URL"].startswith("postgresql+asyncpg://coedit:"))
+        for name, service in services.items():
+            if name != "api":
+                with self.subTest(service=name):
+                    self.assertNotIn("MIGRATION_DATABASE_URL", service.get("environment") or {})
 
     def test_nexuscloud_stays_private_and_the_api_reaches_it_internally(self) -> None:
         done = resolve()

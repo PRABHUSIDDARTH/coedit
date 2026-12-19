@@ -362,6 +362,40 @@ older than its stored objects, and a deleting sweep would remove the newer ones.
 drop the `_before_` database yourself; it takes disk space until then. A consent given after the
 restored backup was taken is gone with it: those users are asked again.
 
+## Database roles
+
+Two roles use the `coedit` database. **`coedit`** (the server's superuser) owns the tables and runs
+migrations: only the `api` container's start-up migration uses it (`MIGRATION_DATABASE_URL`).
+**`coedit_app`** is the role the API serves requests as (`DATABASE_URL`). It may read and write rows
+and nothing else: it owns no table, cannot create, alter or drop anything, is not a superuser and
+cannot bypass row-level security. That is what makes the policy on `rag_chunks` (migration `0019`)
+do anything: the owner and superusers skip it. The `sync` service still connects as `coedit`.
+
+- **New install:** nothing to do beyond setting `COEDIT_APP_DB_PASSWORD` in `.env`
+  (`openssl rand -hex 24`, different from `POSTGRES_PASSWORD`). `postgres-init/20-app-role.sh` and
+  `21-app-role-grants.sql` create the role when the empty volume is first started.
+- **Existing install** (the volume already exists, so those scripts do not run again): set
+  `COEDIT_APP_DB_PASSWORD` in `.env`, then, with the `db` container running and **before**
+  `dc up -d` recreates `api`:
+
+  ```bash
+  set -a; . deploy/prod/.env; set +a
+  deploy/prod/scripts/create_app_role.sh      # prints "coedit_app is ready"; safe to run again
+  ```
+
+  The API refuses to start with a role that does not exist, so a forgotten step shows up as a
+  failing `api`, not as a silent downgrade. To go back, check out the old commit: it connects as
+  `coedit` again.
+- **Restoring a dump on a new, empty volume:** run `create_app_role.sh` after the volume's first
+  start and before the restore, because roles are not part of a database dump (the restored grants
+  name `coedit_app`). A restore into an existing volume keeps the role.
+- **Checks you can run:** `dc exec db psql -U coedit coedit -c "select rolsuper, rolbypassrls from pg_roles where rolname = 'coedit_app'"` shows two `f`. In the test suite, `TEST_AS_APP_ROLE=1 uv run pytest` runs
+  every backend test with the API connected as this role, and `tests/test_db_role.py` checks what the
+  role cannot do.
+- **Not done:** `sync` has not been moved to `coedit_app`, and no test has run against the production
+  compose file's database containers. Rotating the password means running the script again with a new
+  value and restarting `api`.
+
 ## Updating, and rolling back
 
 **Update**
