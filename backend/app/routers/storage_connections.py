@@ -45,7 +45,7 @@ class ConnectOut(BaseModel):
 def _done(result: str) -> RedirectResponse:
     query = urlencode({"gdrive": result})
     return RedirectResponse(
-        f"{get_settings().web_origin}/settings?{query}", status.HTTP_303_SEE_OTHER
+        f"{get_settings().web_origin}/app/settings?{query}", status.HTTP_303_SEE_OTHER
     )
 
 

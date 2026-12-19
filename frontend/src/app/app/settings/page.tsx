@@ -1,9 +1,12 @@
 "use client";
 
 import { Monitor, Moon, Sun } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { useTheme } from "next-themes";
 import { useMe } from "@/api/auth";
 import { PageHead } from "@/components/admin/bits";
+import { DriveStorage } from "@/components/app/drive-storage";
 import { MembersPanel } from "@/components/app/members-panel";
 import { ProviderKeys } from "@/components/council/keys";
 import { HostedAnswersToggle } from "@/components/rag/hosted-toggle";
@@ -41,15 +44,17 @@ function Appearance() {
   );
 }
 
-export default function Settings() {
+function SettingsPage() {
   usePageMeta({ title: "Settings", peers: [] });
   const me = useMe();
   const { current } = useCurrentWorkspace();
+  // Coming back from Google (?gdrive=…) lands on the Storage tab, where the result is shown.
+  const [tab, setTab] = useState(useSearchParams().has("gdrive") ? "storage" : "profile");
   return (
     <div className="page-x py-8">
-      <PageHead title="Settings" body="Your account, this workspace, your provider keys and how Coedit looks." />
-      <Tabs defaultValue="profile">
-        <TabsList className="mb-6 flex-wrap"><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="workspace">Workspace</TabsTrigger><TabsTrigger value="members">Members</TabsTrigger><TabsTrigger value="keys">API keys</TabsTrigger><TabsTrigger value="appearance">Appearance</TabsTrigger></TabsList>
+      <PageHead title="Settings" body="Your account, this workspace, your provider keys, where your files are stored and how Coedit looks." />
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className="mb-6 flex-wrap"><TabsTrigger value="profile">Profile</TabsTrigger><TabsTrigger value="workspace">Workspace</TabsTrigger><TabsTrigger value="members">Members</TabsTrigger><TabsTrigger value="keys">API keys</TabsTrigger><TabsTrigger value="storage">Storage</TabsTrigger><TabsTrigger value="appearance">Appearance</TabsTrigger></TabsList>
 
         <TabsContent value="profile">
           <dl className="grid max-w-md gap-4"><Fact label="Name" value={me.data?.display_name ?? "…"} /><Fact label="Email" value={me.data?.email ?? "…"} /><Fact label="Member since" value={me.data ? new Date(me.data.created_at).toLocaleDateString("en", { dateStyle: "medium" }) : "…"} /></dl>
@@ -77,8 +82,14 @@ export default function Settings() {
           </div>
         </TabsContent>
 
+        <TabsContent value="storage"><DriveStorage /></TabsContent>
+
         <TabsContent value="appearance"><Appearance /></TabsContent>
       </Tabs>
     </div>
   );
+}
+
+export default function Settings() {
+  return <Suspense fallback={null}><SettingsPage /></Suspense>;
 }

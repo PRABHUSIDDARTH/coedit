@@ -3,7 +3,7 @@
 A user can connect their own Google Drive and keep new uploaded files there instead of on the
 server. NexusCloud and the local volume work as before. **Status: the code is tested only against
 a fake Drive (`backend/tests/storage_contract/fake_drive.py`). It has never run against real
-Google.** The settings page is not built yet; the API below is.
+Google.** The page is Settings, Storage tab.
 
 ## Turning it on
 Set `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and `GOOGLE_OAUTH_REDIRECT_URI`
@@ -17,7 +17,7 @@ refresh tokens after 7 days. Scope requested: `drive.file` (Coedit sees only fil
 |---|---|
 | `GET /api/storage/gdrive` | availability, connected account, status (`ok` / `needs_reconnect`), choice, versions held in Drive |
 | `POST /api/storage/gdrive/connect` | returns the Google consent URL (PKCE, single-use state) |
-| `GET /api/storage/gdrive/callback` | Google returns here; redirects to `<WEB_ORIGIN>/settings?gdrive=<result>` |
+| `GET /api/storage/gdrive/callback` | Google returns here; redirects to `<WEB_ORIGIN>/app/settings?gdrive=<result>` |
 | `PUT /api/storage/gdrive/preference` | `{"enabled": true}`: new files you own go to your Drive |
 | `POST /api/storage/gdrive/move-back` | moves up to 20 versions back to server storage; repeat until `remaining` is 0 |
 | `DELETE /api/storage/gdrive` | revokes at Google and forgets the token; refused while versions are still in Drive |
