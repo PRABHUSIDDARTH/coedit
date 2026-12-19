@@ -81,4 +81,6 @@ async def test_slides_file_gets_a_realtime_ticket_and_viewers_are_read_only(worl
     assert decode((await world.editor.post(url)).json()["ticket"])["role"] == "editor"
     assert (await world.viewer.post(url)).json()["read_only"] is True
     assert (await world.outsider.post(url)).status_code == 404
-    assert (await world.viewer.post(f"{ws}/files", json={"name": "D", "kind": "slides"})).status_code == 403
+    assert (
+        await world.viewer.post(f"{ws}/files", json={"name": "D", "kind": "slides"})
+    ).status_code == 403
