@@ -1,5 +1,7 @@
+import pytest
 from httpx import AsyncClient
 
+from app.config import get_settings
 from tests.conftest import CSRF, PASSWORD, new_client, register, unique_email
 
 
@@ -160,3 +162,25 @@ async def test_web_session_refused_after_the_device_is_revoked(client: AsyncClie
         await phone.post("/api/auth/mobile/logout", headers=_bearer(tokens))
         resp = await phone.post("/api/auth/mobile/web-session", headers=_bearer(tokens))
         assert resp.status_code == 401
+
+
+async def test_mobile_login_and_refresh_are_rate_limited(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both calls were missing an `await` once, which silently disabled their limits."""
+    monkeypatch.setattr(get_settings(), "rate_limit_ip_max", 3)
+    bad = {"email": unique_email(), "password": "x" * 12, "device_name": "Pixel"}
+    codes = [
+        (await client.post("/api/auth/mobile/login", json=bad, headers=CSRF)).status_code
+        for _ in range(4)
+    ]
+    assert codes == [401, 401, 401, 429]
+    refresh = [
+        (
+            await client.post(
+                "/api/auth/mobile/refresh", json={"refresh_token": "r" * 40}, headers=CSRF
+            )
+        ).status_code
+        for _ in range(4)
+    ]
+    assert refresh[-1] == 429

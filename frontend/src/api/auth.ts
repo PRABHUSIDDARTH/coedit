@@ -78,3 +78,15 @@ export function useLogout() {
     },
   });
 }
+
+/** Sign out of every browser and phone, this one included. */
+export function useLogoutEverywhere() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>("/auth/logout-all", { method: "POST" }),
+    onSuccess: () => {
+      qc.setQueryData(ME_KEY, null);
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== ME_KEY[0] });
+    },
+  });
+}

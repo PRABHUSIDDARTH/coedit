@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { useLogout, useMe } from "@/api/auth";
+import { useLogout, useLogoutEverywhere, useMe } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { useCreateWorkspace } from "@/api/workspaces";
 import { NameDialog } from "@/components/app/dialogs";
@@ -37,6 +37,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { workspaces, current, tree } = useCurrentWorkspace();
   const me = useMe();
   const logout = useLogout();
+  const logoutEverywhere = useLogoutEverywhere();
   const createWorkspace = useCreateWorkspace();
   const [naming, setNaming] = useState(false);
   const { actions, inputs } = useFileActions(current?.id ?? "", tree.data, onNavigate);
@@ -111,6 +112,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <DropdownMenuLabel className="truncate">{user.email}</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => router.push("/app/settings")}><Settings /> Settings</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => logout.mutate(undefined, { onSuccess: () => router.replace("/login") })}><LogOut /> Sign out</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => logoutEverywhere.mutate(undefined, { onSuccess: () => router.replace("/login") })}><LogOut /> Sign out everywhere</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}

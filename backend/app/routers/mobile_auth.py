@@ -74,7 +74,7 @@ def _unauthenticated() -> HTTPException:
 
 @router.post("/login", response_model=TokensOut)
 async def mobile_login(body: MobileLoginIn, request: Request, db: DbSession) -> TokensOut:
-    enforce(request, "login", body.email)
+    await enforce(request, "login", body.email)
     user = await db.scalar(select(User).where(User.email == body.email))
     if not await verify_password(user.password_hash if user else None, body.password):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
@@ -109,7 +109,7 @@ async def mobile_login(body: MobileLoginIn, request: Request, db: DbSession) -> 
 
 @router.post("/refresh", response_model=TokensOut)
 async def mobile_refresh(body: RefreshIn, request: Request, db: DbSession) -> TokensOut:
-    enforce(request, "refresh", "-")
+    await enforce(request, "refresh", "-")
     digest = hash_refresh_token(body.refresh_token)
     now = datetime.now(UTC)
 

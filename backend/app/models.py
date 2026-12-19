@@ -66,6 +66,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text)
     display_name: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Browser session tokens carry the value they were issued under; "sign out everywhere"
+    # bumps it, which invalidates all of them (app/security.py).
+    session_version: Mapped[int] = mapped_column(server_default="0", default=0)
 
 
 class Role(enum.StrEnum):

@@ -70,6 +70,7 @@ EXEMPT = {
     ("POST", "/api/auth/register"),  # public
     ("POST", "/api/auth/login"),  # public
     ("POST", "/api/auth/logout"),  # own session only
+    ("POST", "/api/auth/logout-all"),  # own account only
     # Mobile sign-in: public (login, refresh by token) or the caller's own device sessions only.
     # Covered by tests/test_mobile_auth.py.
     ("POST", "/api/auth/mobile/login"),

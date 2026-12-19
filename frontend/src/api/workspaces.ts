@@ -33,6 +33,24 @@ export interface Tree {
   files: FileEntry[];
 }
 
+interface TreePage extends Tree {
+  /** Pass as `after` for the next page of files; null on the last page. */
+  next_after: string | null;
+}
+
+/** The whole tree, fetched a page of files at a time (folders come with the first page). */
+export async function fetchTree(workspaceId: string): Promise<Tree> {
+  const first = await api<TreePage>(`/workspaces/${workspaceId}/tree`);
+  let page = first;
+  const files = [...first.files];
+  // each page is bounded by the server; a malformed cursor loop is bounded here too
+  for (let i = 0; page.next_after && i < 1000; i++) {
+    page = await api<TreePage>(`/workspaces/${workspaceId}/tree?after=${encodeURIComponent(page.next_after)}`);
+    files.push(...page.files);
+  }
+  return { role: first.role, folders: first.folders, files };
+}
+
 export interface Member {
   user_id: string;
   email: string;
@@ -57,7 +75,7 @@ export function useCreateWorkspace() {
 export function useTree(workspaceId: string) {
   return useQuery({
     queryKey: ["tree", workspaceId],
-    queryFn: () => api<Tree>(`/workspaces/${workspaceId}/tree`),
+    queryFn: () => fetchTree(workspaceId),
     enabled: workspaceId !== "",
     retry: false,
   });

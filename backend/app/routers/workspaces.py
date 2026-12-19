@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, EmailStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,10 +61,17 @@ class FileOut(BaseModel):
     updated_at: datetime
 
 
+TREE_PAGE = 2000
+TREE_MAX_PAGE = 5000
+
+
 class TreeOut(BaseModel):
     role: Role
+    # Every folder, on the first page only (no `after`); later pages carry files alone.
     folders: list[FolderOut]
     files: list[FileOut]
+    # Pass as `after` to get the next page of files; None when this was the last page.
+    next_after: uuid.UUID | None = None
 
 
 def workspace_out(ws: Workspace, role: Role) -> WorkspaceOut:
@@ -99,20 +107,34 @@ async def get_workspace(workspace_id: uuid.UUID, user: CurrentUser, db: DbSessio
 
 
 @router.get("/{workspace_id}/tree", response_model=TreeOut)
-async def get_tree(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -> TreeOut:
+async def get_tree(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=TREE_MAX_PAGE)] = TREE_PAGE,
+    after: uuid.UUID | None = None,
+) -> TreeOut:
+    """The workspace's folders and files, files paged by id (keyset, so a page costs the same
+    however deep it is). A client that wants everything follows `next_after` until it is None."""
     role = await require_role(db, user, workspace_id, Role.viewer)
-    folders = await db.scalars(
-        select(Folder).where(Folder.workspace_id == workspace_id).order_by(Folder.name)
-    )
-    files = await db.scalars(
-        select(File)
-        .where(File.workspace_id == workspace_id, File.deleted_at.is_(None))
-        .order_by(File.name)
-    )
+    folders: list[Folder] = []
+    if after is None:
+        folders = list(
+            await db.scalars(
+                select(Folder).where(Folder.workspace_id == workspace_id).order_by(Folder.name)
+            )
+        )
+    query = select(File).where(File.workspace_id == workspace_id, File.deleted_at.is_(None))
+    if after is not None:
+        query = query.where(File.id > after)
+    rows = list((await db.scalars(query.order_by(File.id).limit(limit + 1))).all())
+    more = len(rows) > limit
+    rows = rows[:limit]
     return TreeOut(
         role=role,
         folders=[FolderOut.model_validate(f) for f in folders],
-        files=[FileOut.model_validate(f) for f in files],
+        files=[FileOut.model_validate(f) for f in rows],
+        next_after=rows[-1].id if more else None,
     )
 
 
