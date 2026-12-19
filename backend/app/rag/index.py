@@ -19,13 +19,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import File, FileKind, RagChunk, RagFile
 from app.rag import chunk
 from app.rag.embed import Embedder
-from app.rag.extract import BadState, doc_segments, sheet_segments
+from app.rag.extract import BadState, doc_segments, sheet_segments, slides_segments
 from app.rag.tenant import scope_to_workspace
 from app.services import docstate
 
 log = logging.getLogger(__name__)
 
-_EXTRACTORS = {FileKind.doc: doc_segments, FileKind.sheet: sheet_segments}
+_EXTRACTORS = {
+    FileKind.doc: doc_segments,
+    FileKind.sheet: sheet_segments,
+    FileKind.slides: slides_segments,
+}
 _BATCH = 32
 
 

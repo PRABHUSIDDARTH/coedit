@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 
 import pytest
+from pycrdt import Array, Map
 
 from app.rag.chunk import MAX_CHARS, chunk_segments
-from app.rag.extract import BadState, Segment, doc_segments, sheet_segments
+from app.rag.extract import BadState, Segment, doc_segments, sheet_segments, slides_segments
 
 _FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "rag_yjs.json").read_text())
 
@@ -95,3 +96,31 @@ def test_every_sheet_chunk_after_the_first_repeats_the_header_row() -> None:
     assert len(chunks) > 1
     assert all(c.text.startswith("A1: Item | B1: Cost") for c in chunks)
     assert all(len(c.text) <= MAX_CHARS for c in chunks)
+
+
+def _deck_state() -> bytes:
+    from pycrdt import Doc, Text
+
+    doc = Doc()
+    doc["order"] = order = Array()
+    doc["slides"] = slides = Map()
+    for slide_id, texts, notes in (
+        ("s1", [(1, "Roadmap"), (0, "Q1 goals")], "Mention the budget"),
+        ("s2", [], ""),
+        ("s3", [(0, "Thanks  everyone")], ""),
+    ):
+        order.append(slide_id)
+        elements = {}
+        for n, (z, text) in enumerate(texts):
+            elements[f"e{n}"] = Map({"type": "text", "z": z, "text": Text(text)})
+        elements["shape"] = Map({"type": "rect", "z": 5, "text": Text("")})
+        slides[slide_id] = Map({"bg": "#fff", "notes": Text(notes), "elements": Map(elements)})
+    return doc.get_update()
+
+
+def test_slides_give_one_segment_per_slide_with_text_back_to_front_and_notes() -> None:
+    assert [(s.kind, s.locator, s.text) for s in slides_segments(_deck_state())] == [
+        ("slides", "slide 1", "Q1 goals\nRoadmap\nSpeaker notes: Mention the budget"),
+        ("slides", "slide 3", "Thanks everyone"),
+    ]
+    assert slides_segments(state("empty")) == []

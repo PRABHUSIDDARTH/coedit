@@ -6,7 +6,7 @@ export interface Citation {
   file_name: string;
   chunk_id: string;
   chunk: number;
-  kind: "doc" | "sheet" | "comment";
+  kind: "doc" | "sheet" | "slides" | "comment";
   locator: string;
   quote: string;
 }
@@ -46,4 +46,4 @@ export const giveAskConsent = (notice: NonNullable<AskConsent["notice"]>): Promi
   api("/rag/consent", { method: "POST", body: { provider: notice.provider, notice_version: notice.version } });
 
 export const citationHref = (citation: Pick<Citation, "kind" | "file_id">): string =>
-  `/app/${citation.kind === "sheet" ? "sheet" : "doc"}/${encodeURIComponent(citation.file_id)}`;
+  `/app/${citation.kind === "sheet" || citation.kind === "slides" ? citation.kind : "doc"}/${encodeURIComponent(citation.file_id)}`;
