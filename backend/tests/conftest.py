@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 # Test-only secrets, set before app modules import Settings.
 os.environ.setdefault("APP_SECRET", "test-app-secret-0123456789abcdefghij")
 os.environ.setdefault("WS_TICKET_SECRET", "test-ws-secret-0123456789abcdefghijk")
+os.environ.setdefault("KEY_CHECK_ENABLED", "false")  # no live provider calls from tests
 os.environ.setdefault("KEY_ENCRYPTION_KEY", base64.b64encode(b"k" * 32).decode())
 
 # Every test shares one client address, so the suite runs with the limits effectively off;

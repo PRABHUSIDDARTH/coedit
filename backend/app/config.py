@@ -143,6 +143,8 @@ class Settings(BaseSettings):
     google_oauth_redirect_uri: str = ""
 
     council_fake: bool = False
+    # On save, ask the provider once whether a user's key works (services/keycheck.py).
+    key_check_enabled: bool = True
     council_model_anthropic: str = "claude-sonnet-5-5"
     anthropic_base_url: str | None = None  # tests point this at a local stub
     openai_base_url: str | None = None
