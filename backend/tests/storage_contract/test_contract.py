@@ -23,18 +23,21 @@ from app.services.storage_contract import (
     StorageUnsupported,
 )
 from tests.storage_contract.fake import FakeDriver
+from tests.storage_contract.fake_drive import GdriveDriver
 from tests.storage_contract.nexuscloud_driver import NexusCloudDriver, stack_configured
 
 MIB = 1024 * 1024
 LIMIT = 1024 * MIB
 
 
-@pytest.fixture(params=["fake", "nexuscloud"])
+@pytest.fixture(params=["fake", "nexuscloud", "gdrive"])
 async def world(request, tmp_path):
     if request.param == "nexuscloud":
         if not stack_configured():
             pytest.skip("local NexusCloud stack not configured (STORAGE_CONTRACT_STACK)")
         driver = NexusCloudDriver()
+    elif request.param == "gdrive":
+        driver = GdriveDriver(tmp_path)
     else:
         driver = FakeDriver(tmp_path)
     await driver.start()
@@ -42,6 +45,12 @@ async def world(request, tmp_path):
         yield driver
     finally:
         await driver.close()
+
+
+def needs_share_links(world) -> None:
+    """Share links are optional: Drive cannot make one that expires (StorageUnsupported)."""
+    if not getattr(world, "supports_share_links", True):
+        pytest.skip("this backend has no expiring share links (see the unsupported case)")
 
 
 class Bytes:
@@ -184,8 +193,9 @@ async def test_bad_credential_is_denied_on_every_operation(world) -> None:
         "delete": lambda: bad.delete(key),
         "list": bad.list,
         "quota": bad.quota,
-        "share_link": lambda: bad.share_link(key, 3600),
     }
+    if getattr(world, "supports_share_links", True):
+        operations["share_link"] = lambda: bad.share_link(key, 3600)
     for name, operation in operations.items():
         with pytest.raises(StoragePermissionDenied):
             await operation()
@@ -199,8 +209,9 @@ async def test_another_tenant_cannot_read_share_list_or_delete(world) -> None:
     refused = (storage.StorageMissing, StoragePermissionDenied)
     with pytest.raises(refused):
         await fetch_all(intruder, key)
-    with pytest.raises(refused):
-        await intruder.share_link(key, 3600)
+    if getattr(world, "supports_share_links", True):
+        with pytest.raises(refused):
+            await intruder.share_link(key, 3600)
     assert await listed(intruder) == {}
     try:
         await intruder.delete(key)
@@ -214,6 +225,7 @@ async def test_another_tenant_cannot_read_share_list_or_delete(world) -> None:
 
 
 async def test_share_link_works_without_credentials_and_states_its_expiry(world) -> None:
+    needs_share_links(world)
     key = (await store(world.adapter(), b"shared bytes")).key
     asked_at = datetime.now(UTC)
     link = await world.adapter().share_link(key, 3600)
@@ -223,6 +235,7 @@ async def test_share_link_works_without_credentials_and_states_its_expiry(world)
 
 
 async def test_share_link_stops_working_after_a_short_expiry(world) -> None:
+    needs_share_links(world)
     key = (await store(world.adapter(), b"briefly")).key
     if world.min_share_ttl > 3:
         # Known limit, not a bug: NexusCloud fixes link lifetime at 3600 s, so the client refuses
@@ -239,6 +252,7 @@ async def test_share_link_stops_working_after_a_short_expiry(world) -> None:
 
 
 async def test_share_link_cannot_be_extended_by_editing_it(world) -> None:
+    needs_share_links(world)
     key = (await store(world.adapter(), b"fixed term")).key
     link = await world.adapter().share_link(key, 3600)
     edited = world.extend_expiry(link.url)
@@ -249,6 +263,7 @@ async def test_share_link_cannot_be_extended_by_editing_it(world) -> None:
 
 
 async def test_share_link_stops_working_after_delete(world) -> None:
+    needs_share_links(world)
     key = (await store(world.adapter(), b"withdrawn")).key
     link = await world.adapter().share_link(key, 3600)
     await world.adapter().delete(key)
@@ -258,8 +273,18 @@ async def test_share_link_stops_working_after_delete(world) -> None:
 
 
 async def test_share_link_for_a_missing_object_is_missing(world) -> None:
+    needs_share_links(world)
     with pytest.raises(storage.StorageMissing):
         await world.adapter().share_link(str(uuid.uuid4()), 3600)
+
+
+async def test_a_backend_without_expiring_links_says_so(world) -> None:
+    if getattr(world, "supports_share_links", True):
+        pytest.skip("this backend has share links")
+    key = (await store(world.adapter(), b"not linkable")).key
+    with pytest.raises(StorageUnsupported):
+        await world.adapter().share_link(key, 3600)
+    assert await fetch_all(world.adapter(), key) == b"not linkable"  # and nothing was exposed
 
 
 # --- provider failure --------------------------------------------------------------------------
@@ -269,8 +294,8 @@ async def test_provider_down_put_is_unavailable_and_leaves_nothing(world) -> Non
     await world.provider_down()
     with pytest.raises(StorageUnavailable):
         await store(world.adapter(), b"nowhere to go")
+    await world.provider_up()  # a backend that is itself the provider cannot list while down
     assert await listed(world.adapter()) == {}
-    await world.provider_up()
     assert await world.provider_object_count() == 0
 
 
@@ -294,6 +319,8 @@ async def test_provider_down_delete_fails_and_a_later_success_means_gone(world) 
 
 
 async def test_one_broken_provider_put_goes_to_the_next(world) -> None:
+    if not getattr(world, "routes_between_providers", True):
+        pytest.skip("this backend is one provider: nothing to route between")
     await world.break_preferred_provider(len(b"reroute me"))
     stored = await store(world.adapter(), b"reroute me")
     assert await fetch_all(world.adapter(), stored.key) == b"reroute me"
@@ -318,7 +345,10 @@ async def test_concurrent_uploads_all_round_trip(world) -> None:
 
 async def test_errors_carry_only_a_status(world, caplog) -> None:
     key = (await store(world.adapter(), b"secretive")).key
-    link = await world.adapter().share_link(key, 3600)
+    link_text = ""
+    if getattr(world, "supports_share_links", True):
+        link = await world.adapter().share_link(key, 3600)
+        link_text = link.url
     await world.provider_down()
     messages = []
     for operation in (
@@ -330,5 +360,7 @@ async def test_errors_carry_only_a_status(world, caplog) -> None:
         messages.append(f"{caught.value} {caught.value!r} {caught.value.__cause__!r}")
     await world.provider_up()
     text = " ".join(messages) + caplog.text
-    for secret in [*world.secrets(), link.url, link.url.split("?")[-1]]:
+    for secret in [*world.secrets(), link_text, link_text.split("?")[-1]]:
+        if not secret:
+            continue
         assert secret not in text

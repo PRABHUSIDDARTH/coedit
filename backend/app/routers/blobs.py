@@ -18,7 +18,8 @@ from app.models import File, FileKind, FileVersion, Role, User
 from app.routers.files import load_file
 from app.routers.folders import folder_in_workspace
 from app.routers.workspaces import FileOut
-from app.services import quota, storage
+from app.services import quota, storage, storage_drive
+from app.services.gdrive import GoogleDriveBackend
 from app.services.storage_contract import POOL_FULL, StorageQuotaExceeded
 
 router = APIRouter(prefix="/api/files", tags=["blobs"])
@@ -183,8 +184,12 @@ async def download_version(
         "Content-Security-Policy": "sandbox; default-src 'none'",
         "Cache-Control": "private, no-store",
     }
+    backend = None
     try:
-        backend = storage.backend_for(version.storage_backend, version.storage_connection_id)
+        if version.storage_connection_id is not None:
+            backend = await storage_drive.backend_for_connection(db, version.storage_connection_id)
+        else:
+            backend = storage.backend_for(version.storage_backend, None)
         if isinstance(backend, storage.LocalBackend):
             path = storage.blob_path(version.storage_key)
             if not path.is_file():
@@ -202,6 +207,8 @@ async def download_version(
     except storage.StorageMissing:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "The stored file is missing") from None
     except storage.StorageError:
+        if version.storage_connection_id is not None and isinstance(backend, GoogleDriveBackend):
+            await storage_drive.note_denied(db, version.storage_connection_id, backend)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Storage is unavailable") from None
     quoted = quote(row.name)
     disposition = (
