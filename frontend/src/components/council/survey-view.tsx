@@ -219,6 +219,7 @@ export function SurveyView({ run, workspaceId, seats, stageSeat, canManage }: { 
         </div>
         <Progress value={percent} className="mt-3 h-2" aria-label="Survey progress" />
         <p className="mt-1.5 text-xs text-ink-3" aria-live="polite">{data.progress.valid + data.progress.invalid} of {data.progress.total} answered ({percent}%): {data.progress.valid} valid, {data.progress.invalid} dropped. N={data.n}, seed {data.seed}.</p>
+        {data.respondent_seat && <p className="mt-1 text-xs text-ink-3">Respondents played by {data.respondent_seat} on your key: ${Number(data.respondent_cost_usd).toFixed(4)} of a ${Number(data.respondent_cost_cap_usd ?? 0).toFixed(2)} survey cap ({data.respondent_tokens.toLocaleString()} tokens).</p>}
         {rerunnable && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" variant="outline" disabled={action.isPending} onClick={() => go({ kind: "rerun", seats, stageSeat })}>{rerunLabel(data.failed_stage)}</Button>

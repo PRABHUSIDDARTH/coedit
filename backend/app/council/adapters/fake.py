@@ -81,6 +81,25 @@ Demo output from the fake provider.
 """
 
 
+def _fake_batch(user: str) -> str:
+    """Answers for a batch of survey personas (seat respondents): varied but deterministic."""
+    out = []
+    for ident in re.findall(r"^id (\d+):", user, re.MULTILINE):
+        i = int(ident)
+        out.append(
+            {
+                "id": i,
+                "problem_severity": 1 + i % 5,
+                "would_use": 1 + (i * 3) % 5,
+                "would_pay_band": i % 3,
+                "biggest_concern": "volunteers may not open it",
+                "must_have": "reminders",
+                "dealbreaker": "needing an account for every volunteer",
+            }
+        )
+    return json.dumps(out)
+
+
 class FakeAdapter:
     accepts_sampling = True
 
@@ -113,6 +132,8 @@ class FakeAdapter:
         digest = hashlib.sha256(user.encode()).hexdigest()[:8]
         if stage in self.stage_text:
             text = self.stage_text[stage]
+        elif user.startswith("The people:"):
+            text = _fake_batch(user)
         elif stage == "rag":
             text = _fake_rag(user)
         elif stage == "revision":

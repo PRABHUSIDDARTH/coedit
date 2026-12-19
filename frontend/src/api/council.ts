@@ -63,6 +63,10 @@ export interface CouncilConfig {
   rag_available: boolean;
   survey_default_n: number;
   survey_max_n: number;
+  /** Largest N when your own seat answers the respondents (batched, with its own spend cap). */
+  survey_max_n_seat: number;
+  survey_default_batch: number;
+  max_survey_cost_cap_usd: string;
 }
 
 export interface RunStep {
@@ -139,13 +143,37 @@ export interface RunRequest {
   token_cap: number;
   cost_cap_usd: string;
   /** Run a founder survey first. Left out = the council runs on the brief as written. */
-  survey?: { n: number; seed?: number };
+  survey?: { n: number; seed?: number; respondent_seat?: string; batch_size?: number; respondent_cost_cap_usd?: string };
   /** Survey runs only: a seat for revision, contracts and architecture only; caps the run at $1. */
   stage_seat?: string;
 }
 
 export function useCouncilConfig() {
   return useQuery({ queryKey: ["council-config"], queryFn: () => api<CouncilConfig>("/council/config") });
+}
+
+export interface SurveyEstimate {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: string;
+  max_cost_cap_usd: string;
+  note: string;
+}
+
+export interface EstimateQuery { model: string; n: number; batchSize: number; briefChars: number; priceIn?: string; priceOut?: string }
+
+/** What a survey answered by your own model would roughly cost. Sends nothing to a provider. */
+export function useSurveyEstimate(workspaceId: string, q: EstimateQuery | null) {
+  return useQuery({
+    queryKey: ["survey-estimate", workspaceId, q],
+    enabled: q !== null && q.model !== "" && q.briefChars > 0,
+    queryFn: () => {
+      const query = q as EstimateQuery;
+      const prices = query.priceIn ? { price_in: query.priceIn, price_out: query.priceOut ?? "0" } : {};
+      return api<SurveyEstimate>(`/workspaces/${workspaceId}/council/survey/estimate`, { method: "POST", body: { model: query.model, n: query.n, batch_size: query.batchSize, brief_chars: Math.min(20000, query.briefChars), ...prices } });
+    },
+  });
 }
 
 export function useKeys() {
@@ -276,6 +304,11 @@ export interface Survey {
   seed: number;
   concurrency: number;
   progress: SurveyProgress;
+  /** The seat that played the respondents (null = the local server) and the spend that took. */
+  respondent_seat: string | null;
+  respondent_cost_usd: string;
+  respondent_cost_cap_usd: string | null;
+  respondent_tokens: number;
   stats: SurveyStats | null;
   findings: { findings: SurveyFinding[] } | null;
   original_plan: string;
