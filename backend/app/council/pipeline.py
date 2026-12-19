@@ -37,6 +37,7 @@ from app.models import (
     Stage,
     SurveyRun,
 )
+from app.observability import COUNCIL_RUNS_FINISHED
 from app.services import storage
 from app.services.storage_contract import POOL_FULL, StorageQuotaExceeded
 
@@ -240,6 +241,7 @@ async def _set_status(run_id: uuid.UUID, status: RunStatus, error: str | None = 
     values: dict = {"status": status}
     if status not in ACTIVE:
         values |= {"error": error, "finished_at": func.now()}
+        COUNCIL_RUNS_FINISHED.labels(status.value).inc()
     async with SessionLocal() as db:
         # a cancelled run stays cancelled, whatever its dying task still tries to record
         await db.execute(

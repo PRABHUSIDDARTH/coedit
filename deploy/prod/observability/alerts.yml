@@ -1,0 +1,48 @@
+# Example Prometheus alert rules for Coedit. Thresholds are starting points, not tuned values:
+# adjust them after the first load test (docs/SCALE_AUDIT.md, L1-L4).
+groups:
+  - name: coedit
+    rules:
+      - alert: ApiHighErrorRate
+        expr: |
+          sum(rate(coedit_http_requests_total{status="5xx"}[5m]))
+            / sum(rate(coedit_http_requests_total[5m])) > 0.02
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "More than 2% of API requests fail with 5xx" }
+      - alert: ApiSlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(coedit_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "API p95 latency above 1 s" }
+      - alert: ApiDbPoolNearlyFull
+        expr: coedit_db_pool_checked_out >= 0.9 * (coedit_db_pool_size + 10)
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "API database pool is almost exhausted (checked out vs size + default overflow)" }
+      - alert: RateLimitFellBackToMemory
+        expr: increase(coedit_ratelimit_redis_errors_total[10m]) > 0
+        labels: { severity: ticket }
+        annotations: { summary: "Redis was unreachable; rate limits are per process" }
+      - alert: SyncDbPoolWaiting
+        expr: coedit_sync_db_pool_waiting > 0
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "Sync server queries are waiting for a Postgres connection" }
+      - alert: SyncFlushSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(coedit_sync_flush_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "Writing document changes to Postgres has p95 above 500 ms" }
+      - alert: SyncFlushFailing
+        expr: rate(coedit_sync_flush_duration_seconds_count{outcome="error"}[5m]) > 0
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "Sync flushes are failing; edits are held in memory only" }
+      - alert: TargetDown
+        expr: up{job=~"coedit-.*"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations: { summary: "A Coedit metrics target is not answering" }

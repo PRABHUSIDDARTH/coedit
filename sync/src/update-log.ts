@@ -7,6 +7,7 @@ import type {
 } from "@hocuspocus/server";
 import type pg from "pg";
 import * as Y from "yjs";
+import type { LogHooks } from "./metrics.ts";
 
 const FOREIGN_KEY_VIOLATION = "23503";
 
@@ -54,6 +55,7 @@ export class UpdateLog implements Extension {
   constructor(
     private pool: pg.Pool,
     options: CompactionOptions = {},
+    private hooks?: LogHooks,
   ) {
     this.minBytes = options.minBytes ?? 64 * 1024;
     this.maxRows = options.maxRows ?? 200;
@@ -101,6 +103,17 @@ export class UpdateLog implements Extension {
   }
 
   private async flush(documentName: string, document: Y.Doc, closing: boolean) {
+    const started = performance.now();
+    let ok = false;
+    try {
+      await this.flushInner(documentName, document, closing);
+      ok = true;
+    } finally {
+      this.hooks?.flush((performance.now() - started) / 1000, ok);
+    }
+  }
+
+  private async flushInner(documentName: string, document: Y.Doc, closing: boolean) {
     const t = this.tracked.get(documentName);
     if (!t) return;
     const pending = t.pending;
@@ -148,6 +161,7 @@ export class UpdateLog implements Extension {
     t.loggedBytes = 0;
     t.snapshotBytes = state.length;
     t.hasSnapshot = true;
+    this.hooks?.compaction();
   }
 
   async afterUnloadDocument({ documentName }: { documentName: string }) {

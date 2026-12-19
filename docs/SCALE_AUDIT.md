@@ -44,7 +44,7 @@ the persistence write path bound it earlier **[Guessing]**; measure it (test L2)
 
 | # | Gap | Evidence | Fix |
 |---|---|---|---|
-| G7 | No metrics, tracing or error reporting. Only `/api/health` and container logs. **[Certain]** | grep: no prometheus, otel, sentry | `/metrics` on API and sync (request rate/latency, pool wait, open sockets, flush duration, queue depth); structured JSON logs; alert rules. |
+| G7 | No metrics, tracing or error reporting. Only `/api/health` and container logs. **[Certain]** | grep: no prometheus, otel, sentry | **Done in this branch** (see `docs/OBSERVABILITY.md`): `/metrics` on API, worker and sync, OTLP tracing (off by default), JSON logs, example alert rules. Not done: error reporting, dashboards, DB spans. |
 | G8 | Migrations run on every API start, so several replicas race. **[Certain]** | old `Dockerfile` CMD | **Done in this branch:** `RUN_MIGRATIONS=0` for replicas, migrate as its own job. |
 | G9 | DB pool was SQLAlchemy defaults (5+10), not configurable. Liveness and readiness were one endpoint that hits the database. **[Certain]** | `backend/app/db.py` | **Done in this branch:** `DB_POOL_*` settings, `/api/health/live`. |
 | G10 | API cannot use more than one worker safely: council tasks and the limiter are per process (G3, G4). **[Certain]** | above | Fix G3 and G4 first, then `uvicorn --workers` or more replicas. |

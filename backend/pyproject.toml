@@ -25,6 +25,10 @@ dependencies = [
     "tokenizers>=0.21",
     "numpy>=2",
     "redis>=8.2.1",
+    "prometheus-client>=0.27.0",
+    "opentelemetry-api>=1.45.2",
+    "opentelemetry-sdk>=1.45.2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
 ]
 
 [dependency-groups]
