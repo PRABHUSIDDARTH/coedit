@@ -23,6 +23,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.config import get_settings
+from app.observability import RATELIMIT_FALLBACKS
 
 _MAX_KEYS = 50_000  # hard cap on tracked keys; expired ones are swept first
 
@@ -105,6 +106,7 @@ async def ahit(key: str, limit: int, window: float) -> int:
                 _redis_down = False
             return math.ceil(int(wait_ms) / 1000) if int(wait_ms) else 0
         except (RedisError, OSError):
+            RATELIMIT_FALLBACKS.inc()
             if not _redis_down:
                 logger.error("rate limiter: Redis unreachable, using per-process limits")
                 _redis_down = True

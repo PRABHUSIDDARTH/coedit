@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     # Shared store for rate limits (redis://host:6379/0). Empty = per-process memory, which is
     # only correct with a single API process. See app/ratelimit.py.
     redis_url: str = ""
+    # Bearer token for GET /metrics; empty = no check (the route is internal-network only).
+    metrics_token: SecretStr = SecretStr("")
+    # Worker only: serve /metrics on this port (0 = off).
+    worker_metrics_port: int = Field(default=0, ge=0, le=65535)
     rate_limit_window_seconds: int = Field(default=900, ge=1)
     rate_limit_ip_max: int = Field(default=30, ge=0)
     rate_limit_email_max: int = Field(default=8, ge=0)

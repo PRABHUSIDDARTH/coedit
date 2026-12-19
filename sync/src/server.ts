@@ -1,6 +1,7 @@
 import { Server } from "@hocuspocus/server";
 import pg from "pg";
 import { UpdateLog, type CompactionOptions } from "./update-log.ts";
+import { SyncMetrics } from "./metrics.ts";
 import { verifyTicket, type Role, type TicketClaims } from "./auth.ts";
 
 export interface SyncOptions {
@@ -25,6 +26,10 @@ export interface SyncOptions {
   revalidateMs?: number;
   /** When the update log is folded into a snapshot (default: see update-log.ts). */
   compaction?: CompactionOptions;
+  /** Serve Prometheus metrics on this port (0 = a free port; undefined = off). Not behind the reverse proxy. */
+  metricsPort?: number;
+  /** Bearer token required on the metrics port; empty = none (the port is internal-network only). */
+  metricsToken?: string;
 }
 
 export const DEFAULT_REVALIDATE_MS = 30_000;
@@ -61,8 +66,15 @@ export function createServer(options: SyncOptions): Server {
   }
 
   let timer: NodeJS.Timeout | undefined;
+  let server: Server;
+  const metrics = new SyncMetrics(pool, {
+    counts: () => ({
+      connections: server.hocuspocus.getConnectionsCount(),
+      documents: server.hocuspocus.getDocumentsCount(),
+    }),
+  });
 
-  const server = new Server(
+  server = new Server(
     {
       port: options.port,
       address: "0.0.0.0",
@@ -79,21 +91,28 @@ export function createServer(options: SyncOptions): Server {
 
       async onAuthenticate({ token, documentName, connectionConfig }) {
         // A throw rejects the connection. The message never includes the token.
-        const claims = verifyTicket(token, documentName, options.ticketSecret);
-        if (checkMembership) {
-          // The ticket was valid when minted (<= 60 s ago); the database is authoritative now.
-          const role = await currentRole(claims.userId, documentName);
-          if (role === null) throw new Error("no longer a member of this file");
-          claims.role = role;
+        let claims: TicketClaims;
+        try {
+          claims = verifyTicket(token, documentName, options.ticketSecret);
+          if (checkMembership) {
+            // The ticket was valid when minted (<= 60 s ago); the database is authoritative now.
+            const role = await currentRole(claims.userId, documentName);
+            if (role === null) throw new Error("no longer a member of this file");
+            claims.role = role;
+          }
+        } catch (err) {
+          metrics.authFailures.inc();
+          throw err;
         }
         if (claims.role === "viewer") connectionConfig.readOnly = true;
         return { user: claims };
       },
 
-      extensions: [new UpdateLog(pool, options.compaction)],
+      extensions: [new UpdateLog(pool, options.compaction, metrics.hooks)],
 
       async onDestroy() {
         clearInterval(timer);
+        await metrics.close();
         await pool.end();
       },
     },
@@ -111,6 +130,7 @@ export function createServer(options: SyncOptions): Server {
       try {
         const role = await currentRole(claims.userId, doc.name);
         if (role === null || ROLE_RANK[role] < ROLE_RANK[claims.role]) {
+          metrics.revalidationCloses.inc();
           connection.close({ code: 4403, reason: "Forbidden" });
         }
       } catch (err) {
@@ -123,6 +143,15 @@ export function createServer(options: SyncOptions): Server {
   if (checkMembership && everyMs > 0) {
     timer = setInterval(() => void revalidate(), everyMs);
     timer.unref();
+  }
+  if (options.metricsPort !== undefined) {
+    const listen = server.listen.bind(server);
+    server.listen = (async (...args: Parameters<Server["listen"]>) => {
+      const result = await listen(...args);
+      const port = await metrics.listen(options.metricsPort!, options.metricsToken);
+      (server as Server & { metricsPort?: number }).metricsPort = port;
+      return result;
+    }) as Server["listen"];
   }
   return server;
 }
@@ -146,6 +175,8 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): SyncOption
   if (!env.DATABASE_URL) throw new Error("DATABASE_URL must be set");
   return {
     port: Number(env.PORT ?? 1234),
+    metricsPort: env.METRICS_PORT ? nonNegativeInt(env.METRICS_PORT, "METRICS_PORT", 0) : undefined,
+    metricsToken: env.METRICS_TOKEN ?? "",
     ticketSecret,
     databaseUrl: env.DATABASE_URL,
     // Production path: always look the user up; MEMBERSHIP_CHECK=0 is only for debugging.

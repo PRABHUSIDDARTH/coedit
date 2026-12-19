@@ -6,10 +6,10 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 
-from app import logging_redact
+from app import logging_redact, observability
 from app.config import get_settings
 from app.council import pipeline
 from app.db import engine
@@ -35,6 +35,7 @@ from app.services import storage
 from app.startup_checks import log_warnings
 
 logging_redact.install()
+observability.setup_logging()
 
 
 async def _sweep_dead_runs() -> None:
@@ -102,6 +103,13 @@ for _router in (
 ):
     app.include_router(_router)
 app.add_middleware(BodySizeLimitMiddleware)
+app.add_middleware(observability.MetricsMiddleware)
+observability.setup_tracing("coedit-api")
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics(request: Request) -> Response:
+    return observability.metrics_response(request, get_settings().metrics_token.get_secret_value())
 
 
 @app.get("/api/health/live")

@@ -16,7 +16,7 @@ from datetime import timedelta
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
 
-from app import logging_redact
+from app import logging_redact, observability
 from app.config import get_settings
 from app.council import pipeline
 from app.council.adapters import get_adapter_factory
@@ -90,7 +90,13 @@ def _running() -> int:
 async def main() -> None:
     logging_redact.install()
     logging.basicConfig(level=logging.INFO)
+    observability.setup_logging()
+    observability.setup_tracing("coedit-worker")
     s = get_settings()
+    if s.worker_metrics_port:
+        from prometheus_client import start_http_server
+
+        start_http_server(s.worker_metrics_port, registry=observability.REGISTRY)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -106,6 +112,7 @@ async def main() -> None:
             except Exception as exc:  # noqa: BLE001
                 logger.error("claim failed: %s", type(exc).__name__)
         if claimed:
+            observability.WORKER_CLAIMS.inc()
             await start(*claimed)
             continue
         try:
