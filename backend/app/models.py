@@ -77,6 +77,7 @@ class FileKind(enum.StrEnum):
     sheet = "sheet"
     blob = "blob"
     canvas = "canvas"
+    slides = "slides"
 
 
 def _uuid_pk() -> Mapped[uuid.UUID]:

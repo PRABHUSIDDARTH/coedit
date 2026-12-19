@@ -1,0 +1,266 @@
+"use client";
+
+import { Bold, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMe } from "@/api/auth";
+import type { FileEntry } from "@/api/workspaces";
+import { ErrorState } from "@/components/states/states";
+import { Button } from "@/components/ui/button";
+import { usePageMeta } from "@/hooks/use-page-meta";
+import { usePeers } from "@/lib/collab/awareness";
+import { useCollab, type CollabSession } from "@/lib/collab/session";
+import { seatForUser } from "@/lib/seats";
+import {
+  addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, restack,
+  setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
+} from "@/lib/slides";
+import { cn } from "@/lib/utils";
+import { Present } from "./present";
+import { ElementView, SlideView } from "./slide-view";
+
+type Handle = "nw" | "ne" | "sw" | "se";
+type Gesture = { kind: "move" | Handle; id: string; startX: number; startY: number; orig: SlideElement };
+
+function Surface({ session, file, synced, status }: { session: CollabSession; file: FileEntry; synced: boolean; status: string }) {
+  const me = useMe().data!;
+  const peers = usePeers(session.provider);
+  const doc = session.doc;
+  const readOnly = session.readOnly;
+  // No destroy(): React's dev double-mount would leave a destroyed manager that tracks nothing. It listens only to this doc, which is destroyed with the session.
+  const history = useMemo(() => createDeckHistory(doc), [doc]);
+
+  // Re-render on any change to the deck or to the undo stacks.
+  const store = useMemo(() => {
+    let version = 0;
+    return {
+      subscribe(cb: () => void) {
+        const bump = () => { version++; cb(); };
+        const order = doc.getArray("order"), slides = doc.getMap("slides");
+        order.observe(bump); slides.observeDeep(bump);
+        history.on("stack-item-added", bump); history.on("stack-item-popped", bump); history.on("stack-cleared", bump);
+        return () => { order.unobserve(bump); slides.unobserveDeep(bump); history.off("stack-item-added", bump); history.off("stack-item-popped", bump); history.off("stack-cleared", bump); };
+      },
+      get: () => version,
+    };
+  }, [doc, history]);
+  const version = useSyncExternalStore(store.subscribe, store.get, () => 0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const deck = useMemo(() => readDeck(doc), [doc, version]);
+
+  // A brand-new deck gets its first slide from whoever opens it first, once the stored state has arrived.
+  useEffect(() => { if (synced && !readOnly) ensureDeck(doc); }, [synced, readOnly, doc]);
+
+  const [rawIndex, setIndex] = useState(0);
+  const index = Math.max(0, Math.min(rawIndex, deck.length - 1));
+  const [selected, setSelected] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [presenting, setPresenting] = useState(false);
+  const [gesture, setGesture] = useState<{ g: Gesture; rect: { x: number; y: number; w: number; h: number } } | null>(null);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const stageBox = useRef<HTMLDivElement>(null);
+  const [stageW, setStageW] = useState(800);
+  const slide = deck[index];
+  const sel = slide?.elements.find((e) => e.id === selected) ?? null;
+
+  useEffect(() => {
+    const el = stageBox.current; if (!el) return;
+    const ro = new ResizeObserver(() => setStageW(Math.max(240, Math.min(el.clientWidth - 32, (el.clientHeight - 32) * (SLIDE_W / SLIDE_H)))));
+    ro.observe(el); return () => ro.disconnect();
+  }, []);
+  usePageMeta({ title: file.name, kind: "slides", peers: [{ id: me.id, name: me.display_name, seat: seatForUser(me.id) }, ...peers] });
+
+  const scale = stageW / SLIDE_W;
+  const patch = useCallback((p: ElementPatch) => { if (slide && selected && !readOnly) updateElements(doc, slide.id, [selected], p); }, [doc, slide, selected, readOnly]);
+
+  const add = (type: ElementType) => {
+    if (!slide || readOnly) return;
+    const id = addElement(doc, slide.id, type);
+    if (id) { setSelected(id); if (type === "text") setEditing(id); }
+  };
+
+  // Drag and resize happen on a local copy; one write on release keeps it a single undo step.
+  const begin = (e: React.PointerEvent, el: SlideElement, kind: Gesture["kind"]) => {
+    if (readOnly || editing) return;
+    e.stopPropagation(); e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setSelected(el.id);
+    setGesture({ g: { kind, id: el.id, startX: e.clientX, startY: e.clientY, orig: el }, rect: { x: el.x, y: el.y, w: el.w, h: el.h } });
+  };
+  const moveGesture = (e: React.PointerEvent) => {
+    if (!gesture) return;
+    const { g } = gesture; const dx = (e.clientX - g.startX) / scale, dy = (e.clientY - g.startY) / scale; const o = g.orig;
+    let r = { x: o.x, y: o.y, w: o.w, h: o.h };
+    if (g.kind === "move") r = { ...r, x: o.x + dx, y: o.y + dy };
+    else {
+      if (g.kind.includes("e")) r.w = o.w + dx;
+      if (g.kind.includes("w")) { r.x = o.x + dx; r.w = o.w - dx; }
+      if (g.kind.includes("s")) r.h = o.h + dy;
+      if (g.kind.includes("n")) { r.y = o.y + dy; r.h = o.h - dy; }
+    }
+    setGesture({ g, rect: clampRect({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }) });
+  };
+  const endGesture = () => {
+    if (gesture && slide) updateElements(doc, slide.id, [gesture.g.id], gesture.rect);
+    setGesture(null);
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (!readOnly) { if (e.shiftKey) history.redo(); else history.undo(); } return; }
+    if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); if (!readOnly) history.redo(); return; }
+    if (readOnly || !slide) return;
+    if (sel && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); deleteElements(doc, slide.id, [sel.id]); setSelected(null); }
+    else if (sel && e.key === "Enter" && sel.type === "text") { e.preventDefault(); setEditing(sel.id); }
+    else if (sel && e.key.startsWith("Arrow")) {
+      e.preventDefault(); const s = e.shiftKey ? 10 : 1;
+      patch({ x: sel.x + (e.key === "ArrowRight" ? s : e.key === "ArrowLeft" ? -s : 0), y: sel.y + (e.key === "ArrowDown" ? s : e.key === "ArrowUp" ? -s : 0) });
+    } else if (!sel && e.key === "ArrowDown") setIndex((i) => Math.min(deck.length - 1, i + 1));
+    else if (!sel && e.key === "ArrowUp") setIndex((i) => Math.max(0, i - 1));
+  };
+
+  if (!slide) return <div className="p-6 text-sm text-ink-3" aria-busy="true">{synced ? "Preparing the deck…" : "Opening deck…"}</div>;
+  const shown = (e: SlideElement) => (gesture?.g.id === e.id ? { ...e, ...gesture.rect } : e);
+  const tool = (label: string, Icon: React.ElementType, onClick: () => void, disabled = false) => (
+    <Button type="button" variant="ghost" size="sm" aria-label={label} title={label} disabled={disabled || readOnly} onClick={onClick}><Icon className="size-4" /></Button>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col" onKeyDown={onKey} tabIndex={-1}>
+      <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label="Slide tools">
+        {tool("Undo", Undo2, () => history.undo(), history.undoStack.length === 0)}
+        {tool("Redo", Redo2, () => history.redo(), history.redoStack.length === 0)}
+        <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+        {tool("Add text box", Type, () => add("text"))}
+        {tool("Add rectangle", Square, () => add("rect"))}
+        {tool("Add ellipse", Circle, () => add("ellipse"))}
+        {tool("Add line", Minus, () => add("line"))}
+        <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
+        <Button type="button" size="sm" onClick={() => setPresenting(true)}><Play className="size-4" /> Present</Button>
+      </div>
+
+      <div className="flex min-h-0 flex-1">
+        <nav aria-label="Slides" className="w-40 shrink-0 overflow-y-auto border-r border-border p-2 sm:w-48">
+          <ol className="space-y-2">
+            {deck.map((s, i) => (
+              <li key={s.id} draggable={!readOnly} onDragStart={() => setDragFrom(i)} onDragOver={(e) => { if (dragFrom !== null) e.preventDefault(); }}
+                onDrop={() => { if (dragFrom !== null) moveSlide(doc, dragFrom, i); setDragFrom(null); setIndex(i); }}>
+                <button type="button" onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} aria-current={i === index}
+                  className={cn("flex w-full items-start gap-1.5 rounded-md p-1 text-left", i === index ? "bg-raised ring-2 ring-ring/60" : "hover:bg-raised/60")}>
+                  <span className="w-4 shrink-0 pt-1 text-right text-[11px] text-ink-3">{i + 1}</span>
+                  <span className="pointer-events-none block overflow-hidden rounded border border-border"><SlideView slide={s} scale={0.11} /></span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {!readOnly && (
+            <div className="mt-3 flex gap-1">
+              <Button type="button" variant="outline" size="sm" aria-label="New slide" onClick={() => { const id = addSlide(doc, index); if (id) setIndex(index + 1); }}><Plus className="size-4" /></Button>
+              <Button type="button" variant="outline" size="sm" aria-label="Duplicate slide" onClick={() => { if (duplicateSlide(doc, slide.id)) setIndex(index + 1); }}><Copy className="size-4" /></Button>
+              <Button type="button" variant="outline" size="sm" aria-label="Delete slide" disabled={deck.length <= 1} onClick={() => deleteSlide(doc, slide.id)}><Trash2 className="size-4" /></Button>
+            </div>
+          )}
+        </nav>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div ref={stageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={() => { setSelected(null); setEditing(null); }}>
+            <div className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => setGesture(null)}>
+              <SlideView slide={{ ...slide, elements: [] }} scale={scale}>
+                {slide.elements.map((raw) => {
+                  const e = shown(raw); const isSel = e.id === selected; const isEditing = e.id === editing;
+                  return (
+                    <div key={e.id}>
+                      {isEditing ? (
+                        <textarea autoFocus aria-label="Edit text" defaultValue={e.text}
+                          onBlur={(ev) => { setElementText(doc, slide.id, e.id, ev.target.value); setEditing(null); }}
+                          onKeyDown={(ev) => { if (ev.key === "Escape") (ev.target as HTMLTextAreaElement).blur(); }}
+                          onPointerDown={(ev) => ev.stopPropagation()}
+                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: Math.max(e.h, 40), fontSize: e.fontSize, fontWeight: e.bold ? 700 : 400, fontStyle: e.italic ? "italic" : "normal", textAlign: e.align, color: e.color, lineHeight: 1.2, fontFamily: "Arial, Helvetica, sans-serif", background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", resize: "none" }} />
+                      ) : (
+                        <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (!readOnly && e.type === "text") setEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move" }}>
+                          <ElementView e={e} />
+                          {/* A wider hit area so thin lines can be picked up. */}
+                          <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
+                        </div>
+                      )}
+                      {isSel && !isEditing && !readOnly && (
+                        <>
+                          <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, outline: "2px solid #3b82f6", pointerEvents: "none" }} />
+                          {(["nw", "ne", "sw", "se"] as Handle[]).map((h) => (
+                            <div key={h} role="presentation" data-handle={h} onPointerDown={(ev) => begin(ev, raw, h)}
+                              style={{ position: "absolute", width: 14 / scale, height: 14 / scale, background: "#fff", border: `${2 / scale}px solid #3b82f6`, left: (h.includes("w") ? e.x : e.x + e.w) - 7 / scale, top: (h.includes("n") ? e.y : e.y + e.h) - 7 / scale, cursor: `${h}-resize` }} />
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </SlideView>
+            </div>
+          </div>
+
+          <div className="border-t border-border p-2">
+            <label className="sr-only" htmlFor="notes">Speaker notes</label>
+            <textarea id="notes" key={slide.id} rows={2} readOnly={readOnly} placeholder="Speaker notes" defaultValue={slide.notes}
+              onBlur={(e) => setNotes(doc, slide.id, e.target.value)}
+              className="w-full resize-none rounded-md border border-border bg-panel px-2 py-1 text-sm" />
+          </div>
+        </div>
+
+        <aside aria-label="Properties" className="hidden w-56 shrink-0 space-y-3 overflow-y-auto border-l border-border p-3 text-sm lg:block">
+          {sel ? (
+            <>
+              <div className="font-medium capitalize">{sel.type}</div>
+              {sel.type !== "line" && <Color label="Fill" value={sel.fill || "#ffffff"} disabled={readOnly} onChange={(v) => patch({ fill: v })} onClear={sel.type === "text" ? () => patch({ fill: "" }) : undefined} />}
+              <Color label={sel.type === "line" ? "Line colour" : "Outline"} value={sel.stroke || "#0f172a"} disabled={readOnly} onChange={(v) => patch({ stroke: v })} onClear={sel.type === "line" ? undefined : () => patch({ stroke: "" })} />
+              {sel.type === "text" && (
+                <>
+                  <Color label="Text colour" value={sel.color} disabled={readOnly} onChange={(v) => patch({ color: v })} />
+                  <label className="block text-xs text-ink-3">Size
+                    <input type="number" min={8} max={200} value={sel.fontSize} disabled={readOnly} onChange={(e) => patch({ fontSize: Math.max(8, Math.min(200, Number(e.target.value) || 32)) })} className="mt-1 w-full rounded border border-border bg-panel px-2 py-1 text-sm text-ink" />
+                  </label>
+                  <div className="flex gap-1">
+                    <Button type="button" size="sm" variant={sel.bold ? "default" : "outline"} aria-label="Bold" aria-pressed={sel.bold} disabled={readOnly} onClick={() => patch({ bold: !sel.bold })}><Bold className="size-4" /></Button>
+                    <Button type="button" size="sm" variant={sel.italic ? "default" : "outline"} aria-label="Italic" aria-pressed={sel.italic} disabled={readOnly} onClick={() => patch({ italic: !sel.italic })}><Italic className="size-4" /></Button>
+                    {([["left", AlignLeft], ["center", AlignCenter], ["right", AlignRight]] as const).map(([a, I]) => (
+                      <Button key={a} type="button" size="sm" variant={sel.align === a ? "default" : "outline"} aria-label={`Align ${a}`} disabled={readOnly} onClick={() => patch({ align: a })}><I className="size-4" /></Button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {!readOnly && (
+                <div className="flex gap-1">
+                  <Button type="button" size="sm" variant="outline" aria-label="Bring to front" onClick={() => restack(doc, slide.id, sel.id, "front")}><BringToFront className="size-4" /></Button>
+                  <Button type="button" size="sm" variant="outline" aria-label="Send to back" onClick={() => restack(doc, slide.id, sel.id, "back")}><SendToBack className="size-4" /></Button>
+                  <Button type="button" size="sm" variant="outline" aria-label="Delete element" onClick={() => { deleteElements(doc, slide.id, [sel.id]); setSelected(null); }}><Trash2 className="size-4" /></Button>
+                </div>
+              )}
+            </>
+          ) : (
+            <Color label="Slide background" value={slide.bg} disabled={readOnly} onChange={(v) => setSlideBg(doc, slide.id, v)} />
+          )}
+        </aside>
+      </div>
+      {presenting && <Present slides={deck} start={index} onExit={() => setPresenting(false)} />}
+    </div>
+  );
+}
+
+function Color({ label, value, onChange, onClear, disabled }: { label: string; value: string; onChange: (v: string) => void; onClear?: () => void; disabled?: boolean }) {
+  return (
+    <label className="block text-xs text-ink-3">{label}
+      <span className="mt-1 flex items-center gap-2">
+        <input type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#ffffff"} disabled={disabled} onChange={(e) => onChange(e.target.value)} className="h-8 w-10 rounded border border-border bg-panel" />
+        {onClear && !disabled && <button type="button" className="text-xs underline" onClick={onClear}>None</button>}
+      </span>
+    </label>
+  );
+}
+
+export default function SlidesEditor({ file }: { file: FileEntry }) {
+  const collab = useCollab(file.id);
+  usePageMeta(collab.session ? undefined : { title: file.name, kind: "slides", peers: [] });
+  if (collab.error) return <ErrorState title="This deck didn't open" error={new Error(collab.error)} onRetry={() => location.reload()} />;
+  if (!collab.session) return <div className="animate-pulse p-4" aria-busy="true" aria-label="Opening deck"><div className="h-8 rounded bg-raised" /><div className="mt-3 h-80 rounded bg-raised/60" /></div>;
+  return <Surface key={collab.session.fileId} session={collab.session} file={file} synced={collab.synced} status={collab.status} />;
+}
