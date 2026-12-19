@@ -6,7 +6,9 @@ new backend. A connection that needs reconnecting, or that cannot be decrypted, 
 """
 
 import uuid
+from dataclasses import dataclass
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -58,3 +60,34 @@ async def note_denied(
         row.status = "needs_reconnect"
         await db.commit()
     _backends.pop(connection_id, None)
+
+
+@dataclass(frozen=True)
+class DriveTarget:
+    backend: GoogleDriveBackend
+    connection_id: uuid.UUID
+
+
+async def target_for_owner(db: AsyncSession, owner_id: uuid.UUID) -> DriveTarget | None:
+    """Where this file owner's new bytes go: their Drive if they chose it, else None (the server's
+    own backend). A chosen Drive that cannot be used is refused, never quietly replaced by the
+    server's storage, which the owner did not pick."""
+    row = await db.scalar(
+        select(StorageConnection).where(
+            StorageConnection.user_id == owner_id,
+            StorageConnection.kind == KIND,
+            StorageConnection.use_for_new_files.is_(True),
+        )
+    )
+    if row is None:
+        return None
+    return DriveTarget(await backend_for_connection(db, row.id), row.id)
+
+
+async def remember_folder(db: AsyncSession, target: DriveTarget) -> None:
+    """Keep the Coedit folder's id, so the next process does not look it up again."""
+    row = await db.get(StorageConnection, target.connection_id)
+    folder = target.backend.folder_id
+    if row is not None and folder and row.folder_id != folder:
+        row.folder_id = folder
+        await db.commit()

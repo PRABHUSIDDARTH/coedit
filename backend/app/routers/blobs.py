@@ -50,23 +50,47 @@ def _size(upload: UploadFile) -> int:
     return end
 
 
-async def _store(upload: UploadFile) -> storage.Stored:
+async def _store(
+    upload: UploadFile, db: AsyncSession, drive: storage_drive.DriveTarget | None = None
+) -> storage.Stored:
     limit = get_settings().max_upload_bytes
     try:
-        return await storage.save_stream(upload, limit)
+        if drive is None:
+            return await storage.save_stream(upload, limit)
+        stored = await drive.backend.put(upload, limit)
     except storage.TooLarge:
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE,
             f"File is too large (limit {limit // (1024 * 1024)} MB)",
         ) from None
     except StorageQuotaExceeded:  # a StorageError too, so it is caught first
-        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, POOL_FULL) from None
+        message = POOL_FULL if drive is None else "The file owner's Google Drive is full."
+        raise HTTPException(status.HTTP_507_INSUFFICIENT_STORAGE, message) from None
     except storage.StorageError:
+        if drive is not None:
+            await storage_drive.note_denied(db, drive.connection_id, drive.backend)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Storage is unavailable") from None
+    await storage_drive.remember_folder(db, drive)
+    return stored
+
+
+async def _drive_for(db: AsyncSession, owner_id: uuid.UUID) -> storage_drive.DriveTarget | None:
+    try:
+        return await storage_drive.target_for_owner(db, owner_id)
+    except storage.StorageError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The file owner's Google Drive is not available. They need to reconnect it.",
+        ) from None
 
 
 async def add_version(
-    db: AsyncSession, file: File, user_id: uuid.UUID, stored: storage.Stored, mime: str
+    db: AsyncSession,
+    file: File,
+    user_id: uuid.UUID,
+    stored: storage.Stored,
+    mime: str,
+    connection_id: uuid.UUID | None = None,
 ) -> FileVersion:
     """Append the next version to a blob file. The caller commits.
     The row lock serializes concurrent uploads to one file so version numbers never collide."""
@@ -79,6 +103,7 @@ async def add_version(
         version_no=(latest or 0) + 1,
         storage_key=stored.key,
         storage_backend=stored.backend,
+        storage_connection_id=connection_id,
         sha256=stored.sha256,
         size_bytes=stored.size,
         mime=mime,
@@ -111,9 +136,11 @@ async def upload_file(
 ) -> File:
     await require_role(db, user, workspace_id, Role.editor)
     await folder_in_workspace(db, folder_id, workspace_id)
-    # before anything is written: a refused upload must leave nothing on disk
-    await quota.reserve(db, user.id, _size(file))
-    stored = await _store(file)
+    drive = await _drive_for(db, user.id)  # a new file's owner is the uploader
+    if drive is None:
+        # before anything is written: a refused upload must leave nothing on disk
+        await quota.reserve(db, user.id, _size(file))
+    stored = await _store(file, db, drive)
     row = File(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -125,10 +152,17 @@ async def upload_file(
     try:
         db.add(row)
         await db.flush()
-        await add_version(db, row, user.id, stored, file.content_type or "application/octet-stream")
+        await add_version(
+            db,
+            row,
+            user.id,
+            stored,
+            file.content_type or "application/octet-stream",
+            drive.connection_id if drive else None,
+        )
         await db.commit()
     except BaseException:
-        await storage.discard(stored)
+        await storage.discard(stored, drive.backend if drive else None)
         raise
     await db.refresh(row)
     return row
@@ -141,15 +175,22 @@ async def upload_version(
     row = await load_file(db, user, file_id, Role.editor)
     if row.kind is not FileKind.blob:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only uploaded files have versions")
-    await quota.reserve(db, user.id, _size(file))
-    stored = await _store(file)
+    drive = await _drive_for(db, row.created_by)  # the file owner's choice, whoever uploads
+    if drive is None:
+        await quota.reserve(db, user.id, _size(file))
+    stored = await _store(file, db, drive)
     try:
         version = await add_version(
-            db, row, user.id, stored, file.content_type or "application/octet-stream"
+            db,
+            row,
+            user.id,
+            stored,
+            file.content_type or "application/octet-stream",
+            drive.connection_id if drive else None,
         )
         await db.commit()
     except BaseException:
-        await storage.discard(stored)
+        await storage.discard(stored, drive.backend if drive else None)
         raise
     await db.refresh(version)
     return _version_out(version, user.display_name)

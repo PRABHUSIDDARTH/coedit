@@ -95,6 +95,8 @@ async def test_not_configured_is_reported_and_connect_is_refused(client) -> None
         "connected": False,
         "account_email": None,
         "status": None,
+        "use_for_new_files": False,
+        "versions_in_drive": 0,
     }
     assert (await client.post("/api/storage/gdrive/connect")).status_code == 404
 

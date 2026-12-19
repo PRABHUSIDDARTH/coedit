@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, select
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession
 from app.models import FileVersion, OAuthState, StorageConnection
-from app.services import crypto, gdrive_oauth
+from app.services import crypto, gdrive_oauth, quota, storage, storage_drive
 
 router = APIRouter(prefix="/api/storage/gdrive", tags=["storage"])
 KIND = "gdrive"
@@ -24,6 +24,18 @@ class GdriveStatus(BaseModel):
     connected: bool
     account_email: str | None = None
     status: str | None = None  # "ok" | "needs_reconnect"
+    use_for_new_files: bool = False
+    versions_in_drive: int = 0  # file versions held in this Drive; disconnecting needs 0
+
+
+class PreferenceIn(BaseModel):
+    enabled: bool
+
+
+class MoveBackOut(BaseModel):
+    moved: int
+    remaining: int
+    stopped: str | None = None  # why this batch ended early: "quota" | "unavailable" | "mismatch"
 
 
 class ConnectOut(BaseModel):
@@ -53,7 +65,107 @@ async def get_status(user: CurrentUser, db: DbSession) -> GdriveStatus:
         connected=row is not None,
         account_email=row.account_email if row else None,
         status=row.status if row else None,
+        use_for_new_files=row.use_for_new_files if row else False,
+        versions_in_drive=await _versions_in(db, row.id) if row else 0,
     )
+
+
+async def _versions_in(db: DbSession, connection_id: uuid.UUID) -> int:
+    return int(
+        await db.scalar(
+            select(func.count())
+            .select_from(FileVersion)
+            .where(FileVersion.storage_connection_id == connection_id)
+        )
+        or 0
+    )
+
+
+@router.put("/preference", response_model=GdriveStatus)
+async def set_preference(body: PreferenceIn, user: CurrentUser, db: DbSession) -> GdriveStatus:
+    """Choose whether new files you own (and new versions of them, whoever uploads) go to your
+    Drive. Existing versions stay where they are."""
+    row = await _connection(db, user.id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Google Drive is not connected")
+    if body.enabled and row.status != "ok":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Reconnect Google Drive first")
+    row.use_for_new_files = body.enabled
+    await db.commit()
+    return await get_status(user, db)
+
+
+MOVE_BATCH = 20
+
+
+class _Stream:
+    """An async byte iterator as the `read()` the storage backends take."""
+
+    def __init__(self, chunks) -> None:
+        self._chunks = chunks.__aiter__()
+        self._rest = b""
+
+    async def read(self, size: int = -1) -> bytes:
+        while not self._rest:
+            try:
+                self._rest = await self._chunks.__anext__()
+            except StopAsyncIteration:
+                return b""
+        part, self._rest = (self._rest, b"") if size < 0 else (self._rest[:size], self._rest[size:])
+        return part
+
+
+@router.post("/move-back", response_model=MoveBackOut)
+async def move_back(user: CurrentUser, db: DbSession) -> MoveBackOut:
+    """Copy up to MOVE_BATCH versions from your Drive to the server's own storage (whatever STORAGE_BACKEND says), then delete
+    them from Drive. Call again until `remaining` is 0, after which you can disconnect. A version
+    is only removed from Drive once the copy's sha256 matches the recorded one."""
+    row = await _connection(db, user.id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Google Drive is not connected")
+    try:
+        drive = await storage_drive.backend_for_connection(db, row.id)
+    except storage.StorageError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Reconnect Google Drive to move files back"
+        ) from None
+    versions = list(
+        await db.scalars(
+            select(FileVersion)
+            .where(FileVersion.storage_connection_id == row.id)
+            .order_by(FileVersion.created_at)
+            .limit(MOVE_BATCH)
+        )
+    )
+    moved, stopped = 0, None
+    for version in versions:
+        try:
+            await quota.reserve(db, version.created_by, version.size_bytes)
+        except HTTPException:
+            stopped = "quota"
+            break
+        try:
+            local = await storage.get_backend().put(
+                _Stream(await drive.get(version.storage_key)), version.size_bytes
+            )
+        except (storage.StorageError, storage.TooLarge):
+            stopped = "unavailable"
+            await storage_drive.note_denied(db, row.id, drive)
+            break
+        if local.sha256 != version.sha256:
+            await storage.discard(local)
+            stopped = "mismatch"
+            break
+        old_key = version.storage_key
+        version.storage_key, version.storage_backend = local.key, local.backend
+        version.storage_connection_id = None
+        await db.commit()
+        moved += 1
+        try:
+            await drive.delete(old_key)  # a leftover copy in the user's Drive is harmless
+        except storage.StorageError:
+            pass
+    return MoveBackOut(moved=moved, remaining=await _versions_in(db, row.id), stopped=stopped)
 
 
 @router.post("/connect", response_model=ConnectOut)
