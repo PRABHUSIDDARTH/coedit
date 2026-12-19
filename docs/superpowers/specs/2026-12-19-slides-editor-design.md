@@ -1,6 +1,6 @@
 # Slides editor: design
 
-Status: draft, awaiting the project owner's approval. Closes item 17 (and the .pptx part of item 14) in `docs/FEATURE_GAPS.md`.
+Status: approved by the project owner in the thread, 2026-12-19. Built so far: phase 1 and the .pptx phase; images are not built. Deviations: none in the model; export skips images. Closes item 17 (and the .pptx part of item 14) in `docs/FEATURE_GAPS.md`.
 
 ## Intent
 Coedit has Docs, Sheets and a single-user Canvas. Teams also need decks, edited live together, that can be presented and moved to and from PowerPoint.
@@ -34,7 +34,7 @@ Coedit has Docs, Sheets and a single-user Canvas. Teams also need decks, edited 
 - Limits enforced client side and by the existing sync body/doc size limits: 200 slides, 500 elements per slide.
 
 ## Backend
-- Alembic `0023_slides_kind.py` (after fetching main: current head is 0022): `ALTER TYPE file_kind ADD VALUE IF NOT EXISTS 'slides'`; downgrade rebuilds the enum without it (same pattern as `0009`). Re-check numbering before committing, as other threads add migrations.
+- Alembic `0023_slides_kind.py` (the API-key vault thread also used 0023: whichever merges second renumbers): `ALTER TYPE file_kind ADD VALUE IF NOT EXISTS 'slides'`; downgrade rebuilds the enum without it (same pattern as `0009`). Re-check numbering before committing, as other threads add migrations.
 - `routers/files.py`: allow `FileKind.slides` in create; extend `quota.py` wording/state accounting where `doc`/`sheet` are listed; add rows to `MUTATING` in `tests/test_permissions.py` if a route is added (none expected).
 - `sync/`: accept the new kind wherever `doc`/`sheet` are accepted (no model-specific logic; the server stores opaque Yjs state).
 - Images reuse the existing blob upload/download endpoints and their permission checks; an element stores only the blob id.

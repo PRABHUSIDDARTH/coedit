@@ -1,6 +1,8 @@
 "use client";
 
-import { Bold, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { toast } from "sonner";
+import { exportPptx } from "@/lib/pptx";
+import { Bold, Download, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMe } from "@/api/auth";
 import type { FileEntry } from "@/api/workspaces";
@@ -9,9 +11,11 @@ import { Button } from "@/components/ui/button";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { usePeers } from "@/lib/collab/awareness";
 import { useCollab, type CollabSession } from "@/lib/collab/session";
+import { downloadBlob, withExtension } from "@/lib/download";
+import { takePendingImport } from "@/lib/pendingImport";
 import { seatForUser } from "@/lib/seats";
 import {
-  addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, restack,
+  addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, loadDeck, moveSlide, slideIds, readDeck, restack,
   setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 import { cn } from "@/lib/utils";
@@ -48,7 +52,11 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const deck = useMemo(() => readDeck(doc), [doc, version]);
 
   // A brand-new deck gets its first slide from whoever opens it first, once the stored state has arrived.
-  useEffect(() => { if (synced && !readOnly) ensureDeck(doc); }, [synced, readOnly, doc]);
+  useEffect(() => {
+    if (!synced || readOnly) return;
+    const pending = slideIds(doc).length === 0 ? takePendingImport(file.id, "slides") : null;
+    if (pending) loadDeck(doc, pending.deck); else ensureDeck(doc);
+  }, [synced, readOnly, doc, file.id]);
 
   const [rawIndex, setIndex] = useState(0);
   const index = Math.max(0, Math.min(rawIndex, deck.length - 1));
@@ -135,6 +143,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
         {tool("Add rectangle", Square, () => add("rect"))}
         {tool("Add ellipse", Circle, () => add("ellipse"))}
         {tool("Add line", Minus, () => add("line"))}
+        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name).then((b) => downloadBlob(b, withExtension(file.name, ".pptx"))).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
         <Button type="button" size="sm" onClick={() => setPresenting(true)}><Play className="size-4" /> Present</Button>
       </div>

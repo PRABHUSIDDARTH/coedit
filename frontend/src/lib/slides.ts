@@ -246,3 +246,39 @@ export function clampRect(r: { x: number; y: number; w: number; h: number }) {
   const w = Math.min(Math.max(r.w, 8), SLIDE_W * 2), h = Math.min(Math.max(r.h, 0), SLIDE_H * 2);
   return { x: Math.min(Math.max(r.x, -w + 24), SLIDE_W - 24), y: Math.min(Math.max(r.y, -h + 24), SLIDE_H - 24), w, h };
 }
+
+export type ImportedElement = Partial<SlideElement> & { type: ElementType };
+
+/** Plain deck content, as read from a .pptx. */
+export interface DeckContent { slides: { bg: string; notes: string; elements: ImportedElement[] }[] }
+
+/** Fill an empty deck from parsed content in one non-undoable step. Replaces the placeholder first slide. */
+export function loadDeck(doc: Y.Doc, content: DeckContent): void {
+  doc.transact(() => {
+    const meta = doc.getMap<unknown>("meta");
+    meta.set("version", 1); meta.set("width", SLIDE_W); meta.set("height", SLIDE_H);
+    const arr = order(doc);
+    arr.delete(0, arr.length);
+    slides(doc).clear();
+    for (const s of content.slides.slice(0, MAX_SLIDES)) {
+      const els: [string, Y.Map<unknown>][] = s.elements.slice(0, MAX_ELEMENTS).map((el, z) => {
+        const e = new Y.Map<unknown>();
+        const merged = { ...DEFAULTS, z, ...(el.type === "text" ? { fill: "" } : {}), ...el };
+        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id") e.set(k, v);
+        const t = new Y.Text(); if (el.text) t.insert(0, el.text);
+        e.set("text", t);
+        return [uid(), e];
+      });
+      const id = uid();
+      slides(doc).set(id, newSlideMap(s.bg || "#ffffff", s.notes, els));
+      arr.push([id]);
+    }
+    if (arr.length === 0) addSlideRaw(doc);
+  }, "slides-init");
+}
+
+function addSlideRaw(doc: Y.Doc): void {
+  const id = uid();
+  slides(doc).set(id, newSlideMap());
+  order(doc).push([id]);
+}

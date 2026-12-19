@@ -1,0 +1,158 @@
+import { DEFAULTS, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
+
+const PX_PER_INCH = SLIDE_W / (13.333); // 96
+const inch = (px: number) => px / PX_PER_INCH;
+const hex = (c: string) => c.replace("#", "").toUpperCase();
+
+/** Build a .pptx from a deck snapshot. Images are skipped until stored images are supported. */
+export async function exportPptx(deck: SlideSnapshot[], title: string): Promise<Blob> {
+  const { default: PptxGenJS } = await import("pptxgenjs");
+  const pptx = new PptxGenJS();
+  pptx.layout = "LAYOUT_16x9"; // 10 x 5.625 in; we define our own 13.333 x 7.5 below
+  pptx.defineLayout({ name: "COEDIT", width: 13.333, height: 7.5 });
+  pptx.layout = "COEDIT";
+  pptx.title = title;
+  for (const s of deck) {
+    const slide = pptx.addSlide();
+    slide.background = { color: hex(s.bg) };
+    if (s.notes) slide.addNotes(s.notes);
+    for (const e of s.elements) {
+      const pos = { x: inch(e.x), y: inch(e.y), w: inch(e.w), h: inch(e.h) };
+      if (e.type === "text") {
+        slide.addText(e.text, {
+          ...pos, fontSize: e.fontSize * 0.75, bold: e.bold, italic: e.italic, align: e.align, color: hex(e.color), fontFace: "Arial",
+          valign: "top", margin: 0, fill: e.fill ? { color: hex(e.fill) } : undefined,
+        });
+      } else if (e.type === "line") {
+        slide.addShape("line", { ...pos, h: 0, line: { color: hex(e.stroke || "#0f172a"), width: 3 } });
+      } else if (e.type === "rect" || e.type === "ellipse") {
+        slide.addShape(e.type === "rect" ? "rect" : "ellipse", { ...pos, fill: e.fill ? { color: hex(e.fill) } : { type: "none" }, line: e.stroke ? { color: hex(e.stroke), width: 2 } : { type: "none" } });
+      }
+    }
+  }
+  return (await pptx.write({ outputType: "blob" })) as Blob;
+}
+
+const MAX_BYTES = 25 * 1024 * 1024;
+const MAX_ENTRIES = 2000;
+const MAX_XML = 8 * 1024 * 1024;
+
+export interface PptxResult { content: DeckContent; dropped: string[] }
+
+const A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const P = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+const kids = (el: Element, ns: string, name: string) => [...el.children].filter((c) => c.localName === name && c.namespaceURI === ns);
+const first = (el: Element | null | undefined, ns: string, name: string) => (el ? kids(el, ns, name)[0] ?? null : null);
+const path = (el: Element | null, ...names: [string, string][]) => names.reduce<Element | null>((cur, [ns, n]) => first(cur, ns, n), el);
+const solid = (el: Element | null | undefined): string => {
+  const c = first(first(el, A, "solidFill"), A, "srgbClr");
+  const v = c?.getAttribute("val");
+  return v && /^[0-9a-f]{6}$/i.test(v) ? `#${v.toLowerCase()}` : "";
+};
+
+/** Read a .pptx in the browser. Anything it cannot place (charts, SmartArt, pictures, tables, theme colours) is dropped and reported. */
+export async function parsePptx(file: File): Promise<PptxResult> {
+  if (file.size > MAX_BYTES) throw new Error("That presentation is too large to import (limit 25 MB).");
+  const { default: JSZip } = await import("jszip");
+  let zip: Awaited<ReturnType<typeof JSZip.loadAsync>>;
+  try { zip = await JSZip.loadAsync(await file.arrayBuffer()); } catch { throw new Error("That file is not a valid .pptx."); }
+  if (Object.keys(zip.files).length > MAX_ENTRIES) throw new Error("That presentation has too many parts to import safely.");
+
+  const xml = async (name: string): Promise<Document | null> => {
+    const f = zip.file(name);
+    if (!f) return null;
+    const text = await f.async("string");
+    if (text.length > MAX_XML) throw new Error("That presentation contains an oversized part and was not imported.");
+    const doc = new DOMParser().parseFromString(text, "application/xml");
+    return doc.querySelector("parsererror") ? null : doc;
+  };
+  const rels = async (part: string) => {
+    const dir = part.slice(0, part.lastIndexOf("/") + 1);
+    const d = await xml(`${dir}_rels/${part.slice(dir.length)}.rels`);
+    const map = new Map<string, { target: string; type: string }>();
+    d?.querySelectorAll("Relationship").forEach((r) => {
+      const t = r.getAttribute("Target") ?? "";
+      const abs = t.startsWith("/") ? t.slice(1) : new URL(t, `http://x/${dir}`).pathname.slice(1);
+      map.set(r.getAttribute("Id") ?? "", { target: abs, type: r.getAttribute("Type") ?? "" });
+    });
+    return map;
+  };
+
+  const pres = await xml("ppt/presentation.xml");
+  if (!pres) throw new Error("That file is not a PowerPoint presentation.");
+  const sz = pres.getElementsByTagNameNS(P, "sldSz")[0];
+  const cx = Number(sz?.getAttribute("cx")) || 12192000, cy = Number(sz?.getAttribute("cy")) || 6858000;
+  const sx = SLIDE_W / cx, sy = SLIDE_H / cy;
+  const presRels = await rels("ppt/presentation.xml");
+  const slideParts = [...pres.getElementsByTagNameNS(P, "sldId")].map((n) => presRels.get(n.getAttributeNS(R, "id") ?? "")?.target).filter((t): t is string => !!t);
+
+  const dropped = new Map<string, number>();
+  const drop = (what: string) => dropped.set(what, (dropped.get(what) ?? 0) + 1);
+  const slides: DeckContent["slides"] = [];
+
+  for (const part of slideParts) {
+    const doc = await xml(part);
+    if (!doc) { drop("an unreadable slide"); continue; }
+    const cSld = doc.getElementsByTagNameNS(P, "cSld")[0];
+    const bg = solid(path(first(cSld, P, "bg"), [P, "bgPr"]));
+    const elements: ImportedElement[] = [];
+    const tree = first(cSld, P, "spTree");
+    let stack = 0;
+    for (const node of tree ? [...tree.children] : []) {
+      const name = node.localName;
+      if (name === "sp" || name === "cxnSp") {
+        const spPr = first(node, P, "spPr");
+        const xfrm = first(spPr, A, "xfrm");
+        const off = first(xfrm, A, "off"), ext = first(xfrm, A, "ext");
+        const geom = first(spPr, A, "prstGeom")?.getAttribute("prst") ?? "rect";
+        const body = first(node, P, "txBody");
+        const paras = body ? kids(body, A, "p") : [];
+        const text = paras.map((p) => kids(p, A, "r").concat(kids(p, A, "fld")).map((r) => first(r, A, "t")?.textContent ?? "").join("")).join("\n").replace(/\n+$/, "");
+        let box = { x: 0, y: 0, w: 0, h: 0 };
+        if (off && ext) box = { x: Number(off.getAttribute("x")) * sx, y: Number(off.getAttribute("y")) * sy, w: Number(ext.getAttribute("cx")) * sx, h: Number(ext.getAttribute("cy")) * sy };
+        else if (text) { box = { x: 80, y: 60 + stack * 120, w: SLIDE_W - 160, h: 100 }; stack++; } // a placeholder that inherits its place from the layout
+        else continue;
+        const lnColor = solid(first(spPr, A, "ln"));
+        const fill = solid(spPr);
+        if (text) {
+          const firstPara = paras.find((p) => kids(p, A, "r").length) ?? paras[0];
+          const run = firstPara ? kids(firstPara, A, "r")[0] : undefined;
+          const rPr = run ? first(run, A, "rPr") : null;
+          const ptSize = Number(rPr?.getAttribute("sz")) / 100 || 18;
+          const algn = first(firstPara, A, "pPr")?.getAttribute("algn");
+          const el: ImportedElement = {
+            type: "text", ...box, text, fill, stroke: lnColor,
+            fontSize: Math.max(8, Math.round((ptSize * 12700 * sx) )), bold: rPr?.getAttribute("b") === "1", italic: rPr?.getAttribute("i") === "1",
+            color: solid(rPr) || DEFAULTS.color, align: algn === "ctr" ? "center" : algn === "r" ? "right" : "left",
+          };
+          elements.push(el);
+        } else if (name === "cxnSp" || geom === "line" || geom === "straightConnector1") {
+          elements.push({ type: "line", ...box, h: 0, stroke: lnColor || "#0f172a", fill: "" });
+        } else if (geom === "ellipse") elements.push({ type: "ellipse", ...box, fill: fill || "", stroke: lnColor });
+        else {
+          if (geom !== "rect") drop(`a ${geom} shape (drawn as a rectangle)`);
+          elements.push({ type: "rect", ...box, fill: fill || "", stroke: lnColor });
+        }
+      } else if (name === "pic") drop("a picture");
+      else if (name === "graphicFrame") drop("a table, chart or diagram");
+      else if (name === "grpSp") drop("a group of shapes");
+    }
+
+    let notes = "";
+    for (const r of (await rels(part)).values()) {
+      if (!r.type.endsWith("/notesSlide")) continue;
+      const nd = await xml(r.target);
+      const parts: string[] = [];
+      nd?.querySelectorAll("sp").forEach((sp) => {
+        const ph = sp.getElementsByTagNameNS(P, "ph")[0];
+        if (ph?.getAttribute("type") === "body") parts.push([...sp.getElementsByTagNameNS(A, "p")].map((p) => [...p.getElementsByTagNameNS(A, "t")].map((t) => t.textContent).join("")).join("\n"));
+      });
+      notes = parts.join("\n").trim();
+    }
+    slides.push({ bg: bg || "#ffffff", notes, elements });
+  }
+  if (slides.length === 0) throw new Error("That presentation has no slides.");
+  return { content: { slides }, dropped: [...dropped].map(([w, n]) => `${n} × ${w}`) };
+}

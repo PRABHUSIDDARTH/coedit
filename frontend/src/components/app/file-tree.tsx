@@ -67,7 +67,7 @@ export function useFileActions(workspaceId: string, tree: Tree | undefined, onNa
         const file = e.target.files?.[0]; e.target.value = "";
         if (file) upload.mutate({ file, folderId: target.current }, { onSuccess: (f) => { toast.success(`Uploaded ${f.name}`); go(fileHref(f)); }, onError: (err) => toast.error(message(err)) });
       }} />
-      <input ref={importInput} type="file" hidden accept={IMPORT_ACCEPT} aria-label="Import a Markdown or CSV file" onChange={async (e) => {
+      <input ref={importInput} type="file" hidden accept={IMPORT_ACCEPT} aria-label="Import a Markdown, CSV or PowerPoint file" onChange={async (e) => {
         const file = e.target.files?.[0]; e.target.value = "";
         if (!file) return;
         try {
