@@ -1,0 +1,91 @@
+# Scale and production audit
+
+Written 2026-12-19 from reading the code at `240d7e5`. Nothing here was load-tested: every number is
+marked **[Certain]** (read in the code), **[Likely]** (strong inference) or **[Guessing]**. Most of the
+capacity figures are **[Guessing]** until the load tests below are run.
+
+## Where it stands
+
+Coedit is a well-hardened **single-VM** product: one 2 vCPU / 12 GB machine (`deploy/prod/`), Caddy in
+front, one API process, one sync process, one Postgres with `max_connections=60`, blobs on a local
+volume, login rate limits in process memory. **[Certain]** It is built and tested as a beta for tens to
+low hundreds of people, not for a million. A million *registered* users is not the hard number. The hard
+numbers are concurrent editors and active documents.
+
+## Capacity: what one VM holds today
+
+Assume 1-3% of registered users online at once (**[Guessing]**; chat-like tools see more, office tools
+less).
+
+| Registered users | Concurrent editors | Verdict on today's stack |
+|---|---|---|
+| 1k | 10-30 | Fine **[Likely]** |
+| 10k | 100-300 | Probably fine; sync write rate (G1) starts to show **[Guessing]** |
+| 100k | 1k-3k | One sync process and 60 DB connections are the limit **[Guessing]** |
+| 1M | 10k-30k | Needs the architecture below: sharded sync, a database that is not the VM, a job queue **[Likely]** |
+
+A single Hocuspocus (Node) process commonly holds a few thousand idle sockets, but CPU on Yjs merging and
+the persistence write path bound it earlier **[Guessing]**; measure it (test L2).
+
+## Gap list, in priority order
+
+**P0: blocks any scale-out**
+
+| # | Gap | Evidence | Fix |
+|---|---|---|---|
+| G1 | **Sync persists the whole Yjs state on every flush.** `store()` upserts the full `bytea` into `doc_states` after 2 s of quiet (10 s max). A 200 KB document edited by 20 people writes 200 KB every 2-10 s, forever. Write volume grows with document size x active documents, not with edits. **[Certain]** | `sync/src/server.ts` `store` | Append-only `doc_updates` log plus periodic compaction (snapshot every N updates or M seconds); keep full-state write as the compaction step. Raise debounce under load. |
+| G2 | **Sync cannot run on two nodes.** Documents live in the memory of one process. A second replica would give two divergent copies of the same file. **[Certain]** | no `extension-redis`, no routing | Either `@hocuspocus/extension-redis` (pub/sub fan-out, any node serves any doc) or consistent-hash routing of `file_id` to a node at the proxy. Routing is cheaper and keeps documents single-owner; Redis is simpler to add. |
+| G3 | **Council and survey runs are `asyncio.create_task` inside the API process.** `cancel`, `is_running` and progress only work on the process that started the run; a restart marks active runs failed (`fail_interrupted_runs`). The 3k-user founder simulation will make this much worse. **[Certain]** | `council/pipeline.py` `launch`, `_tasks` | A durable job queue (Postgres `FOR UPDATE SKIP LOCKED` is enough at first) with a worker process; runs resume from the stored steps. |
+| G4 | **(Code done on `claude/redis-rate-limit`, needs a Redis to run against) Login, sign-up, Fix and Ask rate limits are per process memory.** With N API replicas each enforces its own count, so the limit is N times weaker, and a restart resets it. The file says so itself. **[Certain]** | `backend/app/ratelimit.py` | Redis-backed sliding window behind the same interface; keep in-memory as the fallback for development. |
+| G5 | **Blobs on a local volume; one machine's disk is the store.** Quota is 4 GiB total. **[Certain]** | `STORAGE_TOTAL_QUOTA_BYTES`, `services/storage.py` | Object storage (S3-compatible) backend; presigned upload/download so bytes skip the API. The `StorageBackend` interface already exists. |
+| G6 | **Postgres is a container on the same VM, with 60 connections, no replica, no PITR.** Backups are a cron and offsite script. **[Certain]** | `docker-compose.prod.yml`, `backup.sh` | Managed Postgres with a standby and point-in-time recovery, behind pgbouncer (transaction mode; asyncpg needs `statement_cache_size=0`). |
+
+**P1: needed before a public launch**
+
+| # | Gap | Evidence | Fix |
+|---|---|---|---|
+| G7 | No metrics, tracing or error reporting. Only `/api/health` and container logs. **[Certain]** | grep: no prometheus, otel, sentry | `/metrics` on API and sync (request rate/latency, pool wait, open sockets, flush duration, queue depth); structured JSON logs; alert rules. |
+| G8 | Migrations run on every API start, so several replicas race. **[Certain]** | old `Dockerfile` CMD | **Done in this branch:** `RUN_MIGRATIONS=0` for replicas, migrate as its own job. |
+| G9 | DB pool was SQLAlchemy defaults (5+10), not configurable. Liveness and readiness were one endpoint that hits the database. **[Certain]** | `backend/app/db.py` | **Done in this branch:** `DB_POOL_*` settings, `/api/health/live`. |
+| G10 | API cannot use more than one worker safely: council tasks and the limiter are per process (G3, G4). **[Certain]** | above | Fix G3 and G4 first, then `uvicorn --workers` or more replicas. |
+| G11 | `/workspaces/{id}/tree` returns every folder and file in one response. Large workspaces will be slow and heavy. **[Likely]** (not read to the last line) | `routers/workspaces.py` | Paginate or lazy-load by folder. |
+| G12 | CI builds and tests, but nothing deploys: images are built on the VM (`pull_policy: never`). No staging, no rollback, no blue/green. **[Certain]** | `ci.yml`, compose | Build and push images to a registry in CI; deploy by tag; run migrations as a job; keep the previous tag for rollback. |
+| G13 | Sessions are 24 h JWTs with no revocation list. A stolen cookie lives a day. **[Certain]** (comment in `config.py`) | `session_ttl_hours` | Session table or token-version column; revoke on password change and logout-all. |
+| G14 | Sync: Postgres pool of 5 per process; revalidation loop does one query per open connection every 30 s. At 10k sockets that is ~330 queries/s of pure overhead. **[Likely]** | `server.ts` `revalidate` | Batch by file id; or push revocation from the API on role change. |
+| G15 | No email: no verification, no password reset. Registration is closed by default. **[Likely]** | `REGISTRATION` modes | A mail provider and verified sign-up before opening registration. |
+
+**P2: operations at scale**
+
+CDN for static assets; Caddy replaced by a load balancer with WebSocket-aware health checks; autoscaling
+policy for sync by connection count; per-tenant cost accounting for LLM calls; data-retention and
+account-deletion flows (GDPR); a status page; a runbook per alert.
+
+## Target architecture for the 1M-user goal
+
+```
+CDN -> load balancer -> web (stateless, N)       -> api (stateless, N) -> pgbouncer -> managed Postgres (+standby, PITR)
+                     \-> sync (N, routed by file_id or Redis fan-out) -> pgbouncer -/
+api -> Redis (rate limits, sessions cache, ws fan-out)     api -> object storage (presigned)
+api -> job queue -> workers (council, survey, RAG indexing; the only place provider keys are decrypted)
+```
+
+## Load-test plan
+
+Run against a staging copy, never the production VM. Tools: `k6` for HTTP, a small Node script using
+`@hocuspocus/provider` (there is a `sync/scripts/peer.ts` to start from) for WebSockets.
+
+| Test | What | Pass line (proposal) |
+|---|---|---|
+| L1 | API read mix: login, tree, open file, 500 to 5,000 virtual users, 10 min ramp | p95 < 300 ms, 0 5xx, pool wait p95 < 50 ms |
+| L2 | Sync sockets: ramp to 2k, 5k, 10k connections, 1 per virtual user, spread over 500 documents, 1 edit/s per 10 users | p95 edit-to-peer < 500 ms, CPU < 70%, no 1009 or 4403 closes |
+| L3 | Hot document: 50 editors on one file (the configured cap), typing | converges, p95 < 1 s |
+| L4 | Persistence: 2,000 active documents of 50-500 KB for 30 min | DB write MB/s and WAL volume recorded; this quantifies G1 |
+| L5 | Failure: kill a sync node, kill Postgres primary, restart API during a council run | clients reconnect in < 30 s, no lost acknowledged edits, runs resume |
+| L6 | Council/survey: 20 concurrent 3k-persona runs with a fake provider | queue drains, API p95 unaffected, memory flat |
+| L7 | Soak: L1+L2 at 50% for 12 h | no memory growth, no connection leak |
+
+## What was started
+
+On branch `claude/project-thread-7yp9tn`: configurable DB pool (G9), liveness endpoint (G9),
+migrations switch for replicas (G8). Next in order: G4 (Redis limiter), G2 (sync fan-out), G1 (update
+log), G3 (job queue). G5, G6 and G12 need infrastructure decisions from the owner first.

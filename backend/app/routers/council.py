@@ -35,7 +35,7 @@ from app.models import (
     User,
 )
 from app.routers.folders import folder_in_workspace
-from app.services import crypto, quota
+from app.services import keyvault, quota
 
 router = APIRouter(prefix="/api", tags=["council"])
 
@@ -355,14 +355,8 @@ async def council_models(
 
 
 async def _decrypted_keys(db: AsyncSession, user: User) -> dict[Provider, str]:
-    rows = await db.scalars(select(ProviderKey).where(ProviderKey.user_id == user.id))
-    keys: dict[Provider, str] = {}
-    for row in rows:
-        try:
-            keys[row.provider] = crypto.decrypt(row.ciphertext, row.nonce, user.id, row.provider)
-        except crypto.DecryptionError:
-            continue  # stored under another master key: treated as "no key"
-    return keys
+    """The caller's own keys from the vault; a key the vault cannot open counts as not saved."""
+    return await keyvault.get_keys(db, user.id)
 
 
 @router.post(
@@ -471,6 +465,8 @@ async def council_adapters(
             "The council needs at least two seats, and the synthesis seat must be one of them. "
             "Add a provider API key under Settings or add an OpenAI-compatible seat.",
         )
+    await keyvault.mark_used(db, user.id, [p for p in keys if p.value in adapters])
+    await db.commit()
     return adapters
 
 

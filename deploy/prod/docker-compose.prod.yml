@@ -128,9 +128,19 @@ services:
       # scripts/create_app_role.sh (DEPLOY.md, "Database roles").
       DATABASE_URL: postgresql+asyncpg://coedit_app:${COEDIT_APP_DB_PASSWORD:?COEDIT_APP_DB_PASSWORD is not set}@db:5432/coedit
       MIGRATION_DATABASE_URL: postgresql+asyncpg://coedit:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set}@db:5432/coedit
+      # pool per API process; replicas * (size + overflow) + sync + migrations must stay under
+      # the database's max_connections (60 here)
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+      # Shared rate limits for more than one API replica. Empty = per-process memory. Not the
+      # "redis" service below (NexusCloud's broker, on its own network): use a dedicated Redis.
+      REDIS_URL: ${REDIS_URL:-}
+      # "0" on replicas once migrations run as their own job (backend/docker-entrypoint.sh)
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-1}
       APP_SECRET: ${APP_SECRET:?APP_SECRET is not set}
       WS_TICKET_SECRET: ${WS_TICKET_SECRET:?WS_TICKET_SECRET is not set}
       KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}
+      KEY_ENCRYPTION_KEY_PREVIOUS: ${KEY_ENCRYPTION_KEY_PREVIOUS:-}
       WEB_ORIGIN: https://${SITE_DOMAIN:?SITE_DOMAIN is not set}
       BLOB_DIR: /data/blobs
       # fixed: Fix mistakes sends text to a provider only with the user's recorded consent

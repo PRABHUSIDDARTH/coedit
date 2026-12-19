@@ -25,7 +25,7 @@ from app.rag import consent, usage
 from app.rag.embed import Embedder
 from app.rag.index import refresh_workspace
 from app.rag.retrieve import all_readable, retrieve, truncated_files
-from app.ratelimit import limiter
+from app.ratelimit import ahit
 from app.routers.council import (
     SeatFactory,
     SeatIn,
@@ -34,6 +34,7 @@ from app.routers.council import (
     get_seat_factory,
 )
 from app.routers.workspaces import WorkspaceOut, workspace_out
+from app.services import keyvault
 
 router = APIRouter(prefix="/api", tags=["rag"])
 log = logging.getLogger(__name__)
@@ -146,6 +147,9 @@ async def _adapter(
     chosen = _choose(keys, body.provider)
     if chosen:
         provider, demo = chosen
+        if not demo:
+            await keyvault.mark_used(db, user.id, [provider])
+            await db.commit()
         return provider.value, factory(keys)[provider], demo
     raise HTTPException(
         status.HTTP_409_CONFLICT,
@@ -270,7 +274,7 @@ async def ask(
 ) -> AskOut:
     await require_role(db, user, workspace_id, Role.viewer)
     user_id = user.id
-    wait = limiter.hit(f"rag:{user_id}", RATE_LIMIT, RATE_WINDOW_SECONDS)
+    wait = await ahit(f"rag:{user_id}", RATE_LIMIT, RATE_WINDOW_SECONDS)
     if wait:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

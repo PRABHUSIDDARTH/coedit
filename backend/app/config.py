@@ -58,6 +58,15 @@ class Settings(BaseSettings):
     # runs as a separate role that owns nothing (docs/DEPLOY.md, "Database roles"), which is what
     # makes row-level security on rag_chunks apply to it.
     migration_database_url: str = ""
+    # Connection pool of this API process. Postgres allows max_connections in all, shared by every
+    # API replica, the sync service and migrations: replicas * (pool_size + max_overflow) must fit.
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+    # Seconds a request waits for a free connection before failing (503-class error, not a hang).
+    db_pool_timeout: int = Field(default=30, ge=1)
+    # Recycle connections older than this many seconds, so a pgbouncer or a failover cannot keep
+    # a dead one in the pool.
+    db_pool_recycle: int = Field(default=1800, ge=30)
     postgres_user: str = "coedit"
     postgres_password: SecretStr = SecretStr("")
     postgres_host: str = "localhost"
@@ -69,6 +78,9 @@ class Settings(BaseSettings):
     app_secret: str = Field(min_length=32)
     ws_ticket_secret: str = Field(min_length=32)
     key_encryption_key: str = Field(min_length=40)  # base64 of 32 bytes
+    # Master keys retired by a rotation, comma-separated base64. They only unwrap; new keys are
+    # always wrapped under KEY_ENCRYPTION_KEY. Drop one after `python -m app.keyvault_cli rewrap`.
+    key_encryption_key_previous: str = ""
     web_origin: str = "http://localhost:5173"
     # "production" (fixed in deploy/prod): Fix mistakes sends text to a provider only with a
     # stored record of the user's consent to the current notice (council/consent.py).
@@ -80,6 +92,9 @@ class Settings(BaseSettings):
     # until it expires (no server-side revocation list).
     session_ttl_hours: int = Field(default=24, ge=1)
     # Login/register rate limits (in-memory, per process; 0 disables a limit). See app/ratelimit.py.
+    # Shared store for rate limits (redis://host:6379/0). Empty = per-process memory, which is
+    # only correct with a single API process. See app/ratelimit.py.
+    redis_url: str = ""
     rate_limit_window_seconds: int = Field(default=900, ge=1)
     rate_limit_ip_max: int = Field(default=30, ge=0)
     rate_limit_email_max: int = Field(default=8, ge=0)
