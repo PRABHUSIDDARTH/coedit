@@ -1,6 +1,6 @@
-import { Database } from "@hocuspocus/extension-database";
 import { Server } from "@hocuspocus/server";
 import pg from "pg";
+import { UpdateLog, type CompactionOptions } from "./update-log.ts";
 import { verifyTicket, type Role, type TicketClaims } from "./auth.ts";
 
 export interface SyncOptions {
@@ -23,6 +23,8 @@ export interface SyncOptions {
   /** With checkMembership: how often open connections are re-checked, in ms. A removed member or a
    * demoted editor is disconnected (and reconnects read-only or not at all). 0 = never. */
   revalidateMs?: number;
+  /** When the update log is folded into a snapshot (default: see update-log.ts). */
+  compaction?: CompactionOptions;
 }
 
 export const DEFAULT_REVALIDATE_MS = 30_000;
@@ -31,14 +33,12 @@ const ROLE_RANK = { viewer: 0, editor: 1, owner: 2 } as const;
 export const DEFAULT_MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_MAX_CONNECTIONS_PER_DOCUMENT = 50;
 
-const FOREIGN_KEY_VIOLATION = "23503";
-
 /**
  * Hocuspocus server for docs and sheets. Document name = file id.
  * - Join: the client presents a short-lived ticket from the API; the API has already checked
  *   workspace membership, so this server holds no authorization logic beyond verifying it.
  * - Viewers connect read-only: Hocuspocus drops their updates before they reach the document.
- * - Persistence: the whole Yjs state per file in `doc_states` (the only table touched here).
+ * - Persistence: `doc_updates` (appended changes) and `doc_states` (snapshot): see update-log.ts.
  */
 export function createServer(options: SyncOptions): Server {
   const pool = new pg.Pool({ connectionString: options.databaseUrl, max: 5 });
@@ -90,30 +90,7 @@ export function createServer(options: SyncOptions): Server {
         return { user: claims };
       },
 
-      extensions: [
-        new Database({
-          async fetch({ documentName }) {
-            const { rows } = await pool.query<{ state: Buffer }>(
-              "select state from doc_states where file_id = $1",
-              [documentName],
-            );
-            return rows[0]?.state ?? null;
-          },
-          async store({ documentName, state }) {
-            try {
-              await pool.query(
-                `insert into doc_states (file_id, state, updated_at) values ($1, $2, now())
-                 on conflict (file_id) do update set state = excluded.state, updated_at = now()`,
-                [documentName, state],
-              );
-            } catch (err) {
-              // The files row is gone (hard-deleted workspace): nothing to attach the state to.
-              if ((err as { code?: string }).code === FOREIGN_KEY_VIOLATION) return;
-              throw err;
-            }
-          },
-        }),
-      ],
+      extensions: [new UpdateLog(pool, options.compaction)],
 
       async onDestroy() {
         clearInterval(timer);

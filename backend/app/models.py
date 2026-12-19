@@ -14,6 +14,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Integer,
     LargeBinary,
     Numeric,
@@ -163,6 +164,20 @@ class DocState(Base):
     )
     state: Mapped[bytes] = mapped_column(LargeBinary)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DocUpdate(Base):
+    """One appended Yjs update. Current state of a doc or sheet = its DocState snapshot plus its
+    DocUpdate rows in id order (app/services/docstate.py). Written only by the sync sidecar."""
+
+    __tablename__ = "doc_updates"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), index=False
+    )
+    update: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = _created_at()
 
 
 class CanvasScene(Base):

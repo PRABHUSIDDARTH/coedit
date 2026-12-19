@@ -16,11 +16,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import DocState, File, FileKind, RagChunk, RagFile
+from app.models import File, FileKind, RagChunk, RagFile
 from app.rag import chunk
 from app.rag.embed import Embedder
 from app.rag.extract import BadState, doc_segments, sheet_segments
 from app.rag.tenant import scope_to_workspace
+from app.services import docstate
 
 log = logging.getLogger(__name__)
 
@@ -47,8 +48,13 @@ def _vectors(embedder: Embedder, texts: list[str]) -> list[list[float]]:
 
 def _live_files(workspace_id: uuid.UUID):
     return (
-        select(File.id, File.name, File.kind, DocState.updated_at, RagFile.stamp)
-        .outerjoin(DocState, DocState.file_id == File.id)
+        select(
+            File.id,
+            File.name,
+            File.kind,
+            docstate.last_written(File.id).label("updated_at"),
+            RagFile.stamp,
+        )
         .outerjoin(RagFile, RagFile.file_id == File.id)
         .where(
             File.workspace_id == workspace_id,
@@ -81,18 +87,20 @@ async def _reindex(
     # name, state and write time from one statement, so the stamp matches the text
     row = (
         await db.execute(
-            select(File.name, File.kind, DocState.state, DocState.updated_at)
-            .outerjoin(DocState, DocState.file_id == File.id)
-            .where(File.id == file_id, File.deleted_at.is_(None))
+            select(File.name, File.kind, docstate.last_written(File.id).label("updated_at")).where(
+                File.id == file_id, File.deleted_at.is_(None)
+            )
         )
     ).first()
     if row is None:
         return
+    # read after the stamp's time: a change that lands in between only makes the next ask re-index
+    state = await docstate.load_state(db, file_id)
     chunks: list[chunk.Chunk] = []
     truncated = False
-    if row.state is not None:
+    if state is not None:
         try:
-            segments = await asyncio.to_thread(_EXTRACTORS[row.kind], row.state)
+            segments = await asyncio.to_thread(_EXTRACTORS[row.kind], state)
             chunks, truncated = chunk.limit(chunk.chunk_segments(segments))
         except BadState as exc:
             log.warning("rag: file %s not indexed: %s", file_id, exc)
