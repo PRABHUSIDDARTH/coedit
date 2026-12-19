@@ -83,7 +83,7 @@ async def auth_config() -> AuthConfigOut:
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 async def register(body: RegisterIn, request: Request, response: Response, db: DbSession) -> User:
-    enforce(request, "register", body.email)
+    await enforce(request, "register", body.email)
     # before anything is looked up, so a refusal says nothing about which addresses exist
     if not _may_register(body.email, body.invite_code):
         raise HTTPException(
@@ -107,7 +107,7 @@ async def register(body: RegisterIn, request: Request, response: Response, db: D
 
 @router.post("/login", response_model=UserOut)
 async def login(body: LoginIn, request: Request, response: Response, db: DbSession) -> User:
-    enforce(request, "login", body.email)
+    await enforce(request, "login", body.email)
     user = await db.scalar(select(User).where(User.email == body.email))
     if not await verify_password(user.password_hash if user else None, body.password):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
