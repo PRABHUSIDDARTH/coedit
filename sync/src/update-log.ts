@@ -1,4 +1,10 @@
-import type { Extension, onChangePayload, onLoadDocumentPayload, onStoreDocumentPayload } from "@hocuspocus/server";
+import type {
+  Extension,
+  beforeUnloadDocumentPayload,
+  onChangePayload,
+  onLoadDocumentPayload,
+  onStoreDocumentPayload,
+} from "@hocuspocus/server";
 import type pg from "pg";
 import * as Y from "yjs";
 
@@ -86,6 +92,15 @@ export class UpdateLog implements Extension {
   }
 
   async onStoreDocument({ documentName, document }: onStoreDocumentPayload) {
+    await this.flush(documentName, document, document.getConnectionsCount() === 0);
+  }
+
+  /** The last editor left and the document is about to be dropped from memory: leave a snapshot. */
+  async beforeUnloadDocument({ documentName, document }: beforeUnloadDocumentPayload) {
+    await this.flush(documentName, document, true);
+  }
+
+  private async flush(documentName: string, document: Y.Doc, closing: boolean) {
     const t = this.tracked.get(documentName);
     if (!t) return;
     const pending = t.pending;
@@ -102,7 +117,6 @@ export class UpdateLog implements Extension {
         t.loggedBytes += merged.length;
       }
       const grown = t.loggedBytes > Math.max(this.minBytes, t.snapshotBytes / 2) || t.rows > this.maxRows;
-      const closing = document.getConnectionsCount() === 0;
       if ((t.rows > 0 && (grown || closing)) || !t.hasSnapshot) await this.compact(documentName, document, t);
     } catch (err) {
       // The files row is gone (hard-deleted workspace): nothing to attach the state to.
