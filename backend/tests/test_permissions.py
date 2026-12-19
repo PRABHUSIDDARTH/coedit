@@ -64,6 +64,12 @@ EXEMPT = {
     ("POST", "/api/auth/register"),  # public
     ("POST", "/api/auth/login"),  # public
     ("POST", "/api/auth/logout"),  # own session only
+    # Mobile sign-in: public (login, refresh by token) or the caller's own device sessions only.
+    # Covered by tests/test_mobile_auth.py.
+    ("POST", "/api/auth/mobile/login"),
+    ("POST", "/api/auth/mobile/refresh"),
+    ("POST", "/api/auth/mobile/logout"),
+    ("DELETE", "/api/auth/mobile/devices/{device_id}"),
     ("POST", "/api/workspaces"),  # creates a new workspace owned by the caller
     # Read-level: viewers may open files (read-only ticket). Covered by tests/test_tickets.py.
     ("POST", "/api/files/{file_id}/ws-ticket"),

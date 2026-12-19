@@ -30,6 +30,7 @@ __all__ = [
     "Base",
     "CouncilRun",
     "CouncilStep",
+    "DeviceSession",
     "DocState",
     "File",
     "FileKind",
@@ -504,3 +505,24 @@ class RagUsage(Base):
     )
     error: Mapped[str | None] = mapped_column(Text)  # an error class or HTTP status only
     created_at: Mapped[datetime] = _created_at()
+
+
+class DeviceSession(Base):
+    """One signed-in phone or tablet. The refresh token is stored only as a SHA-256 hash; the
+    previous hash is kept so that replaying a rotated token revokes the whole session."""
+
+    __tablename__ = "device_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    refresh_hash: Mapped[str] = mapped_column(Text, unique=True)
+    previous_hash: Mapped[str | None] = mapped_column(Text, default=None)
+    device_name: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
