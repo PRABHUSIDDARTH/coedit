@@ -401,3 +401,84 @@ async def test_runs_interrupted_by_a_restart_are_marked_failed(world: World, fak
     after = (await world.owner.get(f"/api/council/runs/{stuck_id}")).json()
     assert after["status"] == "failed" and "restart" in after["error"]
     assert (await world.owner.get(f"/api/council/runs/{done['id']}")).json()["status"] == "done"
+
+
+async def _active_run(world: World, **lease) -> uuid.UUID:
+    async with SessionLocal() as db:
+        row = CouncilRun(
+            workspace_id=uuid.UUID(world.workspace_id),
+            created_by=uuid.UUID(world.users["owner"]["id"]),
+            brief="x",
+            synth_provider=Provider.anthropic,
+            status=RunStatus.drafting,
+            token_cap=1000,
+            cost_cap_usd=Decimal(1),
+            **lease,
+        )
+        db.add(row)
+        await db.commit()
+        return row.id
+
+
+async def _status(run_id: uuid.UUID) -> RunStatus:
+    async with SessionLocal() as db:
+        return (await db.get_one(CouncilRun, run_id)).status
+
+
+async def test_a_restart_leaves_runs_another_replica_still_leases(world: World, fakes) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    soon = datetime.now(UTC) + timedelta(seconds=60)
+    live = await _active_run(world, owner_id="other-replica", lease_expires_at=soon)
+    dead = await _active_run(
+        world, owner_id="gone", lease_expires_at=datetime.now(UTC) - timedelta(seconds=5)
+    )
+    await pipeline.fail_interrupted_runs()
+    assert await _status(live) == RunStatus.drafting
+    assert await _status(dead) == RunStatus.failed
+
+
+async def test_the_periodic_sweep_fails_only_lapsed_leases(world: World, fakes) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    unleased = await _active_run(world)  # just claimed, task not started yet
+    lapsed = await _active_run(
+        world, owner_id="gone", lease_expires_at=datetime.now(UTC) - timedelta(seconds=5)
+    )
+    await pipeline.fail_interrupted_runs(grace_for_unleased=True)
+    assert await _status(unleased) == RunStatus.drafting
+    assert await _status(lapsed) == RunStatus.failed
+
+
+async def test_a_task_stops_when_another_replica_cancels_the_run(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    monkeypatch.setattr(pipeline, "HEARTBEAT_SECONDS", 0.05)
+    run_id = await _active_run(world)
+    stopped = asyncio.Event()
+
+    async def forever() -> None:
+        try:
+            await asyncio.sleep(60)
+        finally:
+            stopped.set()
+
+    task = asyncio.create_task(pipeline._leased(run_id, forever()))
+    await asyncio.sleep(0.2)
+    async with SessionLocal() as db:  # what another replica's cancel() does
+        row = await db.get_one(CouncilRun, run_id)
+        row.status = RunStatus.cancelled
+        await db.commit()
+    await asyncio.wait_for(task, 5)
+    assert stopped.is_set()
+    async with SessionLocal() as db:
+        assert (await db.get_one(CouncilRun, run_id)).owner_id is None
+
+
+async def test_the_lease_is_released_when_the_run_ends(world: World, fakes) -> None:
+    done = await run_to_end(world)
+    async with SessionLocal() as db:
+        row = await db.get_one(CouncilRun, uuid.UUID(done["id"]))
+        assert row.owner_id is None and row.lease_expires_at is None
