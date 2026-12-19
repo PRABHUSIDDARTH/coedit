@@ -34,7 +34,7 @@ async def test_bad_password_and_garbage_token_are_401(client: AsyncClient) -> No
     async with new_client() as phone:
         bad = await phone.post(
             "/api/auth/mobile/login",
-            json={"email": email, "password": "wrong-pw-1"},
+            json={"email": email, "password": PASSWORD + "-wrong"},
             headers=CSRF,
         )
         assert bad.status_code == 401
