@@ -1013,3 +1013,20 @@ against a throwaway Postgres 16 on this machine's own copy of the tools
 against a **mock** bucket on this machine with the local gpg, with request signing matching AWS's
 published examples ([test](../deploy/prod/tests/test_offsite.py)); a web production build with the deployment's
 settings; the lockfile check above. A web production build with the console off prerenders `/admin` as 404.
+
+## Council worker
+
+By default the API process runs council and survey runs itself (`COUNCIL_EXECUTION=inline`). With
+`COUNCIL_EXECUTION=worker` in `.env`, a run that needs no key typed into the request is left `queued`
+and the `worker` service runs it: it claims the oldest queued run (any number of workers can share the
+queue), rebuilds the seats from the creator's key vault, and holds a lease while it works.
+
+- Runs that carry a key typed into the request (custom OpenAI-compatible seats, a stage seat) still run
+  in the API process: such a key is used for that run only and is never stored, so a worker cannot have it.
+- Needs `STORAGE_BACKEND=local`: the worker shares the `blobs` volume and gets no NexusCloud settings.
+- A run no worker claims within 10 minutes (`WORKER_UNCLAIMED_SECONDS`) is failed with "No worker picked
+  this run up", so a stopped worker shows. A worker that dies mid-run lets its lease lapse and the run is
+  failed ("Interrupted by a server restart"); it is not resumed.
+- Order of upgrade: migrate (0029), then API and worker. Scale with `docker compose up -d --scale worker=N`
+  and `WORKER_CONCURRENCY` (runs per worker, default 4); each run holds a database connection only while
+  it writes, but size `max_connections` for the extra processes.

@@ -137,6 +137,10 @@ services:
       REDIS_URL: ${REDIS_URL:-}
       # "0" on replicas once migrations run as their own job (backend/docker-entrypoint.sh)
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-1}
+      # "worker": council runs that need no key typed into the request wait for the "worker" service
+      # below (docs/DEPLOY.md, "Council worker"); only with STORAGE_BACKEND=local. "inline": the API
+      # process runs them itself.
+      COUNCIL_EXECUTION: ${COUNCIL_EXECUTION:-inline}
       APP_SECRET: ${APP_SECRET:?APP_SECRET is not set}
       WS_TICKET_SECRET: ${WS_TICKET_SECRET:?WS_TICKET_SECRET is not set}
       KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}
@@ -231,6 +235,46 @@ services:
       start_period: 30s
     depends_on:
       db: { condition: service_healthy }
+      api: { condition: service_healthy }  # the API's start applies the schema
+
+  # Runs the council runs the API leaves queued when COUNCIL_EXECUTION=worker (local blob storage
+  # only: it gets none of NexusCloud's settings). It idles harmlessly while that is "inline". Same
+  # image and blobs volume as the API. It gets less than the API does: no owner database role, no
+  # Ask workspace, no NexusCloud, no rate-limit or registration settings. It publishes nothing.
+  worker:
+    <<: *defaults
+    image: coedit-prod/api:${COEDIT_TAG:-latest}
+    pull_policy: never  # built by the api service above
+    command: ["python", "-m", "app.worker"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://coedit_app:${COEDIT_APP_DB_PASSWORD:?COEDIT_APP_DB_PASSWORD is not set}@db:5432/coedit
+      APP_SECRET: ${APP_SECRET:?APP_SECRET is not set}
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:?WS_TICKET_SECRET is not set}
+      KEY_ENCRYPTION_KEY: ${KEY_ENCRYPTION_KEY:?KEY_ENCRYPTION_KEY is not set}
+      KEY_ENCRYPTION_KEY_PREVIOUS: ${KEY_ENCRYPTION_KEY_PREVIOUS:-}
+      WEB_ORIGIN: https://${SITE_DOMAIN:?SITE_DOMAIN is not set}
+      BLOB_DIR: /data/blobs
+      APP_ENV: production
+      STORAGE_BACKEND: local
+      STORAGE_USER_QUOTA_BYTES: ${STORAGE_USER_QUOTA_BYTES:-524288000}
+      STORAGE_TOTAL_QUOTA_BYTES: ${STORAGE_TOTAL_QUOTA_BYTES:-4294967296}
+      COUNCIL_FAKE: "0"
+      COUNCIL_ALLOW_LOCAL_PROVIDERS: "0"
+      COUNCIL_EXECUTION: ${COUNCIL_EXECUTION:-inline}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      DOCLM_URL: ${DOCLM_URL:-}
+      DOCLM_EXTRA_MODELS: ${DOCLM_EXTRA_MODELS:-}
+      DOCLM_FALLBACK: none
+      COUNCIL_MODEL_ANTHROPIC: ${COUNCIL_MODEL_ANTHROPIC:-}
+      COUNCIL_MODEL_OPENAI: ${COUNCIL_MODEL_OPENAI:-}
+      COUNCIL_MODEL_GOOGLE: ${COUNCIL_MODEL_GOOGLE:-}
+    volumes:
+      - blobs:/data/blobs
+    networks: [data, egress]
+    mem_limit: ${WORKER_MEM_LIMIT:-512m}
+    memswap_limit: ${WORKER_MEM_LIMIT:-512m}
+    stop_grace_period: 70s  # lets runs in flight finish (the worker waits up to 60 s)
+    depends_on:
       api: { condition: service_healthy }  # the API's start applies the schema
 
   web:

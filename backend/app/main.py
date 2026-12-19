@@ -43,6 +43,7 @@ async def _sweep_dead_runs() -> None:
         await asyncio.sleep(pipeline.LEASE_SECONDS)
         try:
             await pipeline.fail_interrupted_runs(grace_for_unleased=True)
+            await pipeline.fail_unclaimed(get_settings().worker_unclaimed_seconds)
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).error("run sweep failed: %s", type(exc).__name__)
 
