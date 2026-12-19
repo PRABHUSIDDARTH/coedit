@@ -17,6 +17,13 @@ export const isActive = (status: RunStatus) => !TERMINAL.includes(status);
 export interface StoredKey {
   provider: Provider;
   last4: string;
+  masked: string;
+  created_at: string;
+  rotated_at: string | null;
+  last_used_at: string | null;
+  use_count: number;
+  /** Only in the reply to a save: the provider accepted the key, or could not be asked. */
+  check?: "valid" | "unverified" | null;
 }
 
 export interface Preset {
