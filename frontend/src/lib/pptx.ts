@@ -4,8 +4,8 @@ const PX_PER_INCH = SLIDE_W / (13.333); // 96
 const inch = (px: number) => px / PX_PER_INCH;
 const hex = (c: string) => c.replace("#", "").toUpperCase();
 
-/** Build a .pptx from a deck snapshot. Images are skipped until stored images are supported. */
-export async function exportPptx(deck: SlideSnapshot[], title: string): Promise<Blob> {
+/** Build a .pptx from a deck snapshot. `imageData` returns a data URL for a stored image, or null to leave it out. */
+export async function exportPptx(deck: SlideSnapshot[], title: string, imageData?: (blobId: string) => Promise<string | null>): Promise<Blob> {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_16x9"; // 10 x 5.625 in; we define our own 13.333 x 7.5 below
@@ -23,6 +23,9 @@ export async function exportPptx(deck: SlideSnapshot[], title: string): Promise<
           ...pos, fontSize: e.fontSize * 0.75, bold: e.bold, italic: e.italic, align: e.align, color: hex(e.color), fontFace: "Arial",
           valign: "top", margin: 0, fill: e.fill ? { color: hex(e.fill) } : undefined,
         });
+      } else if (e.type === "image") {
+        const data = e.blobId && imageData ? await imageData(e.blobId) : null;
+        if (data) slide.addImage({ data, ...pos, sizing: { type: "contain", w: pos.w, h: pos.h } });
       } else if (e.type === "line") {
         slide.addShape("line", { ...pos, h: 0, line: { color: hex(e.stroke || "#0f172a"), width: 3 } });
       } else if (e.type === "rect" || e.type === "ellipse") {
