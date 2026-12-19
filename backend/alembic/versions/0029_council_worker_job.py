@@ -5,7 +5,7 @@ run that carries a key typed into the request: custom seats). A run with worker_
 until a worker (`python -m app.worker`) claims it with a lease.
 
 Revision ID: 0029
-Revises: 0027
+Revises: 0028
 Create Date: 2026-12-19
 """
 
@@ -15,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision = "0029"
-down_revision = "0027"
+down_revision = "0028"
 branch_labels = None
 depends_on = None
 
