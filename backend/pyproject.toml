@@ -24,6 +24,7 @@ dependencies = [
     "onnxruntime>=1.20",
     "tokenizers>=0.21",
     "numpy>=2",
+    "redis>=8.2.1",
 ]
 
 [dependency-groups]

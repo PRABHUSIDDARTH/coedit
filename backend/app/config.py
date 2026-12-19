@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     # until it expires (no server-side revocation list).
     session_ttl_hours: int = Field(default=24, ge=1)
     # Login/register rate limits (in-memory, per process; 0 disables a limit). See app/ratelimit.py.
+    # Shared store for rate limits (redis://host:6379/0). Empty = per-process memory, which is
+    # only correct with a single API process. See app/ratelimit.py.
+    redis_url: str = ""
     rate_limit_window_seconds: int = Field(default=900, ge=1)
     rate_limit_ip_max: int = Field(default=30, ge=0)
     rate_limit_email_max: int = Field(default=8, ge=0)

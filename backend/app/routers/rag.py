@@ -25,7 +25,7 @@ from app.rag import consent, usage
 from app.rag.embed import Embedder
 from app.rag.index import refresh_workspace
 from app.rag.retrieve import all_readable, retrieve, truncated_files
-from app.ratelimit import limiter
+from app.ratelimit import ahit
 from app.routers.council import (
     SeatFactory,
     SeatIn,
@@ -270,7 +270,7 @@ async def ask(
 ) -> AskOut:
     await require_role(db, user, workspace_id, Role.viewer)
     user_id = user.id
-    wait = limiter.hit(f"rag:{user_id}", RATE_LIMIT, RATE_WINDOW_SECONDS)
+    wait = await ahit(f"rag:{user_id}", RATE_LIMIT, RATE_WINDOW_SECONDS)
     if wait:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

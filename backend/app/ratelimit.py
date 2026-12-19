@@ -1,19 +1,26 @@
-"""In-memory sliding-window limiter for login and registration.
+"""Sliding-window limiter for login, registration, Fix and Ask.
 
-State lives in this process only: it resets on restart and is not shared between API replicas
-(run more than one and each enforces its own count). Good enough for a single-container
-deployment; use a shared store (Redis) before scaling out.
+Without REDIS_URL, state lives in this process only: it resets on restart and is not shared
+between API replicas (run more than one and each enforces its own count). That is fine for one
+container. With REDIS_URL set, every replica shares one count (a sorted set per key, updated by
+one Lua script, so concurrent replicas cannot both take the last slot). If Redis is unreachable
+the limiter falls back to this process's memory and logs once per outage: a Redis outage must
+not lock everyone out of login, and the per-process limit still applies.
 
 Every attempt counts, successful or not, per client IP and per (scope, email). Limits come from
 `RATE_LIMIT_*` settings; a max of 0 turns that limit off.
 """
 
 import ipaddress
+import logging
 import math
 import time
+import uuid
 from collections import deque
 
 from fastapi import HTTPException, Request, status
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from app.config import get_settings
 
@@ -50,6 +57,58 @@ class SlidingWindowLimiter:
 
 
 limiter = SlidingWindowLimiter()
+logger = logging.getLogger(__name__)
+
+# KEYS[1]=key; ARGV: now_ms, window_ms, limit, member. Returns 0 if allowed, else ms until allowed.
+_LUA = """
+redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1] - ARGV[2])
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
+  local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+  return math.max(1, oldest[2] + ARGV[2] - ARGV[1])
+end
+redis.call('ZADD', KEYS[1], ARGV[1], ARGV[4])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 0
+"""
+
+_redis: Redis | None = None
+_redis_url: str | None = None
+_redis_down = False
+
+
+def _client() -> Redis | None:
+    global _redis, _redis_url
+    url = get_settings().redis_url
+    if not url:
+        return None
+    if _redis is None or _redis_url != url:
+        _redis = Redis.from_url(url, socket_timeout=0.5, socket_connect_timeout=0.5)
+        _redis_url = url
+    return _redis
+
+
+async def ahit(key: str, limit: int, window: float) -> int:
+    """Record an attempt: 0 if allowed, else seconds to wait. Shared across replicas when
+    REDIS_URL is set; otherwise (or while Redis is down) this process's own count."""
+    global _redis_down
+    if limit <= 0:
+        return 0
+    client = _client()
+    if client is not None:
+        try:
+            now_ms = int(time.time() * 1000)
+            wait_ms = await client.eval(  # type: ignore[misc]
+                _LUA, 1, f"coedit:rl:{key}", now_ms, int(window * 1000), limit, uuid.uuid4().hex
+            )
+            if _redis_down:
+                logger.info("rate limiter: Redis is back")
+                _redis_down = False
+            return math.ceil(int(wait_ms) / 1000) if int(wait_ms) else 0
+        except (RedisError, OSError):
+            if not _redis_down:
+                logger.error("rate limiter: Redis unreachable, using per-process limits")
+                _redis_down = True
+    return limiter.hit(key, limit, window)
 
 
 def _parse_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -80,7 +139,7 @@ def client_ip(request: Request) -> str:
     return peer
 
 
-def enforce(request: Request, scope: str, email: str) -> None:
+async def enforce(request: Request, scope: str, email: str) -> None:
     """Raise 429 with Retry-After if this IP or this email is over its limit. Call before hashing.
     An address over its limit is refused before the email is looked at: it can neither use up
     that email's attempts nor make the limiter remember ever more emails."""
@@ -89,7 +148,7 @@ def enforce(request: Request, scope: str, email: str) -> None:
     ip_max = s.rate_limit_ip_max
     if scope == "register" and s.rate_limit_register_ip_max is not None:
         ip_max = s.rate_limit_register_ip_max
-    wait = limiter.hit(f"{scope}:ip:{client_ip(request)}", ip_max, window) or limiter.hit(
+    wait = await ahit(f"{scope}:ip:{client_ip(request)}", ip_max, window) or await ahit(
         f"{scope}:email:{email.strip().lower()}", s.rate_limit_email_max, window
     )
     if wait:

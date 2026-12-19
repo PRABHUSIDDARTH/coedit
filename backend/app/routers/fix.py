@@ -35,7 +35,7 @@ from app.council.adapters import AdapterFactory, get_adapter_factory, provider_m
 from app.council.adapters.base import Completion, LLMAdapter
 from app.deps import CurrentUser, DbSession
 from app.models import FileKind, Provider, Role, User
-from app.ratelimit import limiter
+from app.ratelimit import ahit
 from app.routers.council import _decrypted_keys
 from app.routers.files import load_file
 
@@ -370,7 +370,7 @@ async def _fix(
         )
     if provider is not None:
         await _check_consent(db, user, provider)
-    wait = limiter.hit(f"fix:user:{user.id}", fix.RATE_LIMIT, fix.RATE_WINDOW_SECONDS)
+    wait = await ahit(f"fix:user:{user.id}", fix.RATE_LIMIT, fix.RATE_WINDOW_SECONDS)
     if wait:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
