@@ -58,6 +58,15 @@ class Settings(BaseSettings):
     # runs as a separate role that owns nothing (docs/DEPLOY.md, "Database roles"), which is what
     # makes row-level security on rag_chunks apply to it.
     migration_database_url: str = ""
+    # Connection pool of this API process. Postgres allows max_connections in all, shared by every
+    # API replica, the sync service and migrations: replicas * (pool_size + max_overflow) must fit.
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+    # Seconds a request waits for a free connection before failing (503-class error, not a hang).
+    db_pool_timeout: int = Field(default=30, ge=1)
+    # Recycle connections older than this many seconds, so a pgbouncer or a failover cannot keep
+    # a dead one in the pool.
+    db_pool_recycle: int = Field(default=1800, ge=30)
     postgres_user: str = "coedit"
     postgres_password: SecretStr = SecretStr("")
     postgres_host: str = "localhost"

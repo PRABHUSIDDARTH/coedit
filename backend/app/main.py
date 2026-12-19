@@ -85,6 +85,13 @@ for _router in (
 app.add_middleware(BodySizeLimitMiddleware)
 
 
+@app.get("/api/health/live")
+async def live() -> dict[str, str]:
+    """Liveness: the process answers. No database call, so a slow database does not make an
+    orchestrator restart healthy API replicas (restarts would only add load)."""
+    return {"status": "ok"}
+
+
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     async with engine.connect() as conn:
