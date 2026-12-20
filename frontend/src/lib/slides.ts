@@ -156,18 +156,38 @@ function elementsOf(doc: Y.Doc, slideId: string): Y.Map<Y.Map<unknown>> | undefi
   return slides(doc).get(slideId)?.get("elements") as Y.Map<Y.Map<unknown>> | undefined;
 }
 
+/** What a new text box says until someone types; editing starts with it selected so typing replaces it. */
+export const TEXT_PLACEHOLDER = "Text";
+
+/** Step between new elements, so each one lands below and right of the last instead of exactly on top of it. */
+export const CASCADE_STEP = 24;
+
+/** The first spot from (x, y) down the diagonal that no element already starts at; wraps back near the top-left. */
+export function freeSpot(taken: { x: number; y: number }[], x: number, y: number): { x: number; y: number } {
+  const used = new Set(taken.map((p) => `${p.x},${p.y}`));
+  for (let i = 0; i < 40; i++) {
+    const p = { x: x + (i % 20) * CASCADE_STEP + Math.floor(i / 20) * 8, y: y + (i % 20) * CASCADE_STEP };
+    if (!used.has(`${p.x},${p.y}`)) return p;
+  }
+  return { x, y };
+}
+
 export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init: Partial<SlideElement> = {}): string | null {
   const els = elementsOf(doc, slideId);
   if (!els || els.size >= MAX_ELEMENTS) return null;
   const id = uid();
   editDeck(doc, () => {
     const z = Math.max(-1, ...[...els.values()].map((e) => (e.get("z") as number) ?? 0)) + 1;
-    const base = { ...DEFAULTS, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...init, z };
+    // A caller that places the element (images, imports) keeps its spot; the toolbar's elements cascade.
+    const spot = init.x === undefined && init.y === undefined
+      ? freeSpot([...els.values()].map((e) => ({ x: num(e.get("x"), DEFAULTS.x), y: num(e.get("y"), DEFAULTS.y) })), DEFAULTS.x, DEFAULTS.y)
+      : {};
+    const base = { ...DEFAULTS, ...spot, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...init, z };
     const e = new Y.Map<unknown>();
     e.set("type", type);
     for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type") e.set(k, v);
     const t = new Y.Text();
-    t.insert(0, type === "text" ? (init.text ?? "Text") : "");
+    t.insert(0, type === "text" ? (init.text ?? TEXT_PLACEHOLDER) : "");
     e.set("text", t);
     els.set(id, e);
   });

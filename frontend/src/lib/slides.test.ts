@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { addElement, addSlide, createDeckHistory, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, slideIds, updateElements } from "./slides";
+import { addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, slideIds, updateElements } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -54,6 +54,28 @@ describe("slides model", () => {
     expect(mine).not.toBe(theirs);
     h.undo(); // nothing of mine left; the first slide (init) is never undone
     expect(readDeck(a)).toHaveLength(1);
+  });
+  it("cascades new toolbar elements so none lands exactly on another", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    const t = addElement(d, s, "text")!; const r = addElement(d, s, "rect")!; const e = addElement(d, s, "ellipse")!;
+    const at = (id: string) => { const el = readSlide(d, s)!.elements.find((x) => x.id === id)!; return [el.x, el.y]; };
+    expect(at(t)).toEqual([DEFAULTS.x, DEFAULTS.y]);
+    expect(at(r)).toEqual([DEFAULTS.x + CASCADE_STEP, DEFAULTS.y + CASCADE_STEP]);
+    expect(at(e)).toEqual([DEFAULTS.x + 2 * CASCADE_STEP, DEFAULTS.y + 2 * CASCADE_STEP]);
+    // a freed spot is reused; a caller that places the element is obeyed even on top of another
+    updateElements(d, s, [t], { x: 600 });
+    expect(at(addElement(d, s, "line")!)).toEqual([DEFAULTS.x, DEFAULTS.y]);
+    expect(at(addElement(d, s, "image", { x: DEFAULTS.x, y: DEFAULTS.y })!)).toEqual([DEFAULTS.x, DEFAULTS.y]);
+  });
+  it("freeSpot gives up gracefully when every cascade spot is taken", () => {
+    const taken = Array.from({ length: 40 }, (_, i) => ({ x: 10 + (i % 20) * CASCADE_STEP + Math.floor(i / 20) * 8, y: 10 + (i % 20) * CASCADE_STEP }));
+    expect(freeSpot(taken, 10, 10)).toEqual({ x: 10, y: 10 });
+    expect(freeSpot(taken.slice(0, 39), 10, 10)).toEqual(taken[39]);
+  });
+  it("new text boxes start with the placeholder", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    addElement(d, s, "text");
+    expect(readSlide(d, s)!.elements[0].text).toBe(TEXT_PLACEHOLDER);
   });
   it("setText on a bare Y.Text works", () => {
     const d = new Y.Doc(); const t = d.getText("x"); t.insert(0, "abc"); setText(t, "abXc"); expect(t.toString()).toBe("abXc");
