@@ -8,9 +8,10 @@ import { exportPptx } from "@/lib/pptx";
 import { ArrowDown, ArrowUp, ChevronDown, Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack, MessageSquare, BarChart3 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/api/auth";
-import { downloadUrl, useUpload, type FileEntry } from "@/api/workspaces";
+import { downloadUrl, useTree, useUpload, type FileEntry } from "@/api/workspaces";
 import { ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
+import { ChartInspector } from "./chart-inspector";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { usePeers } from "@/lib/collab/awareness";
 import { useCollab, type CollabSession } from "@/lib/collab/session";
@@ -20,7 +21,7 @@ import { seatForUser } from "@/lib/seats";
 import { alignRects, boundsOf, distributeRects, expandGroups, scaleRects, snapRect, type Guide, type Rect } from "@/lib/slide-arrange";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
-  readSlide, addChart, addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, restack,
+  readSlide, addChart, setChart, setChartData, addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, restack,
   moveAnim, setAnim, setTransition, setElementRects, ungroupElements, normaliseRotation, setDeckTheme, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
@@ -57,6 +58,7 @@ function capture(el: Element, pointerId: number) { try { el.setPointerCapture?.(
 
 function Surface({ session, file, synced, status, workspaceId }: { session: CollabSession; file: FileEntry; synced: boolean; status: string; workspaceId: string }) {
   const upload = useUpload(workspaceId);
+  const tree = useTree(workspaceId);
   const imageInput = useRef<HTMLInputElement>(null);
   const me = useMe().data!;
   const peers = usePeers(session.provider);
@@ -373,6 +375,11 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                   <Button type="button" size="sm" variant="outline" aria-label="Reset crop" disabled={readOnly || !(sel.crop.l || sel.crop.t || sel.crop.r || sel.crop.b)}
                     onClick={() => writeCrop(sel.id, resetCrop({ x: sel.x, y: sel.y, w: sel.w, h: sel.h, rot: sel.rot, crop: sel.crop }))}>Reset crop</Button>
                 </div>
+              )}
+              {sel.type === "chart" && sel.chart && selEls.length === 1 && (
+                <ChartInspector chart={sel.chart} source={sel.source} canWrite={!readOnly}
+                  sheetName={sel.source ? (tree.data?.files.find((f) => f.id === sel.source!.fileId)?.name ?? null) : null}
+                  onPatch={(p) => setChart(doc, slide.id, sel.id, p)} onData={(d) => setChartData(doc, slide.id, sel.id, d)} />
               )}
               {sel.type === "table" && sel.table && selEls.length === 1 && (() => {
                 const at = { r: Math.min(cell.r, sel.table.rows.length - 1), c: Math.min(cell.c, sel.table.colW.length - 1) };

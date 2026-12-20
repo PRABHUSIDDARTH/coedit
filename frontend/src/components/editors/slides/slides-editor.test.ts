@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import { deleteSlide, addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import { exportPptx } from "@/lib/pptx";
-import { setTransition } from "@/lib/slides";
+import { setChartData, setTransition } from "@/lib/slides";
 import { addComment, readComments, setResolved } from "@/lib/slide-comments";
 import { createDeckHistory } from "@/lib/slides";
 import type { Editor } from "@tiptap/core";
@@ -18,7 +18,7 @@ vi.mock("@/lib/collab/session", () => ({
 }));
 vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => box.peers }));
 vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "Tester" } }) }));
-vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
+vi.mock("@/api/workspaces", () => ({ useTree: () => ({ data: { files: [{ id: "sheet1", name: "Budget" }] } }), useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
 vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
 vi.mock("@/lib/download", async (orig) => ({ ...(await orig<typeof import("@/lib/download")>()), downloadBlob: vi.fn() }));
@@ -1070,5 +1070,23 @@ describe("the chart element in the editor", () => {
     await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
     box.readOnly = false;
     expect(button("Add chart").disabled).toBe(true);
+  });
+
+  it("the inspector edits the selected chart's kind, title and data, and names its source sheet", async () => {
+    await click(button("Add chart"));
+    const id = elements()[0].id;
+    const input = (l: string) => document.querySelector<HTMLInputElement>(`[aria-label="${l}"]`)!;
+    const set = (el: HTMLInputElement | HTMLSelectElement, v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+    });
+    await set(input("Chart kind") as never, "pie"); await set(input("Chart title"), "Mix"); await set(input("Series 1, Category 2"), "9");
+    const c = elements().find((e) => e.id === id)!.chart!;
+    expect(c).toMatchObject({ kind: "pie", title: "Mix" }); expect(c.data.series[0].values[1]).toBe(9);
+    expect(document.body.textContent).not.toContain("Data copied");
+    const src = { fileId: "sheet1", range: "A1:B3", header: true, seriesIn: "cols" as const, at: "2026-12-20T10:00:00.000Z" };
+    act(() => { setChartData(box.doc, readDeck(box.doc)[0].id, id, c.data, src); });
+    await settle();
+    expect(document.body.textContent).toContain("Data copied from Budget A1:B3");
   });
 });
