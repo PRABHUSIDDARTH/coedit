@@ -1,0 +1,7 @@
+name: Dependency audit
+New advisories appear without any commit, so this also runs weekly. It is separate from ci.yml
+because it needs the network and its result changes with the day, not with the diff.
+on: pull_request: paths: - "frontend/pnpm-lock.yaml" - "frontend/pnpm-workspace.yaml" - "frontend/package.json" - "sync/package-lock.json" - "backend/uv.lock" - "backend/pyproject.toml" - "Makefile" - ".github/workflows/audit.yml" schedule: - cron: "17 5 * * 1" # Mondays 05:17 UTC workflow_dispatch:
+permissions: contents: read
+env: NODE_VERSION: "22" PYTHON_VERSION: "3.12"
+jobs: audit: runs-on: ubuntu-24.04 timeout-minutes: 10 steps: - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 with: persist-credentials: false - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0 with: python-version: ${{ env.PYTHON_VERSION }} - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 with: package_json_file: frontend/package.json - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5 with: node-version: ${{ env.NODE_VERSION }} package-manager-cache: false # pnpm audit reads the lockfile and npm audit the lock file: no install needed - run: make audit
