@@ -54,7 +54,7 @@ describe("slides editor", () => {
     const t = editor()!;
     expect(document.activeElement).toBe(t);
     expect(tiptap().getText()).toBe(TEXT_PLACEHOLDER);
-    expect([tiptap().state.selection.from, tiptap().state.selection.to]).toEqual([0, 2 + TEXT_PLACEHOLDER.length]);
+    expect([tiptap().state.selection.from, tiptap().state.selection.to]).toEqual([1, 1 + TEXT_PLACEHOLDER.length]);
   });
 
   it("toolbar shapes don't land on top of each other", async () => {

@@ -65,14 +65,16 @@ export function RichEditor({ fragment, provider, user, style, editable, onReady,
   // replaces it; real text keeps the caret at its end.
   useEffect(() => {
     if (!editor || !editable) return;
-    let tries = 0, frame = 0;
+    let tries = 0, frame = 0, retry = 0;
     const go = () => {
       if (editor.isDestroyed) return;
       if (!editor.view.dom.isConnected && tries++ < 20) { frame = requestAnimationFrame(go); return; }
-      if (plainOf(readRich(fragment)) === TEXT_PLACEHOLDER) editor.chain().focus().selectAll().run(); else editor.commands.focus("end");
+      editor.commands.focus(plainOf(readRich(fragment)) === TEXT_PLACEHOLDER ? "all" : "end");
+      // TipTap focuses on a later frame; if something took focus back in between, take it again.
+      retry = window.setTimeout(() => { if (!editor.isDestroyed && !editor.isFocused) { editor.view.dom.focus(); } }, 120);
     };
     frame = requestAnimationFrame(go);
-    return () => cancelAnimationFrame(frame);
+    return () => { cancelAnimationFrame(frame); clearTimeout(retry); };
   }, [editor, editable, fragment]);
   useEffect(() => () => close.current?.(), []);
 
