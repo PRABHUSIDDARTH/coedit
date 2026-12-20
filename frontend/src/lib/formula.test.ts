@@ -129,12 +129,18 @@ describe("editing", () => {
     expect(s.display("A1")).toBe("");
   });
 
-  test("keys outside the 26 x 100 grid are ignored", () => {
-    const s = sheet({ AA1: "5", A101: "5", A0: "5", "": "5", a1: "7", "A1:B2": "5" });
+  test("the grid is 26 columns by 200 rows", () => {
+    expect(ROWS).toBe(200);
+    expect(parseKey("A200")).toEqual({ col: 0, row: 199 });
+    expect(parseKey("A201")).toBeNull();
+    expect(cellKey(25, 199)).toBe("Z200");
+  });
+  test("keys outside the 26 x 200 grid are ignored", () => {
+    const s = sheet({ AA1: "5", A201: "5", A0: "5", "": "5", a1: "7", "A1:B2": "5" });
     expect(s.display("A1")).toBe("");
     expect(s.set("AA1", "1")).toBe(false);
-    expect(s.set("Z100", "1")).toBe(true);
-    expect(s.display("Z100")).toBe("1");
+    expect(s.set("Z200", "1")).toBe(true);
+    expect(s.display("Z200")).toBe("1");
   });
 
   test("computed rows are trimmed to the used area", () => {
@@ -151,9 +157,9 @@ describe("keys", () => {
   test("column names and key round trip", () => {
     expect([columnName(0), columnName(25)]).toEqual(["A", "Z"]);
     expect(cellKey(0, 0)).toBe("A1");
-    expect(cellKey(25, 99)).toBe("Z100");
+    expect(cellKey(25, 199)).toBe("Z200");
     expect(parseKey("C12")).toEqual({ col: 2, row: 11 });
-    expect(parseKey("Z100")).toEqual({ col: COLS - 1, row: ROWS - 1 });
-    for (const bad of ["AA1", "A101", "A0", "a1", "1A", "A", "A01", "A1 "]) expect(parseKey(bad)).toBeNull();
+    expect(parseKey("Z200")).toEqual({ col: COLS - 1, row: ROWS - 1 });
+    for (const bad of ["AA1", "A201", "A0", "a1", "1A", "A", "A01", "A1 "]) expect(parseKey(bad)).toBeNull();
   });
 });

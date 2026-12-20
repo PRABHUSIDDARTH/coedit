@@ -1,4 +1,5 @@
 import { csvToCells, parseCsv } from "./csv";
+import { COLS, ROWS } from "./formula";
 import { markdownToHtml } from "./markdown";
 import type { PendingImport } from "./pendingImport";
 
@@ -31,7 +32,7 @@ export async function parseImport(file: File): Promise<ParsedImport> {
       name,
       kind: "sheet",
       content: { kind: "sheet", cells },
-      warning: truncated ? "The file is larger than 26 columns × 100 rows; the rest was left out." : null,
+      warning: truncated ? `The file is larger than ${COLS} columns × ${ROWS} rows; the rest was left out.` : null,
     };
   }
   return { name, kind: "doc", content: { kind: "doc", html: markdownToHtml(text) }, warning: null };

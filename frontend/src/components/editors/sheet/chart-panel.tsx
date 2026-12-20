@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { ChartView } from "@/components/chart/chart-view";
 import { Button } from "@/components/ui/button";
 import { chartFromRange, chartLabel, parseRange, type ChartKind, type ChartSource, type ChartSpec } from "@/lib/chart";
-import { cellKey, type SheetEngine } from "@/lib/formula";
+import { cellKey, ROWS, type SheetEngine } from "@/lib/formula";
 import { addSheetChart, deleteSheetChart, MAX_SHEET_CHARTS, readCharts, updateSheetChart, type SheetChart } from "@/lib/sheet";
 import { chartClipboardPayload, CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 
@@ -67,7 +67,7 @@ export function ChartPanel({ doc, engine, fileId, readOnly }: { doc: import("yjs
           <label className="block text-xs text-ink-2">Range
             <input aria-label="Chart range" value={draft.range} maxLength={12} onChange={(e) => set({ range: e.target.value })} className={`mt-1 font-mono ${field}`} aria-invalid={!valid} />
           </label>
-          {!valid && <p className="text-xs text-danger" role="alert">Enter a range like A1:D6 (columns A–Z, rows 1–100)</p>}
+          {!valid && <p className="text-xs text-danger" role="alert">Enter a range like A1:D6 (columns A–Z, rows 1–{ROWS})</p>}
           <label className="block text-xs text-ink-2">Type
             <select aria-label="Chart kind" value={draft.kind} onChange={(e) => set({ kind: e.target.value as ChartKind })} className={`mt-1 ${field}`}>
               {(["bar", "line", "area", "pie"] as const).map((k) => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}

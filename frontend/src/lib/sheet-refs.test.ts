@@ -58,7 +58,8 @@ describe("shiftFormula", () => {
     expect(f("=A1", -1, 0)).toEqual({ text: "=#REF!", offGrid: 1 });
     expect(f("=B1", 0, -2).text).toBe("=#REF!");
     expect(f("=Z1", 0, 1).text).toBe("=#REF!");
-    expect(f("=A100", 1, 0).text).toBe("=#REF!");
+    expect(f("=A200", 1, 0).text).toBe("=#REF!");
+    expect(f("=A199", 1, 0).text).toBe("=A200");
     expect(f("=SUM(A1:B2)", -1, 0)).toEqual({ text: "=SUM(#REF!)", offGrid: 1 });
     expect(f("=SUM(A1:B2)", 1, 0)).toEqual({ text: "=SUM(A2:B3)", offGrid: 0 });
     expect(f("=A1+B1", -1, 0)).toEqual({ text: "=#REF!+#REF!", offGrid: 2 });

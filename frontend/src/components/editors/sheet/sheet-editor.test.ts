@@ -349,11 +349,11 @@ it("a drag that stays inside the selection writes nothing, and one that comes ba
   expect(dump()).toEqual({ A1: "1", A2: "2" });
 });
 it("fills to the last row and no further", async () => {
-  seed({ A98: "1", A99: "2" });
+  seed({ A198: "1", A199: "2" });
   await mount();
-  await down("A98"); await over("A99");
-  await dragHandle("A100");
-  expect(dump()).toMatchObject({ A100: "3" });
+  await down("A198"); await over("A199");
+  await dragHandle("A200");
+  expect(dump()).toMatchObject({ A200: "3" });
   expect(Object.keys(dump()).length).toBe(3);
 });
 it("shows no fill handle to a viewer", async () => {
@@ -377,4 +377,9 @@ it("keeps the Charts panel working after a fill", async () => {
   await down("A5"); await over("A6");
   await dragHandle("A8");
   expect(document.querySelector('section[aria-label="Charts"] svg')).not.toBeNull();
+});
+
+it("shows 200 rows", async () => {
+  await mount();
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(200);
 });

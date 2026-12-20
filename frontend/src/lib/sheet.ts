@@ -58,7 +58,7 @@ export function bindSheet(cells: Y.Map<string>, engine: SheetEngine, onChange: (
 
 // ---- charts ----
 
-/** A chart drawn live from a block of this sheet's cells. `range` is typed text like "A1:D6" (26 columns by 100 rows). */
+/** A chart drawn live from a block of this sheet's cells. `range` is typed text like "A1:D6" (26 columns by 200 rows). */
 export interface SheetChart { id: string; kind: ChartKind; stacked: boolean; title: string; legend: boolean; range: string; header: boolean; seriesIn: "cols" | "rows" }
 
 export const MAX_SHEET_CHARTS = 20;

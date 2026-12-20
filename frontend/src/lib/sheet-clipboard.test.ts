@@ -14,9 +14,9 @@ describe("payload", () => {
     const ok = JSON.parse(copyPayload("f-1", block));
     const bad: unknown[] = [
       "not json", "", "null", "[]", "42", { ...ok, version: 2 }, { ...ok, fileId: 5 }, { ...ok, fileId: "../x" },
-      { ...ok, origin: { c0: -1, r0: 0 } }, { ...ok, origin: { c0: 26, r0: 0 } }, { ...ok, origin: { c0: 0, r0: 100 } }, { ...ok, origin: { c0: 1.5, r0: 0 } },
+      { ...ok, origin: { c0: -1, r0: 0 } }, { ...ok, origin: { c0: 26, r0: 0 } }, { ...ok, origin: { c0: 0, r0: 200 } }, { ...ok, origin: { c0: 1.5, r0: 0 } },
       { ...ok, rows: [] }, { ...ok, rows: [[]] }, { ...ok, rows: [["a", 1]] }, { ...ok, rows: [["a"], ["a", "b"]] },
-      { ...ok, rows: Array.from({ length: 101 }, () => ["a"]) }, { ...ok, rows: [Array.from({ length: 27 }, () => "a")] },
+      { ...ok, rows: Array.from({ length: 201 }, () => ["a"]) }, { ...ok, rows: [Array.from({ length: 27 }, () => "a")] },
     ];
     for (const b of bad) expect(parseSheetPayload(typeof b === "string" ? b : JSON.stringify(b))).toBeNull();
     expect(parseSheetPayload('{"__proto__":{"polluted":1},"version":1}')).toBeNull();
@@ -43,7 +43,7 @@ describe("tsv", () => {
     expect(parseTsv("")).toEqual([]);
   });
   it("bounds hostile input", () => {
-    expect(parseTsv("x\n".repeat(10_000))).toHaveLength(100);
+    expect(parseTsv("x\n".repeat(10_000))).toHaveLength(200);
     expect(parseTsv(Array.from({ length: 60 }, () => "y").join("\t"))[0]).toHaveLength(26);
     expect(parseTsv("z".repeat(100_000))[0][0]).toHaveLength(10_000);
   });
@@ -74,8 +74,8 @@ describe("planPaste", () => {
     expect(writes(planPaste(block, [], { row: 1, col: 0 }, sel(0, 1, 0, 3)))).toEqual({ A2: "=B2", A3: "=B3", A4: "=B4" });
   });
   it("drops cells past the edge of the grid and counts them", () => {
-    const p = planPaste(null, [["a", "b", "c"], ["d", "e", "f"]], { row: 99, col: 24 }, sel(24, 99));
-    expect(writes(p)).toEqual({ Y100: "a", Z100: "b" });
+    const p = planPaste(null, [["a", "b", "c"], ["d", "e", "f"]], { row: 199, col: 24 }, sel(24, 199));
+    expect(writes(p)).toEqual({ Y200: "a", Z200: "b" });
     expect(p.dropped).toBe(4);
   });
   it("moves a cut block: references to cells that moved with it follow, others stay", () => {

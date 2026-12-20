@@ -3,7 +3,7 @@ import type { Range } from "./sheet-range";
 
 /**
  * Move the A1-style references in a formula by (dRow, dCol), the way copy and paste does:
- * `$` parts stay put, a reference pushed off the 26 x 100 grid becomes `#REF!` (a range
+ * `$` parts stay put, a reference pushed off the 26 x 200 grid becomes `#REF!` (a range
  * with either end off the grid becomes one `#REF!`). Text that is not a formula comes back
  * unchanged. A scanner, not one big regex, so a long formula stays linear.
  *

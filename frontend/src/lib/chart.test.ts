@@ -51,8 +51,12 @@ describe("parseRange", () => {
     expect(parseRange("D6:A1")).toEqual({ c0: 0, r0: 0, c1: 3, r1: 5 });
     expect(parseRange(" B2:B2 ")).toEqual({ c0: 1, r0: 1, c1: 1, r1: 1 });
   });
-  it("rejects anything outside 26 columns by 100 rows or not a range", () => {
-    for (const t of ["A1:AA1", "A0:B2", "A1:B101", "x", "", "A1", "A1:B2:C3", "1:2"]) expect(parseRange(t)).toBeNull();
+  it("accepts ranges down to row 200", () => {
+    expect(parseRange("A150:B160")).toEqual({ c0: 0, r0: 149, c1: 1, r1: 159 });
+    expect(parseRange("A1:Z200")).not.toBeNull();
+  });
+  it("rejects anything outside 26 columns by 200 rows or not a range", () => {
+    for (const t of ["A1:AA1", "A0:B2", "A1:B201", "x", "", "A1", "A1:B2:C3", "1:2"]) expect(parseRange(t)).toBeNull();
   });
 });
 
