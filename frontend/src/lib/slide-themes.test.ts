@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FONT_CHOICES, getTheme, isThemeRef, resolveColor, resolveFont, THEME_TOKENS, THEMES } from "./slide-themes";
+import { FONT_CHOICES, getTheme, isThemeRef, resolveColor, resolveFont, safeColour, safeFont, THEME_TOKENS, THEMES } from "./slide-themes";
 
 /** WCAG 2 contrast ratio of two #rrggbb colours. */
 function contrast(a: string, b: string): number {
@@ -63,5 +63,16 @@ describe("slide themes", () => {
       expect(resolveColor(`theme:${k}`, t)).toBe(t.colors.text);
       expect(resolveFont(k, t, "")).toEqual({ css: `${k}, sans-serif`, pptx: k });
     }
+  });
+});
+
+describe("safeColour and safeFont", () => {
+  it("accept only what the inspector produces", () => {
+    expect(safeColour("url(https://x)")).toBe("");
+    expect(safeColour("#ABC")).toBe("#ABC");
+    expect(safeColour("theme:accent2")).toBe("theme:accent2");
+    expect(safeColour("theme:evil", "#000")).toBe("#000");
+    expect(safeFont("x;background:url(//t)")).toBe("");
+    expect(safeFont("theme:body")).toBe("theme:body");
   });
 });
