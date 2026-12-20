@@ -146,6 +146,7 @@ describe("slides editor", () => {
     expect(user?.color).toMatch(/^var\(--seat-/);
     } finally {
       await act(async () => root.unmount());
+      await settle(); // TipTap destroys its editor (and the caret plugin, which calls awareness.off) on a timer after unmount
       root = createRoot(document.createElement("div")); // afterEach unmounts this one
       for (const k of ["states", "getStates", "on", "off", "setLocalState", "getLocalState", "clientID"]) delete (box.awareness as Record<string, unknown>)[k];
       box.awareness.setLocalStateField = spy;
