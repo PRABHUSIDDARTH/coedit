@@ -35,9 +35,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   // No destroy(): React's dev double-mount would leave a destroyed manager that tracks nothing (Undo stayed disabled). It listens only to this doc's maps, which go away with the session.
   const chartList = useMemo(() => session.doc.getArray<unknown>("charts"), [session]);
   const history = useMemo(() => createSheetHistory(cells, typeMap, chartList), [cells, typeMap, chartList]);
-  const [chartsOpen, setChartsOpen] = useState(false);
-  // Show a sheet's charts as soon as it has any: they are part of what the sheet says, not a tool to go looking for.
-  useEffect(() => { if (synced && readCharts(session.doc).length > 0) setChartsOpen(true); }, [synced, session]);
+  const [chartsPref, setChartsPref] = useState<boolean | null>(null); // null: follow whether the sheet has charts
+  // A sheet's charts are shown as soon as it has any: they are part of what the sheet says, not a tool to go looking for.
+  const chartsOpen = chartsPref ?? (synced && readCharts(session.doc).length > 0);
   const engine = useMemo(() => new SheetEngine(), []); // no destroy: React's dev double-mount would break it
 
   // Keep the engine and the grid in step with the shared map; `version` re-renders on every change.
@@ -137,7 +137,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
             <Button size="sm" variant="ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!history.canRedo()} onMouseDown={(e) => e.preventDefault()} onClick={() => { redo(); grid.current?.focus(); }}><Redo2 /></Button>
           </div>
         )}
-        <Button size="sm" variant="ghost" aria-label="Toggle charts" aria-pressed={chartsOpen} onClick={() => setChartsOpen((o) => !o)}><BarChart3 /> Charts</Button>
+        <Button size="sm" variant="ghost" aria-label="Toggle charts" aria-pressed={chartsOpen} onClick={() => setChartsPref(!chartsOpen)}><BarChart3 /> Charts</Button>
         <Button size="sm" variant="ghost" onClick={() => downloadText(withExtension(file.name, ".csv"), rowsToCsv(engine.computedRows()), "text/csv")}><Download /> Export .csv</Button>
         <span className="hidden items-center gap-1.5 text-xs text-ink-3 sm:flex" role="status"><span aria-hidden className={cn("size-1.5 rounded-full", live && synced ? "bg-success" : "bg-warning")} />{live ? (synced ? "Live" : "Loading…") : status === "connecting" ? "Connecting…" : "Offline"}</span>
       </div>
