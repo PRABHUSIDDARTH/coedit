@@ -248,7 +248,10 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   };
 
   const onKey = (e: React.KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+    // Keys typed in a field, a select or a menu (they bubble out of portals) belong to that control, not to the selection.
+    const t = e.target as HTMLElement;
+    if (e.defaultPrevented || t.closest("input, textarea, select, [contenteditable], [role^=menu]")) return;
+    if (t.closest("button") && (e.key === "Enter" || e.key === " ")) return; // activating a focused button
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (!readOnly) { if (e.shiftKey) history.redo(); else history.undo(); } return; }
     if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); if (!readOnly) history.redo(); return; }

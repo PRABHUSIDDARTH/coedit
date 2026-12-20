@@ -76,4 +76,14 @@ describe("slide clipboard", () => {
     h.undo();
     expect(readSlide(d, s)!.elements).toHaveLength(MAX_ELEMENTS - 1);
   });
+
+  it("keeps only colours the inspector could have produced, so a paste cannot plant a URL in the shared deck", () => {
+    const p = parseClipboard(JSON.stringify({ version: 1, elements: [
+      { type: "rect", fill: "url(https://tracker.example/x)", stroke: "#ABC", color: "theme:accent2", font: "Inter" },
+      { type: "text", fill: "theme:evil", stroke: "red", color: "#12345678", font: "x;background:url(//t)" },
+    ] }))!;
+    expect(p.elements[0]).toMatchObject({ fill: "", stroke: "#ABC", color: "theme:accent2", font: "Inter" });
+    expect(p.elements[1]).toMatchObject({ fill: "", stroke: "", font: "" });
+    expect(p.elements[1].color).toBe("#0f172a"); // an invalid text colour falls back to the default
+  });
 });

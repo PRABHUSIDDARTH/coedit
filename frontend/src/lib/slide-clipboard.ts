@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { isShapeKind } from "./slide-shapes";
+import { FONT_CHOICES, THEME_TOKENS } from "./slide-themes";
 import {
   addElement, CASCADE_STEP, clampRect, DEFAULTS, editDeck, MAX_ELEMENTS, normaliseRotation, type ElementType, type ImportedElement, type SlideElement,
 } from "./slides";
@@ -21,6 +22,10 @@ export function serializeElements(elements: SlideElement[]): { json: string; tex
   return { json: JSON.stringify(payload), text: sorted.filter((e) => e.type === "text").map((e) => e.text).join("\n") };
 }
 
+/** Only values the inspector can produce: nothing a browser would fetch or interpret (`url(...)`) ends up in the shared deck. */
+const colour = (v: unknown, d = "") =>
+  typeof v === "string" && (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) || (v.startsWith("theme:") && (THEME_TOKENS as string[]).includes(v.slice(6)))) ? v : d;
+const font = (v: unknown) => (v === "theme:title" || v === "theme:body" || (typeof v === "string" && FONT_CHOICES.includes(v)) ? (v as string) : "");
 const fin = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const s = (v: unknown, d = "") => (typeof v === "string" ? v.slice(0, MAX_STRING) : d);
 
@@ -31,7 +36,7 @@ function cleanElement(raw: unknown): ImportedElement | null {
   const box = clampRect({ x: fin(o.x, DEFAULTS.x), y: fin(o.y, DEFAULTS.y), w: fin(o.w, DEFAULTS.w), h: fin(o.h, DEFAULTS.h) });
   return {
     type: o.type as ElementType, ...box,
-    fill: s(o.fill), stroke: s(o.stroke), color: s(o.color, DEFAULTS.color), font: s(o.font), text: s(o.text), blobId: s(o.blobId), groupId: s(o.groupId),
+    fill: colour(o.fill), stroke: colour(o.stroke), color: colour(o.color, DEFAULTS.color), font: font(o.font), text: s(o.text), blobId: s(o.blobId), groupId: s(o.groupId),
     fontSize: Math.min(200, Math.max(8, fin(o.fontSize, DEFAULTS.fontSize))),
     bold: o.bold === true, italic: o.italic === true, dash: o.dash === true, arrowStart: o.arrowStart === true, arrowEnd: o.arrowEnd === true,
     align: o.align === "center" || o.align === "right" ? o.align : "left",

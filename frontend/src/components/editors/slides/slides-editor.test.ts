@@ -469,6 +469,20 @@ describe("slides editor", () => {
     await act(async () => {});
     expect(document.querySelector<HTMLElement>("[data-handles]")!.style.transform).toContain("rotate(30deg)");
   });
+
+  it("does not treat keys typed in menus and selects as shortcuts for the selected elements", async () => {
+    await click(button("Add text box")); await act(async () => { editor()!.blur(); }); await click(button("Add rectangle"));
+    await act(async () => { document.querySelector('[role="toolbar"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })); });
+    const before = elements().map((e) => [e.x, e.y]);
+    const font = document.querySelector<HTMLSelectElement>('select[aria-label="Font"]')!;
+    await act(async () => { font.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    await act(async () => { button("Arrange").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const menu = document.querySelector('[role="menu"]')!;
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true })); });
+    expect(elements().map((e) => [e.x, e.y])).toEqual(before);
+    expect(elements()).toHaveLength(2);
+  });
 });
 
 function rgb(hex: string): string {
