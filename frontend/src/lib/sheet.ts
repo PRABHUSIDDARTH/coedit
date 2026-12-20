@@ -28,6 +28,20 @@ export function writeCell(cells: Y.Map<string>, key: string, raw: string): void 
   else apply();
 }
 
+/** Write and clear many cells as one undoable step (an empty input clears the cell). */
+export function applyCells(doc: Y.Doc, cells: Y.Map<string>, writes: readonly (readonly [string, string])[], clears: readonly string[] = []): void {
+  editSheet(doc, () => {
+    for (const [key, raw] of writes) {
+      if (raw.trim() === "") {
+        if (cells.has(key)) cells.delete(key);
+      } else if (cells.get(key) !== raw) {
+        cells.set(key, raw);
+      }
+    }
+    for (const key of clears) if (cells.has(key)) cells.delete(key);
+  });
+}
+
 /**
  * Keep a formula engine in step with the shared `cells` map: load what is there, then apply
  * every local or remote change. `onChange` fires after each batch. Returns an unbind function.
