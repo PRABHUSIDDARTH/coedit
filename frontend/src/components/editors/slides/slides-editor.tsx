@@ -16,7 +16,7 @@ import { takePendingImport } from "@/lib/pendingImport";
 import { seatForUser } from "@/lib/seats";
 import {
   addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, loadDeck, moveSlide, slideIds, readDeck, restack,
-  setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
+  setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, TEXT_PLACEHOLDER, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
 // Bigger grab handles on touch screens.
@@ -243,6 +243,8 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                     <div key={e.id}>
                       {isEditing ? (
                         <textarea autoFocus aria-label="Edit text" defaultValue={e.text}
+                          // Typing replaces the placeholder; real text keeps the caret at its end (focus alone puts it at the start).
+                          onFocus={(ev) => { const t = ev.currentTarget; if (t.value === TEXT_PLACEHOLDER) t.select(); else t.setSelectionRange(t.value.length, t.value.length); }}
                           onBlur={(ev) => { setElementText(doc, slide.id, e.id, ev.target.value); setEditing(null); }}
                           onKeyDown={(ev) => { if (ev.key === "Escape") (ev.target as HTMLTextAreaElement).blur(); }}
                           onPointerDown={(ev) => ev.stopPropagation()}

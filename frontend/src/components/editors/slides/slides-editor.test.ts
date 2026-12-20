@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
+import { readDeck, TEXT_PLACEHOLDER } from "@/lib/slides";
+
+const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc }));
+vi.mock("@/lib/collab/session", () => ({
+  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: undefined, readOnly: false }, synced: true, status: "connected", error: null }),
+}));
+vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => [] }));
+vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "Tester" } }) }));
+vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: vi.fn() }), downloadUrl: () => "" }));
+vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
+vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
+
+import SlidesEditor from "./slides-editor";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+window.matchMedia ??= (() => ({ matches: true, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+Element.prototype.setPointerCapture ??= () => {};
+
+let root: Root;
+beforeEach(async () => {
+  box.doc = new Y.Doc();
+  const host = document.createElement("div"); document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+});
+afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; });
+
+const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit text"]');
+const elements = () => readDeck(box.doc)[0].elements;
+const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+
+describe("slides editor", () => {
+  it("a new text box opens for editing with its placeholder selected, so typing replaces it", async () => {
+    await click(button("Add text box"));
+    const t = editor()!;
+    expect(document.activeElement).toBe(t);
+    expect(t.value).toBe(TEXT_PLACEHOLDER);
+    expect([t.selectionStart, t.selectionEnd]).toEqual([0, TEXT_PLACEHOLDER.length]);
+  });
+
+  it("toolbar shapes don't land on top of each other", async () => {
+    await click(button("Add text box"));
+    await act(async () => { editor()!.blur(); });
+    await click(button("Add rectangle"));
+    const [a, b] = elements();
+    expect([a.x, a.y]).not.toEqual([b.x, b.y]);
+  });
+
+  it("double-clicking a text box edits it, with the caret after the existing text", async () => {
+    await click(button("Add text box"));
+    const first = editor()!;
+    first.value = "Agenda";
+    await act(async () => { first.blur(); });
+    expect(editor()).toBeNull();
+    expect(elements()[0].text).toBe("Agenda");
+
+    const hit = document.querySelector(`[data-element="${elements()[0].id}"]`)!;
+    await act(async () => { hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    const t = editor()!;
+    expect(t).not.toBeNull();
+    expect(document.activeElement).toBe(t);
+    expect([t.selectionStart, t.selectionEnd]).toEqual([6, 6]);
+  });
+});
