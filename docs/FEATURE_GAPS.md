@@ -80,3 +80,6 @@ Found by search and checked to load on 2026-11-29. The list relies on the pages'
 | Slides | [basics](https://support.google.com/docs/answer/2763168) · [themes and layouts](https://support.google.com/docs/answer/1705254) · [presenting](https://support.google.com/docs/answer/1696787) |
 
 No official page was found in these searches for table editing in documents; its place in the list is judgment alone.
+
+## Status: rows and columns (item 11) — built on `feat/sheets-rows-cols`, not yet merged
+Insert and delete rows and columns (context menu, column header menu, Ctrl+Shift+= / Ctrl+-, Alt for columns), drag and keyboard resize, a 26 x 200 grid; formulas, chart ranges, column types, widths and heights follow in one undo step; other editors get a toast. Limits: columns stay A-Z, no virtualisation, a concurrent edit can race a structural change, slide-chart snapshots keep their range, no hide/freeze. The final whole-branch review has not been run yet.
