@@ -18,6 +18,7 @@ import { cellKey, columnName, COLS, parseKey, ROWS, SheetEngine } from "@/lib/fo
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
 import { applyCells, bindSheet, createSheetHistory, editSheet, readCharts, writeCell } from "@/lib/sheet";
+import { fillRange, type FillDirection } from "@/lib/sheet-fill";
 import { copyPayload, parseSheetPayload, parseTsv, planPaste, SHEET_MIME, toTsv } from "@/lib/sheet-clipboard";
 import { inRange, rangeLabel, rangeOf, type Range } from "@/lib/sheet-range";
 import { shiftFormula } from "@/lib/sheet-refs";
@@ -40,11 +41,13 @@ interface CellApi {
   editChange: (value: string) => void;
   editBlur: () => void;
   editKey: (e: React.KeyboardEvent) => void;
+  startFill: (e: React.MouseEvent) => void;
+  endDrag: () => void;
 }
 
 /** One grid cell. Memoised: dragging a block re-renders only the cells whose state changed. */
-const Cell = memo(function Cell({ r, c, display, t, inBlock, active, cut, editValue, ownColor, peer, api }: {
-  r: number; c: number; display: string; t: ColumnType; inBlock: boolean; active: boolean; cut: boolean; editValue: string | null; ownColor: string; peer: Peer | undefined; api: React.RefObject<CellApi | null>;
+const Cell = memo(function Cell({ r, c, display, t, inBlock, active, cut, handle, editValue, ownColor, peer, api }: {
+  r: number; c: number; display: string; t: ColumnType; inBlock: boolean; active: boolean; cut: boolean; handle: boolean; editValue: string | null; ownColor: string; peer: Peer | undefined; api: React.RefObject<CellApi | null>;
 }) {
   const key = cellKey(c, r);
   const shown = formatCell(display, t);
@@ -59,9 +62,19 @@ const Cell = memo(function Cell({ r, c, display, t, inBlock, active, cut, editVa
       ) : t === "status" && shown ? (
         <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", TONE[STATUS_TONE[shown] ?? "info"])}>{shown}</span>
       ) : shown}
+      {handle && editValue === null && (
+        <span role="presentation" aria-label="Fill handle" data-fill-handle className="absolute bottom-0 right-0 z-20 size-2 cursor-crosshair border border-panel bg-azure"
+          onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); api.current?.startFill(e); }} />
+      )}
       {peer && <span className="pointer-events-none absolute -top-px right-0 z-10 -translate-y-full rounded-sm px-1 text-[10px] font-medium leading-4 text-on-fill" style={{ background: seatColor(peer.seat) }}>{peer.name.split(" ")[0]}</span>}
     </td>
   );
+});
+
+/** `src` extended by `count` cells in `dir`. */
+const grow = (src: Range, dir: FillDirection, count: number): Range => ({
+  c0: dir === "left" ? src.c0 - count : src.c0, c1: dir === "right" ? src.c1 + count : src.c1,
+  r0: dir === "up" ? src.r0 - count : src.r0, r1: dir === "down" ? src.r1 + count : src.r1,
 });
 
 function Surface({ session, file, synced, status }: { session: CollabSession; file: FileEntry; synced: boolean; status: string }) {
@@ -117,6 +130,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   // A cut keeps its source on screen (dashed) until the paste lands; `payload` proves the clipboard still holds this very cut.
   const [cutRange, setCutRange] = useState<Range | null>(null);
   const pendingCut = useRef<{ range: Range; payload: string } | null>(null);
+  // Dragging the corner handle: the block being extended, which way, and by how many cells so far.
+  const fillDrag = useRef<{ src: Range; dir: FillDirection | null; count: number } | null>(null);
+  const [fillPreview, setFillPreview] = useState<Range | null>(null);
   const [edit, setEdit] = useState<{ pos: Pos; value: string } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const readOnly = session.readOnly;
@@ -216,6 +232,24 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     warn(0, off);
   };
 
+  /** Write what extending `src` by `count` cells in `dir` produces, as one undo step, and grow the selection over it. */
+  const commitFill = (src: Range, dir: FillDirection, count: number) => {
+    const source: string[][] = [];
+    for (let r = src.r0; r <= src.r1; r++) { const row: string[] = []; for (let c = src.c0; c <= src.c1; c++) row.push(engine.raw(cellKey(c, r))); source.push(row); }
+    const { cells: filled, offGrid } = fillRange(source, count, dir);
+    const writes: [string, string][] = [];
+    filled.forEach((line, i) => line.forEach((value, j) => {
+      const r = dir === "down" ? src.r1 + 1 + i : dir === "up" ? src.r0 - count + i : src.r0 + i;
+      const c = dir === "right" ? src.c1 + 1 + j : dir === "left" ? src.c0 - count + j : src.c0 + j;
+      writes.push([cellKey(c, r), value]);
+    }));
+    if (writes.length === 0) return;
+    applyCells(session.doc, cells, writes);
+    const grown = grow(src, dir, count);
+    setAnchor({ row: grown.r0, col: grown.c0 }); setHead({ row: grown.r1, col: grown.c1 });
+    warn(0, offGrid);
+  };
+
   const undo = () => { if (!readOnly) history.undo(); };
   const redo = () => { if (!readOnly) history.redo(); };
 
@@ -247,7 +281,28 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
         if (e.shiftKey) setHead({ row: r, col: c }); else moveTo({ row: r, col: c });
         dragging.current = true;
       },
-      over: (r, c) => { if (dragging.current) setHead({ row: r, col: c }); },
+      over: (r, c) => {
+        const f = fillDrag.current;
+        if (f) {
+          const s = f.src;
+          const dr = r > s.r1 ? r - s.r1 : r < s.r0 ? r - s.r0 : 0;
+          const dc = c > s.c1 ? c - s.c1 : c < s.c0 ? c - s.c0 : 0;
+          if (dr === 0 && dc === 0) { f.dir = null; f.count = 0; setFillPreview(null); return; }
+          const vertical = Math.abs(dr) >= Math.abs(dc);
+          f.dir = vertical ? (dr > 0 ? "down" : "up") : dc > 0 ? "right" : "left";
+          const room = f.dir === "down" ? ROWS - 1 - s.r1 : f.dir === "up" ? s.r0 : f.dir === "right" ? COLS - 1 - s.c1 : s.c0;
+          f.count = Math.min(Math.abs(vertical ? dr : dc), room);
+          setFillPreview(f.count > 0 ? grow(s, f.dir, f.count) : null);
+        } else if (dragging.current) setHead({ row: r, col: c });
+      },
+      startFill: () => { if (!readOnly) fillDrag.current = { src: range, dir: null, count: 0 }; },
+      endDrag: () => {
+        dragging.current = false;
+        const f = fillDrag.current;
+        fillDrag.current = null;
+        setFillPreview(null);
+        if (f && f.dir && f.count > 0 && !readOnly) commitFill(f.src, f.dir, f.count);
+      },
       dbl: (r, c) => startEdit({ row: r, col: c }, engine.raw(cellKey(c, r))),
       editChange: (value) => { if (edit) setEdit({ pos: edit.pos, value }); },
       editBlur: () => commit(),
@@ -259,7 +314,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     };
   });
   useEffect(() => {
-    const up = () => { dragging.current = false; };
+    const up = () => api.current?.endDrag();
     window.addEventListener("mouseup", up);
     return () => window.removeEventListener("mouseup", up);
   }, []);
@@ -331,7 +386,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
                   const active = anchor.row === r && anchor.col === c;
                   return (
                     <Cell key={c} r={r} c={c} display={engine.display(key)} t={typeOf(c)} api={api} ownColor={ownColor} peer={peerAt(key)}
-                      inBlock={inRange(range, r, c)} active={active} cut={cutRange !== null && inRange(cutRange, r, c)} editValue={edit && edit.pos.row === r && edit.pos.col === c ? edit.value : null} />
+                      inBlock={inRange(fillPreview ?? range, r, c)} active={active} cut={cutRange !== null && inRange(cutRange, r, c)} handle={!readOnly && r === range.r1 && c === range.c1} editValue={edit && edit.pos.row === r && edit.pos.col === c ? edit.value : null} />
                   );
                 })}
               </tr>

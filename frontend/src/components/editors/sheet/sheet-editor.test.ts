@@ -260,3 +260,83 @@ it("toasts when a paste does not fit or breaks references", async () => {
   await fire("paste", dt);
   expect(toastText()).toMatch(/#REF!/);
 });
+
+// ---- fill handle ----
+const handle = () => document.querySelector('[aria-label="Fill handle"]');
+const dragHandle = async (...path: string[]) => {
+  await mouse(handle()!, "mousedown");
+  for (const key of path) await over(key);
+  await mouse(window, "mouseup");
+};
+
+it("dragging the fill handle continues a series down, as one undo step", async () => {
+  seed({ A1: "1", A2: "2" });
+  await mount();
+  await down("A1"); await over("A2");
+  await dragHandle("A3", "A4", "A5");
+  expect(dump()).toEqual({ A1: "1", A2: "2", A3: "3", A4: "4", A5: "5" });
+  expect(label()).toBe("A1:A5");
+  await press("z", { ctrlKey: true });
+  expect(dump()).toEqual({ A1: "1", A2: "2" });
+});
+it("shifts formulas down a fill", async () => {
+  seed({ A1: "=B1", B1: "5" });
+  await mount();
+  await down("A1");
+  await dragHandle("A2", "A3");
+  expect(dump()).toMatchObject({ A2: "=B2", A3: "=B3" });
+});
+it("fills along rows when the drag goes sideways", async () => {
+  seed({ A5: "10", B5: "20" });
+  await mount();
+  await down("A5"); await over("B5");
+  await dragHandle("C5", "D5");
+  expect(dump()).toMatchObject({ C5: "30", D5: "40" });
+});
+it("steps a single Q1", async () => {
+  seed({ A1: "Q1" });
+  await mount();
+  await down("A1");
+  await dragHandle("A3");
+  expect(dump()).toMatchObject({ A2: "Q2", A3: "Q3" });
+});
+it("a drag that stays inside the selection writes nothing, and one that comes back inside cancels", async () => {
+  seed({ A1: "1", A2: "2" });
+  await mount();
+  await down("A1"); await over("A3");
+  await dragHandle("A2");
+  expect(dump()).toEqual({ A1: "1", A2: "2" });
+  await down("A1"); await over("A2");
+  await dragHandle("A4", "A2");
+  expect(dump()).toEqual({ A1: "1", A2: "2" });
+});
+it("fills to the last row and no further", async () => {
+  seed({ A98: "1", A99: "2" });
+  await mount();
+  await down("A98"); await over("A99");
+  await dragHandle("A100");
+  expect(dump()).toMatchObject({ A100: "3" });
+  expect(Object.keys(dump()).length).toBe(3);
+});
+it("shows no fill handle to a viewer", async () => {
+  box.readOnly = true;
+  await mount();
+  await down("A1");
+  expect(handle()).toBeNull();
+});
+it("counts references a fill pushes off the grid", async () => {
+  seed({ B3: "=B1" });
+  await mount();
+  await down("B3");
+  await dragHandle("B2");
+  expect(dump().B2).toBe("=#REF!");
+  expect(toastText()).toMatch(/#REF!/);
+});
+it("keeps the Charts panel working after a fill", async () => {
+  seed({ A1: "1", B1: "2", A2: "3", B2: "4", A5: "1", A6: "2" });
+  addSheetChart(box.doc, { kind: "bar", stacked: false, title: "", legend: true, range: "A1:B2", header: true, seriesIn: "cols" });
+  await mount();
+  await down("A5"); await over("A6");
+  await dragHandle("A8");
+  expect(document.querySelector('section[aria-label="Charts"] svg')).not.toBeNull();
+});
