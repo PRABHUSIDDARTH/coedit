@@ -1,6 +1,6 @@
 import { HyperFormula } from "hyperformula";
 import { describe, expect, it } from "vitest";
-import { shiftFormula } from "./sheet-refs";
+import { rewriteReferences, shiftFormula, type RefUnit } from "./sheet-refs";
 
 const f = (raw: string, dRow: number, dCol: number) => shiftFormula(raw, dRow, dCol);
 
@@ -86,5 +86,61 @@ describe("shiftFormula", () => {
       expect(f(formula, dRow, dCol).text.toUpperCase(), `${formula} by ${dRow},${dCol}`).toBe(String(want).toUpperCase());
       hf.destroy();
     }
+  });
+});
+
+describe("rewriteReferences", () => {
+  const same = (raw: string) => rewriteReferences(raw, () => undefined).text;
+  const down = (raw: string) =>
+    rewriteReferences(raw, (u) => {
+      if (u.kind === "cell") return { kind: "cell", col: u.col, row: u.row + 1 };
+      if (u.kind === "range") return { kind: "range", c0: u.c0, r0: u.r0 + 1, c1: u.c1, r1: u.r1 + 1 };
+      return undefined;
+    });
+
+  it("leaves every kind of formula unchanged when the visitor does nothing", () => {
+    for (const raw of ["=A1+B2", '="A1"&A1', "=LOG10(A1)", "=1E5+$A$1", "=#REF!+1", "=SUM(A:B)", "=SUM(1:3)", "plain A1", "  =a1", "=SUM(B5:A1)"]) expect(same(raw)).toBe(raw);
+  });
+  it("hands each reference to the visitor and writes what it returns, keeping $ and letter case", () => {
+    expect(down("=A1+B2").text).toBe("=A2+B3");
+    expect(down("=$A$1+b$2").text).toBe("=$A$2+b$3");
+    expect(down("=SUM(A1:B2)").text).toBe("=SUM(A2:B3)");
+  });
+  it("reports a range as written, even when reversed, and cell ends as numbers", () => {
+    const seen: RefUnit[] = [];
+    rewriteReferences("=SUM(B5:A1)+C3", (u) => { seen.push(u); return undefined; });
+    expect(seen).toEqual([{ kind: "range", c0: 1, r0: 4, c1: 0, r1: 0 }, { kind: "cell", col: 2, row: 2 }]);
+  });
+  it("reports whole columns and whole rows", () => {
+    const seen: RefUnit[] = [];
+    rewriteReferences("=SUM(A:B)+SUM(2:4)", (u) => { seen.push(u); return undefined; });
+    expect(seen).toEqual([{ kind: "cols", c0: 0, c1: 1 }, { kind: "rows", r0: 1, r1: 3 }]);
+  });
+  it("writes #REF! for null, once per range, and counts it", () => {
+    expect(rewriteReferences("=A1+SUM(B1:C2)", () => null)).toEqual({ text: "=#REF!+SUM(#REF!)", offGrid: 2 });
+    expect(rewriteReferences("=SUM(A:B)", () => null)).toEqual({ text: "=SUM(#REF!)", offGrid: 1 });
+  });
+  it("turns a result off the grid into #REF!", () => {
+    expect(rewriteReferences("=A200", (u) => (u.kind === "cell" ? { kind: "cell", col: u.col, row: 200 } : undefined))).toEqual({ text: "=#REF!", offGrid: 1 });
+    expect(rewriteReferences("=Z1", (u) => (u.kind === "cell" ? { kind: "cell", col: 26, row: 0 } : undefined)).text).toBe("=#REF!");
+    expect(rewriteReferences("=SUM(A1:B2)", (u) => (u.kind === "range" ? { ...u, r1: 200 } : undefined)).text).toBe("=SUM(#REF!)");
+    expect(rewriteReferences("=SUM(A:B)", (u) => (u.kind === "cols" ? { kind: "cols", c0: 0, c1: 26 } : undefined)).text).toBe("=SUM(#REF!)");
+  });
+  it("leaves strings, function names and sheet-qualified references alone", () => {
+    expect(down('="A1"&A1').text).toBe('="A1"&A2');
+    expect(down("=Sheet1!A1+A1").text).toBe("=Sheet1!A1+A2");
+    expect(down("=Sheet1!A1:B2+A1").text).toBe("=Sheet1!A1:B2+A2");
+    expect(down("=LOG10(A1)").text).toBe("=LOG10(A2)");
+  });
+  it("does not shortcut when the visitor changes nothing, and does not touch non-formulas", () => {
+    expect(down("A1")).toEqual({ text: "A1", offGrid: 0 });
+    expect(down("=1+2")).toEqual({ text: "=1+2", offGrid: 0 });
+  });
+  it("stays fast on a very long formula", () => {
+    const raw = "=" + Array.from({ length: 1250 }, (_, i) => `A${(i % 199) + 1}`).join("+");
+    expect(raw.length).toBeGreaterThan(5000);
+    const t = performance.now();
+    rewriteReferences(raw, (u) => (u.kind === "cell" ? { ...u, row: u.row } : undefined));
+    expect(performance.now() - t).toBeLessThan(100);
   });
 });

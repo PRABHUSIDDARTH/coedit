@@ -1,19 +1,34 @@
-import { COLS, ROWS } from "./formula";
+import { COLS, ROWS } from "./grid";
 import type { Range } from "./sheet-range";
 
+interface Ref { col: number; row: number; absCol: boolean; absRow: boolean; lower: boolean; start: number; end: number }
+interface ColEnd { col: number; abs: boolean; lower: boolean }
+interface RowEnd { row: number; abs: boolean }
+type Unit =
+  | { kind: "cell"; a: Ref }
+  | { kind: "range"; a: Ref; b: Ref }
+  | { kind: "cols"; a: ColEnd; b: ColEnd }
+  | { kind: "rows"; a: RowEnd; b: RowEnd };
+
+const colOk = (c: number) => Number.isInteger(c) && c >= 0 && c < COLS;
+const rowOk = (r: number) => Number.isInteger(r) && r >= 0 && r < ROWS;
+const colText = (col: number, abs: boolean, lower: boolean) => {
+  const c = String.fromCharCode(65 + col);
+  return (abs ? "$" : "") + (lower ? c.toLowerCase() : c);
+};
+const cellOut = (col: number, row: number, r: { absCol: boolean; absRow: boolean; lower: boolean }): string | null =>
+  colOk(col) && rowOk(row) ? `${colText(col, r.absCol, r.lower)}${r.absRow ? "$" : ""}${row + 1}` : null;
+
 /**
- * Move the A1-style references in a formula by (dRow, dCol), the way copy and paste does:
- * `$` parts stay put, a reference pushed off the 26 x 200 grid becomes `#REF!` (a range
- * with either end off the grid becomes one `#REF!`). Text that is not a formula comes back
- * unchanged. A scanner, not one big regex, so a long formula stays linear.
- *
- * With `move` (the range a cut came from) it is a move, not a copy: only references to cells
- * inside that range follow the block (a range only when both ends are inside, `$` included);
- * every other reference keeps pointing where it pointed.
+ * The scanner both formula rewriters share. Walks a formula and hands each reference (a cell, `A1:B2`,
+ * whole columns `A:B`, whole rows `1:3`) to `handle`, which returns its new text, `null` for `#REF!`
+ * (counted in `offGrid`), or `undefined` to leave it as written. Strings and function names are never
+ * touched, and text that is not a formula comes back unchanged. A scanner, not one big regex, so a
+ * long formula stays linear. With `skipQualified`, a reference after `!` (`Sheet1!A1`) is left alone.
  */
-export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Range): { text: string; offGrid: number } {
+function scanFormula(raw: string, handle: (u: Unit) => string | null | undefined, skipQualified: boolean): { text: string; offGrid: number } {
   const lead = raw.length - raw.trimStart().length;
-  if (!raw.startsWith("=", lead) || (dRow === 0 && dCol === 0)) return { text: raw, offGrid: 0 };
+  if (!raw.startsWith("=", lead)) return { text: raw, offGrid: 0 };
   const s = raw;
   const n = s.length;
   const out: string[] = [s.slice(0, lead)];
@@ -33,8 +48,6 @@ export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Ran
     if (isDigit(s[k])) return null;
     return [Number(s.slice(j, k)) - 1, k];
   };
-
-  interface Ref { col: number; row: number; absCol: boolean; absRow: boolean; lower: boolean; start: number; end: number }
   const cellAt = (j0: number): Ref | null => {
     let j = j0;
     const absCol = s[j] === "$";
@@ -49,32 +62,9 @@ export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Ran
     if (!r || !after(r[1])) return null;
     return { col, row: r[0], absCol, absRow, lower, start: j0, end: r[1] };
   };
-
-  const colText = (col: number, abs: boolean, lower: boolean) => {
-    const c = String.fromCharCode(65 + col);
-    return (abs ? "$" : "") + (lower ? c.toLowerCase() : c);
-  };
-  const moveCol = (col: number, abs: boolean) => (abs ? col : col + dCol);
-  const moveRow = (row: number, abs: boolean) => (abs ? row : row + dRow);
-  const colOk = (c: number) => c >= 0 && c < COLS;
-  const rowOk = (r: number) => r >= 0 && r < ROWS;
-  const cellText = (r: Ref): string | null => {
-    const col = moveCol(r.col, r.absCol);
-    const row = moveRow(r.row, r.absRow);
-    if (!colOk(col) || !rowOk(row)) return null;
-    return `${colText(col, r.absCol, r.lower)}${r.absRow ? "$" : ""}${row + 1}`;
-  };
-  const inside = (r: Ref) => move !== undefined && r.col >= move.c0 && r.col <= move.c1 && r.row >= move.r0 && r.row <= move.r1;
-  const movedText = (r: Ref): string | null => {
-    const col = r.col + dCol;
-    const row = r.row + dRow;
-    if (!colOk(col) || !rowOk(row)) return null;
-    return `${colText(col, r.absCol, r.lower)}${r.absRow ? "$" : ""}${row + 1}`;
-  };
-  /** A single reference's new text (null: off the grid). In a move, references outside the block stay as written. */
-  const place = (r: Ref): string | null => (move ? (inside(r) ? movedText(r) : s.slice(r.start, r.end)) : cellText(r));
-  const emit = (text: string | null, end: number) => {
-    if (text === null) { out.push("#REF!"); offGrid++; } else out.push(text);
+  const emit = (text: string | null | undefined, from: number, end: number) => {
+    if (text === undefined) out.push(s.slice(from, end));
+    else if (text === null) { out.push("#REF!"); offGrid++; } else out.push(text);
     i = end;
   };
 
@@ -91,21 +81,25 @@ export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Ran
       continue;
     }
     const prev = s[i - 1];
+    if (skipQualified && prev === "!" && (ch === "$" || isLetter(ch))) {
+      const q1 = cellAt(i);
+      if (q1) {
+        const q2 = s[q1.end] === ":" ? cellAt(q1.end + 1) : null;
+        const end = q2 ? q2.end : q1.end;
+        out.push(s.slice(i, end));
+        i = end;
+        continue;
+      }
+    }
     const fresh = !(isWord(prev) || prev === "." || prev === "$");
     if (fresh && (ch === "$" || isLetter(ch) || isDigit(ch))) {
       const c1 = cellAt(i);
       if (c1) {
         if (s[c1.end] === ":") {
           const c2 = cellAt(c1.end + 1);
-          if (c2) {
-            if (move && !(inside(c1) && inside(c2))) { out.push(s.slice(i, c2.end)); i = c2.end; continue; }
-            const a = move ? movedText(c1) : cellText(c1);
-            const b = move ? movedText(c2) : cellText(c2);
-            emit(a !== null && b !== null ? `${a}:${b}` : null, c2.end);
-            continue;
-          }
+          if (c2) { emit(handle({ kind: "range", a: c1, b: c2 }), i, c2.end); continue; }
         }
-        emit(place(c1), c1.end);
+        emit(handle({ kind: "cell", a: c1 }), i, c1.end);
         continue;
       }
       // Whole columns: A:B, $A:$B
@@ -117,12 +111,9 @@ export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Ran
         const a2 = s[k] === "$";
         const l = a2 ? k + 1 : k;
         if (isLetter(s[l]) && after(l + 1)) {
-          if (move) { out.push(s.slice(i, l + 1)); i = l + 1; continue; }
-          const lowA = s[j] !== s[j].toUpperCase();
-          const lowB = s[l] !== s[l].toUpperCase();
-          const ca = moveCol(s[j].toUpperCase().charCodeAt(0) - 65, a1);
-          const cb = moveCol(s[l].toUpperCase().charCodeAt(0) - 65, a2);
-          emit(colOk(ca) && colOk(cb) ? `${colText(ca, a1, lowA)}:${colText(cb, a2, lowB)}` : null, l + 1);
+          const a: ColEnd = { col: s[j].toUpperCase().charCodeAt(0) - 65, abs: a1, lower: s[j] !== s[j].toUpperCase() };
+          const b: ColEnd = { col: s[l].toUpperCase().charCodeAt(0) - 65, abs: a2, lower: s[l] !== s[l].toUpperCase() };
+          emit(handle({ kind: "cols", a, b }), i, l + 1);
           continue;
         }
       }
@@ -137,10 +128,7 @@ export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Ran
         if (r2abs) k++;
         const r2 = rowAt(k);
         if (r2 && after(r2[1])) {
-          if (move) { out.push(s.slice(i, r2[1])); i = r2[1]; continue; }
-          const ra = moveRow(r1[0], r1abs);
-          const rb = moveRow(r2[0], r2abs);
-          emit(rowOk(ra) && rowOk(rb) ? `${r1abs ? "$" : ""}${ra + 1}:${r2abs ? "$" : ""}${rb + 1}` : null, r2[1]);
+          emit(handle({ kind: "rows", a: { row: r1[0], abs: r1abs }, b: { row: r2[0], abs: r2abs } }), i, r2[1]);
           continue;
         }
       }
@@ -149,4 +137,79 @@ export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Ran
     i++;
   }
   return { text: out.join(""), offGrid };
+}
+
+/**
+ * Move the A1-style references in a formula by (dRow, dCol), the way copy and paste does:
+ * `$` parts stay put, a reference pushed off the 26 x 200 grid becomes `#REF!` (a range
+ * with either end off the grid becomes one `#REF!`). Text that is not a formula comes back
+ * unchanged.
+ *
+ * With `move` (the range a cut came from) it is a move, not a copy: only references to cells
+ * inside that range follow the block (a range only when both ends are inside, `$` included);
+ * every other reference keeps pointing where it pointed.
+ */
+export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Range): { text: string; offGrid: number } {
+  if (dRow === 0 && dCol === 0) return { text: raw, offGrid: 0 };
+  const inside = (r: Ref) => move !== undefined && r.col >= move.c0 && r.col <= move.c1 && r.row >= move.r0 && r.row <= move.r1;
+  const copied = (r: Ref) => cellOut(r.absCol ? r.col : r.col + dCol, r.absRow ? r.row : r.row + dRow, r);
+  const moved = (r: Ref) => cellOut(r.col + dCol, r.row + dRow, r);
+  return scanFormula(raw, (u) => {
+    if (u.kind === "cell") return move ? (inside(u.a) ? moved(u.a) : undefined) : copied(u.a);
+    if (u.kind === "range") {
+      if (move && !(inside(u.a) && inside(u.b))) return undefined;
+      const a = move ? moved(u.a) : copied(u.a);
+      const b = move ? moved(u.b) : copied(u.b);
+      return a !== null && b !== null ? `${a}:${b}` : null;
+    }
+    if (move) return undefined;
+    if (u.kind === "cols") {
+      const ca = u.a.abs ? u.a.col : u.a.col + dCol;
+      const cb = u.b.abs ? u.b.col : u.b.col + dCol;
+      return colOk(ca) && colOk(cb) ? `${colText(ca, u.a.abs, u.a.lower)}:${colText(cb, u.b.abs, u.b.lower)}` : null;
+    }
+    const ra = u.a.abs ? u.a.row : u.a.row + dRow;
+    const rb = u.b.abs ? u.b.row : u.b.row + dRow;
+    return rowOk(ra) && rowOk(rb) ? `${u.a.abs ? "$" : ""}${ra + 1}:${u.b.abs ? "$" : ""}${rb + 1}` : null;
+  }, false);
+}
+
+/** One reference as `rewriteReferences` shows it to a visitor: 0-based, ends as written (a range may be reversed). */
+export type RefUnit =
+  | { kind: "cell"; col: number; row: number }
+  | { kind: "range"; c0: number; r0: number; c1: number; r1: number }
+  | { kind: "cols"; c0: number; c1: number }
+  | { kind: "rows"; r0: number; r1: number };
+
+/**
+ * Rewrite the references in a formula with a visitor that sees whole references (a range at once, not
+ * each end alone): it returns a unit of the same kind with the new numbers, `null` for `#REF!`, or
+ * `undefined` to keep the reference as written. `$` flags and letter case stay with their position; a
+ * result off the grid (column outside A-Z, row outside 1-200) becomes `#REF!`. References after `!`
+ * (`Sheet1!A1`) are left alone: there is one sheet.
+ */
+export function rewriteReferences(raw: string, visit: (ref: RefUnit) => RefUnit | null | undefined): { text: string; offGrid: number } {
+  return scanFormula(raw, (u) => {
+    if (u.kind === "cell") {
+      const r = visit({ kind: "cell", col: u.a.col, row: u.a.row });
+      if (r === undefined) return undefined;
+      return r && r.kind === "cell" ? cellOut(r.col, r.row, u.a) : null;
+    }
+    if (u.kind === "range") {
+      const r = visit({ kind: "range", c0: u.a.col, r0: u.a.row, c1: u.b.col, r1: u.b.row });
+      if (r === undefined) return undefined;
+      if (!r || r.kind !== "range") return null;
+      const a = cellOut(r.c0, r.r0, u.a);
+      const b = cellOut(r.c1, r.r1, u.b);
+      return a !== null && b !== null ? `${a}:${b}` : null;
+    }
+    if (u.kind === "cols") {
+      const r = visit({ kind: "cols", c0: u.a.col, c1: u.b.col });
+      if (r === undefined) return undefined;
+      return r && r.kind === "cols" && colOk(r.c0) && colOk(r.c1) ? `${colText(r.c0, u.a.abs, u.a.lower)}:${colText(r.c1, u.b.abs, u.b.lower)}` : null;
+    }
+    const r = visit({ kind: "rows", r0: u.a.row, r1: u.b.row });
+    if (r === undefined) return undefined;
+    return r && r.kind === "rows" && rowOk(r.r0) && rowOk(r.r1) ? `${u.a.abs ? "$" : ""}${r.r0 + 1}:${u.b.abs ? "$" : ""}${r.r1 + 1}` : null;
+  }, true);
 }
