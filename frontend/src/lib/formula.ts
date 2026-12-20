@@ -4,7 +4,7 @@ export const COLS = 26;
 export const ROWS = 100;
 
 const KEY = /^([A-Z])([1-9]\d{0,2})$/;
-const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+export const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
 
 export const columnName = (col: number) => String.fromCharCode(65 + col);
 export const cellKey = (col: number, row: number) => `${columnName(col)}${row + 1}`;
