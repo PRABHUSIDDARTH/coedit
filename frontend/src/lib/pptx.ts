@@ -1,4 +1,5 @@
 import { flattenRich, RICH_LIMITS, sanitiseRich, type RichDoc, type RichNode } from "./slide-rich";
+import { CHART_COLORS, type ChartSpec } from "./chart";
 import { cleanTable, TABLE_LIMITS, type TableData } from "./slide-table";
 import { DEFAULT_THEME, getTheme, resolveColor, resolveFont } from "./slide-themes";
 import { DEFAULTS, normaliseRotation, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
@@ -9,6 +10,24 @@ const inch = (px: number) => px / PX_PER_INCH;
 const PRESET: Record<string, string> = { roundRect: "roundRect", triangle: "triangle", diamond: "diamond", rightArrow: "rightArrow", chevron: "chevron", star: "star5", speech: "wedgeRoundRectCallout" };
 const SHAPE_OF_PRESET = Object.fromEntries(Object.entries(PRESET).map(([k, v]) => [v, k])) as Record<string, string>;
 const hex = (c: string) => { const h = c.replace("#", "").toUpperCase(); return h.length === 3 ? [...h].map((d) => d + d).join("") : h; };
+
+/** A chart spec as pptxgenjs's addChart arguments: native, editable in PowerPoint; `null` becomes 0 because the format has no gap. */
+function chartArgs(pptx: { charts: Record<"BAR" | "LINE" | "AREA" | "PIE", unknown> }, c: ChartSpec, pos: { x: number; y: number; w: number; h: number }, col: (v: string) => string): { type: never; rows: never; opts: never } {
+  const { categories, series } = c.data;
+  const labels = categories.length ? categories : [" "];
+  const used = c.kind === "pie" ? series.slice(0, 1) : series;
+  const rows = (used.length ? used : [{ name: " ", values: [] as (number | null)[] }]).map((s) => ({ name: s.name || " ", labels, values: labels.map((_, i) => s.values[i] ?? 0) }));
+  const palette = (c.kind === "pie" ? labels : rows).map((_, i) => hex(CHART_COLORS[i % CHART_COLORS.length]));
+  const type = { bar: pptx.charts.BAR, line: pptx.charts.LINE, area: pptx.charts.AREA, pie: pptx.charts.PIE }[c.kind];
+  const opts = {
+    ...pos, chartColors: palette, showLegend: c.legend, legendPos: "b", legendColor: hex(col("theme:text")),
+    showTitle: c.title !== "", ...(c.title ? { title: c.title, titleColor: hex(col("theme:text")), titleFontSize: 16 } : {}),
+    catAxisLabelColor: hex(col("theme:text")), valAxisLabelColor: hex(col("theme:text")),
+    ...(c.kind === "bar" ? { barDir: "col" as const } : {}),
+    ...(c.stacked && (c.kind === "bar" || c.kind === "area") ? { barGrouping: "stacked" as const } : {}),
+  };
+  return { type: type as never, rows: rows as never, opts: opts as never };
+}
 
 /** True when there is no rich doc, or every run of it carries the mark: only then may the whole box be bold or italic. */
 const allRuns = (rich: RichDoc | null | undefined, k: "bold" | "italic") => !rich || flattenRich(rich).every((p) => p.runs.every((r) => r[k]));
@@ -79,6 +98,9 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
           fontSize: e.fontSize * 0.75, color: col(e.color), fontFace: resolveFont(e.font, theme, "body").pptx, valign: "top", margin: 0.05,
           border: { type: "solid", pt: 1, color: col("theme:muted") },
         });
+      } else if (e.type === "chart" && e.chart) {
+        const a = chartArgs(pptx as never, e.chart, pos, col);
+        slide.addChart(a.type, a.rows, a.opts);
       } else if (e.type === "line") {
         slide.addShape("line", {
           ...pos, ...look, h: 0,
