@@ -84,6 +84,45 @@ Run against a staging copy, never the production VM. Tools: `k6` for HTTP, a sma
 | L6 | Council/survey: 20 concurrent 3k-persona runs with a fake provider | queue drains, API p95 unaffected, memory flat |
 | L7 | Soak: L1+L2 at 50% for 12 h | no memory growth, no connection leak |
 
+## Measured on 2026-12-21 (a laptop, not a VM)
+
+**Read this first.** Everything below ran on one 8-core, 8 GB laptop (11th-gen i5) that was also running
+a desktop, with the load generator **on the same machine** as the stack (it takes CPU from it). The stack
+was the root compose file built from `main`, as a throwaway project (`coedit_e2e`), one API process,
+one sync process, Postgres in a container, traffic through the Next proxy as in production. It is **not**
+the 2 vCPU production VM, there was no Caddy, and the loader used one account. Treat the numbers as a
+floor for what the code can do and a check on the shape of the curves, not a promise for a VM. Scripts:
+`sync/scripts/load/`. Not run: L5 (failure), L6 (council/survey load), L7 (soak), anything above 4,000
+sockets, any test with many accounts or logins (argon2 is CPU-heavy; sign-in is rate limited).
+
+| Test | Result | Against the proposed pass line |
+|---|---|---|
+| L1 API reads (workspace list, tree, health; one session; 0.5 s think time) | Fine up to about **240 req/s** (50 users: tree p95 87 ms). At 100 users, 321 req/s, tree p95 412 ms. At 200 users, 314 req/s, p95 about 1.7 s, 0 errors. Directly on the API (no Next proxy) the knee is later: 392 req/s at 100 users, tree p95 233 ms | **Fails** at 200 users (p95 < 300 ms); the ceiling is about 250-300 req/s through the proxy |
+| L2 sync sockets | 2,000 sockets on 200 documents, 1 edit/s per document: 2,000/2,000 synced, connect p95 35 ms, edit-to-peer p95 4 ms (126k deliveries). 4,000 on 400 documents: all synced, connect p95 42 ms, edit-to-peer p95 22 ms, p99 86 ms. No closes. Sync process at most 40% of one core and 154 MB | **Passes** to 4,000. 5,000 and 10,000 were not tried (the loader was the limit, not the server) |
+| L3 hot document | 50 editors on one file, 2 edits/s: all synced, edit-to-peer p95 4 ms | **Passes** |
+| L4 persistence | 40 documents of 100 KB, 18 edits/s in total, 132 s: **5.3 MB of WAL** (about 2.2 KB per edit), 1,536 appended update rows and 40 snapshot writes of `doc_states` | See below |
+
+What this says:
+
+- **The first limit is the API's CPU, not sync.** At 100% of one core the API process, and the Next proxy
+  next to it (about 90% of a core), serve roughly 300 requests a second. A single request costs about
+  2.5-3 ms of API CPU. Even `/api/health` waits in the queue at that point (p95 1.7 s), so everything
+  slows together. More API replicas would help only after audit gaps G3 and G4 are in use (job queue and
+  shared rate limits are written; they need Redis and the worker process).
+- **If a browsing user makes 0.2-0.5 requests a second on average [Guessing]**, one API process behind one
+  Next proxy carries about 500-1,500 active users before p95 passes 300 ms; with the real mix (logins,
+  writes, uploads, Ask, Fix) it will be fewer. The mix here is read-only.
+- **G1 is much better but not gone.** The earlier measurement (before the update log) was about 18 KB of
+  WAL per edit; it is now about 2.2 KB per edit, and most of what remains is the periodic snapshot of a
+  large document, not the typing. At 2.2 KB per edit, 100 edits a second across the product would be
+  about 19 GB of WAL a day; plan the disk and backups for that, and measure with real documents.
+- **Sync is not the bottleneck at this scale.** 4,000 sockets used 40% of one core and 154 MB. The
+  edit-to-peer p99 rose from 18 ms (2,000 sockets) to 86 ms (4,000), so the curve is bending, and a single
+  Node process is still one core with no failover (G2).
+
+The capacity table above should be read with this in mind: the "1k / 10k registered" rows are plausible on
+one VM for sync; the API process, on the measured 300 requests a second, is what to watch first.
+
 ## What was started
 
 On branch `claude/project-thread-7yp9tn`: configurable DB pool (G9), liveness endpoint (G9),
