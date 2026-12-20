@@ -6,6 +6,18 @@ run with it** (see [What was not tested](#what-was-not-tested)).
 
 ## Turning it on
 
+With the root `docker-compose.yml` (the usual dev / single-machine setup):
+
+```bash
+make rag-model                                   # downloads into ./rag-model and checks the hashes
+echo 'RAG_EMBED_DIR=/models/rag' >> .env         # where compose mounts ./rag-model, read-only
+docker compose up -d api                         # recreate the API with the setting
+```
+
+`RAG_MODEL_DIR` in the shell or `.env` points the mount at another host folder. With `make dev`
+(API on the host) skip the mount and set `RAG_EMBED_DIR` to the host path, e.g. `$PWD/rag-model`.
+Anywhere else:
+
 ```bash
 python3 scripts/rag/fetch_embedding_model.py ~/coedit-rag-models/bge-small-en-v1.5
 # then set RAG_EMBED_DIR to that directory for the API
