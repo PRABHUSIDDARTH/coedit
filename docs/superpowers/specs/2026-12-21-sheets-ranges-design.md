@@ -1,6 +1,6 @@
 # Sheets: ranges, copy/paste and fill (design)
 
-Status: approved by the owner in conversation (approach A, cut and fill rules as below). Feature-gap rows 8 and 9.
+Status: approved by the owner in conversation (approach A, cut and fill rules as below); builder calls from the review are in the last section. Feature-gap rows 8 and 9.
 
 ## Intent and why
 
@@ -18,14 +18,14 @@ Today the grid has one active cell (`sel` in `sheet-editor.tsx`). You cannot sel
 ## Non-goals
 
 - Several separate ranges at once; selecting whole rows or columns (no row/column headers actions yet).
-- Dates as a fill series (dates are typed text today); fill up/left by drag is allowed but series rules apply downward/rightward only in spirit: see Fill.
+- Dates as a fill series (dates are typed text today).
 - Rewriting formulas elsewhere that point at cut cells (Excel does; we do not).
 - Cell formatting, sort, filter, insert/delete rows (separate gap rows 11-13).
 - Starting a chart from a selection (small follow-up).
 
 ## Anti-goals
 
-- A paste that silently turns formulas into numbers, or shifts a reference off the grid without saying so.
+- A paste that silently turns formulas into numbers, or shifts a reference off the grid without saying so (a toast counts the `#REF!` results as well as the dropped cells).
 - A paste or fill that a viewer can perform, or that writes outside 26 x 100.
 - Hostile clipboard text making the editor slow or throw.
 
@@ -75,7 +75,7 @@ No change. The Charts panel keeps its typed range. (Chart from selection is a la
 ## Risks and edge cases the plan must test
 
 - `shiftFormula`: `$` combinations, ranges, `SUM(B2:B5)`, strings containing `A1`, `LOG10(A1)`, shifting to row 0/column -1 or past Z/100 (`#REF!`), formulas that are already errors, very long text.
-- TSV parsing: quotes, embedded tabs/newlines, trailing newline, `\r\n`, a single value, 10,000 rows (bounded), a cell over 10,000 characters (cut like typed input).
+- TSV parsing: quotes, embedded tabs/newlines, trailing newline, `\r\n`, a single value, 10,000 rows (bounded), a cell over 10,000 characters (cut to 10,000; typing gets the same cap).
 - Paste/fill at the grid edge; single-cell clipboard over a selection; selection larger than the clipboard.
 - A viewer never writes; copy by a viewer works.
 - Copy from the cell editor or formula bar is left to the browser.
@@ -85,3 +85,19 @@ No change. The Charts panel keeps its typed range. (Chart from selection is a la
 ## Left to the builder
 
 File and component names beyond those above, exact styling of the selection and handle, the toast wording, and how the drag handle's pointer capture is wired, provided every goal above holds and the tests listed are written first.
+
+## Builder calls added by the review (settled, not owner questions)
+
+- **Shapes.** Reuse `Range` and `parseRange` from `lib/chart.ts` ({c0,r0,c1,r1}); the editor's `Pos` {row,col} converts at the edge. `lib/sheet-range.ts` adds only what is missing (`normalise`, `contains`, `clampToGrid`, `rangeLabel`). `fillRange(source: string[][], count: number, direction: "down"|"up"|"right"|"left"): string[][]` returns only the new cells (target without the source). The status box widens to fit `A100:Z100`.
+- **Cut** keeps the source in place and marks it (dashed outline); the source is cleared when the paste lands, in the same transaction, and only if the clipboard still holds our own cut (same session, same origin). A failed clipboard write loses nothing. Escape clears the mark. References elsewhere are not rewritten.
+- **Ctrl+D / Ctrl+R** with one cell selected copy from the cell above / to the left (Excel); with a block they fill from its first row / column. `ctrlKey` only (not `altKey`); Cmd+D on Mac is accepted, Cmd+R is not taken (it reloads). Both call `preventDefault`.
+- **Clipboard text** is `engine.display` values (plain, so a round trip through CSV stays numeric). Copy-out quotes TSV cells containing tab, newline or quote. Paste-in parses TSV with Papa and an explicit `\t` delimiter (never `parseCsv`, which guesses a comma). "Origin not known" means the custom type is missing, malformed, or from a different file id (a block copied from another sheet still pastes, with references shifted by the same offset).
+- **Tiling.** A clipboard block smaller than the selection repeats to fill it when the selection is an exact multiple of it in both directions; otherwise it pastes once at the selection's top-left.
+- **References.** Tokens are `[A-Za-z]+` then digits, case-insensitive, checked against the grid after shifting (`=a1` shifts; `AA1` is off-grid and left as `#REF!` source text only if it would be shifted). A range whose either end leaves the grid becomes a single `#REF!` (not `#REF!:B5`). Column ranges (`A:B`) and row ranges (`1:3`) are shifted as whole-axis references. The HyperFormula oracle test (`hf.copy` then `hf.paste`, formulas read with `getCellFormula`) is used only for in-grid cases.
+- **Fill numbers.** "Numeric" means the raw text matches `NUMBER` (`formula.ts`); formulas never take part in a series (they shift). Values are start + i*step, rounded to 10 significant digits before writing, so 0.1, 0.2 continues 0.3. For text ending in a number the number keeps its width (`Q01` continues `Q02`) and a leading `-` is part of the prefix (`A-9` is prefix `A-`, number 9); decimals are not a series (`v1.5` repeats).
+- **Fill handle.** Dragging back inside the selection does nothing until it leaves it again; the handle is mouse only, Ctrl+D/R are the keyboard route. Auto-scroll while dragging past the grid edge is out of scope (the drag clamps to the visible edge cell).
+- **Keys.** Typing, Enter or F2 with a block selected edit the anchor cell and collapse the selection to it; Escape collapses a block to its anchor; Delete/Backspace clear the whole block in one `editSheet`. Shift+click extends; Shift+Tab keeps moving left.
+- **Focus and selection.** The grid gets `select-none` while dragging (no preventDefault on mousedown, so it keeps focus). The cell editor's input and the formula bar get an `inField` guard so copy/paste/Ctrl+D inside them stay with the browser. Mouse-up outside the grid ends the drag (a window listener). Only the active cell is shown to peers; the block is local. Cells in a block get `aria-selected`.
+- **Performance.** During a drag only the selection state changes; cell rendering is memoised per cell so a mouse move does not re-run `formatCell` for all 2600 cells.
+- **Writes.** The operations call `cells.set`/`delete` directly inside one `editSheet` (the CSV import's bare `doc.transact` is an existing exception). Concurrent writes to a cell are resolved by Yjs (client order), not "last write wins"; a cut can overwrite a value a peer typed, as any edit can.
+- **Browsers.** Copy/paste events are handled on the grid element (focusable, `tabIndex=0`). The slides clipboard pattern was only driven in Chromium; the plan must say Firefox and Safari were not checked unless they are.
