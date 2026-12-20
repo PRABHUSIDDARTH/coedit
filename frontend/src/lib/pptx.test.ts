@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { exportPptx, parsePptx } from "./pptx";
@@ -130,7 +131,7 @@ describe("pptx round trip", () => {
   });
 });
 
-const v1Slide = readFileSync(new URL("./fixtures/pptx-v1-text-slide.xml", import.meta.url), "utf8");
+const v1Slide = readFileSync(join(process.cwd(), "src/lib/fixtures/pptx-v1-text-slide.xml"), "utf8");
 
 describe("rich text export", () => {
   const p = (text: string, marks?: RichNode["marks"], attrs?: Record<string, unknown>): RichNode =>
