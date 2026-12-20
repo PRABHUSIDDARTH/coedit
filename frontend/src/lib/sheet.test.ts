@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 import { cellKey, SheetEngine } from "./formula";
-import { addSheetChart, bindSheet, createSheetHistory, deleteSheetChart, editSheet, readCharts, updateSheetChart, writeCell, type SheetChart } from "./sheet";
+import { addSheetChart, applyCells, bindSheet, createSheetHistory, deleteSheetChart, editSheet, readCharts, updateSheetChart, writeCell, type SheetChart } from "./sheet";
 
 /** A simulated client: its own Y.Doc and formula engine, wired like the real grid. */
 function client() {
@@ -219,4 +219,29 @@ test("chart edits undo and redo with this client's cell edits, in order", () => 
   h.undo(); expect(readCharts(d)).toHaveLength(0);
   h.redo(); expect(readCharts(d)).toHaveLength(1);
   h.redo(); h.redo(); expect(readCharts(d)[0].title).toBe("Two");
+});
+
+test("applyCells writes and clears many cells as one undo step", () => {
+  const a = undoClient();
+  writeCell(a.cells, "A1", "old");
+  writeCell(a.cells, "B1", "gone");
+  a.history.stopCapturing();
+  applyCells(a.doc, a.cells, [["A1", "new"], ["A2", "=A1&\"!\""], ["C1", "   "]], ["B1"]);
+  expect([a.cells.get("A1"), a.cells.get("A2"), a.cells.has("B1"), a.cells.has("C1")]).toEqual(["new", '=A1&"!"', false, false]);
+  expect(a.engine.display("A2")).toBe("new!");
+  a.history.undo();
+  expect([a.cells.get("A1"), a.cells.has("A2"), a.cells.get("B1")]).toEqual(["old", false, "gone"]);
+  expect(a.history.canUndo()).toBe(true); // the two earlier writes are still there, only this step went
+});
+
+test("two peers applying blocks at once converge", () => {
+  const a = undoClient();
+  const b = undoClient();
+  applyCells(a.doc, a.cells, [["A1", "a"], ["B1", "a2"]]);
+  applyCells(b.doc, b.cells, [["A1", "b"], ["C1", "b3"]]);
+  Y.applyUpdate(a.doc, Y.encodeStateAsUpdate(b.doc));
+  Y.applyUpdate(b.doc, Y.encodeStateAsUpdate(a.doc));
+  expect([...a.cells.entries()].sort()).toEqual([...b.cells.entries()].sort());
+  expect(a.cells.get("B1")).toBe("a2");
+  expect(a.cells.get("C1")).toBe("b3");
 });

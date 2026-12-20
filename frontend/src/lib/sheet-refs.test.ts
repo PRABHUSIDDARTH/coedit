@@ -1,0 +1,62 @@
+import { HyperFormula } from "hyperformula";
+import { describe, expect, it } from "vitest";
+import { shiftFormula } from "./sheet-refs";
+
+const f = (raw: string, dRow: number, dCol: number) => shiftFormula(raw, dRow, dCol);
+
+describe("shiftFormula", () => {
+  it("moves relative references and keeps absolute parts", () => {
+    expect(f("=B2+C2", 1, 0).text).toBe("=B3+C3");
+    expect(f("=B2+C2", 0, 1).text).toBe("=C2+D2");
+    expect(f("=$B$2+B$2+$B2", 2, 2).text).toBe("=$B$2+D$2+$B4");
+    expect(f("=SUM(B2:B5)", 1, 1).text).toBe("=SUM(C3:C6)");
+    expect(f("=a1", 1, 0).text).toBe("=a2");
+  });
+  it("moves whole-column and whole-row ranges", () => {
+    expect(f("=A:B", 0, 1).text).toBe("=B:C");
+    expect(f("=1:3", 2, 0).text).toBe("=3:5");
+  });
+  it("leaves function names, strings, errors, two-letter names and plain text alone", () => {
+    expect(f("=LOG10(A1)", 1, 0).text).toBe("=LOG10(A2)");
+    expect(f('="A1"&A1', 1, 0).text).toBe('="A1"&A2');
+    expect(f('="say ""A1"""&A1', 1, 0).text).toBe('="say ""A1"""&A2');
+    expect(f("=#REF!+A1", 1, 0).text).toBe("=#REF!+A2");
+    expect(f("=AA1+A1", 1, 0).text).toBe("=AA1+A2");
+    expect(f("=1E5+A1", 1, 0).text).toBe("=1E5+A2");
+    for (const t of ["A1", "Q1", ""]) expect(f(t, 3, 3)).toEqual({ text: t, offGrid: 0 });
+    // the engine trims input, so a formula with leading spaces is still a formula
+    expect(f("  =A1", 3, 3).text).toBe("  =D4");
+  });
+  it("turns a reference pushed off the grid into #REF! and counts it, one per range", () => {
+    expect(f("=A1", -1, 0)).toEqual({ text: "=#REF!", offGrid: 1 });
+    expect(f("=B1", 0, -2).text).toBe("=#REF!");
+    expect(f("=Z1", 0, 1).text).toBe("=#REF!");
+    expect(f("=A100", 1, 0).text).toBe("=#REF!");
+    expect(f("=SUM(A1:B2)", -1, 0)).toEqual({ text: "=SUM(#REF!)", offGrid: 1 });
+    expect(f("=SUM(A1:B2)", 1, 0)).toEqual({ text: "=SUM(A2:B3)", offGrid: 0 });
+    expect(f("=A1+B1", -1, 0)).toEqual({ text: "=#REF!+#REF!", offGrid: 2 });
+    expect(f("=A:B", 0, -1).text).toBe("=#REF!");
+    expect(f("=$A$1+A1", -1, 0)).toEqual({ text: "=$A$1+#REF!", offGrid: 1 });
+  });
+  it("handles a very long formula quickly", () => {
+    const long = "=" + "A1+".repeat(3300) + "B2";
+    const t = performance.now(); const r = f(long, 1, 1);
+    expect(performance.now() - t).toBeLessThan(100); expect(r.text.endsWith("B2")).toBe(false); expect(r.text.endsWith("C3")).toBe(true);
+  });
+  it("agrees with HyperFormula's own paste for in-grid cases", () => {
+    const cases: [string, number, number][] = [
+      ["=B2+C2", 1, 0], ["=B2+C2", 0, 3], ["=$B$2+B$2+$B2", 2, 2], ["=SUM(B2:B5)", 3, 1], ["=SUM($B2:B$5)", 1, 1], ["=B2*2+C3/D4", 5, 2],
+      ["=IF(B2>0,C2,D2)", 1, 1], ["=SUM(B2:C3)+MAX(D4:E5)", 2, 2], ["=B2", 90, 20], ["=$B2+C$3", 10, 10], ["=ABS(B2-C2)", 0, 1], ["=B2&C2", 4, 0],
+    ];
+    for (const [formula, dRow, dCol] of cases) {
+      const hf = HyperFormula.buildEmpty({ licenseKey: "gpl-v3" });
+      const sheet = hf.getSheetId(hf.addSheet("S")) as number;
+      hf.setCellContents({ sheet, row: 1, col: 1 }, [[formula]]);
+      hf.copy({ start: { sheet, row: 1, col: 1 }, end: { sheet, row: 1, col: 1 } });
+      hf.paste({ sheet, row: 1 + dRow, col: 1 + dCol });
+      const want = hf.getCellFormula({ sheet, row: 1 + dRow, col: 1 + dCol });
+      expect(f(formula, dRow, dCol).text.toUpperCase(), `${formula} by ${dRow},${dCol}`).toBe(String(want).toUpperCase());
+      hf.destroy();
+    }
+  });
+});
