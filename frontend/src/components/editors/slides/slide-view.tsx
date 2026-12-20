@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { shapePoints } from "@/lib/slide-shapes";
 import { resolveColor, resolveFont, type SlideTheme } from "@/lib/slide-themes";
 import { SLIDE_H, SLIDE_W, type SlideElement, type SlideSnapshot } from "@/lib/slides";
 
@@ -18,9 +19,10 @@ function transformStyle(e: SlideElement): CSSProperties {
 export function elementStyle(e: SlideElement, theme: SlideTheme): CSSProperties {
   const base: CSSProperties = { position: "absolute", left: e.x, top: e.y, width: e.w, height: e.type === "line" ? 0 : e.h, boxSizing: "border-box", ...transformStyle(e) };
   const stroke = resolveColor(e.stroke, theme);
-  if (e.type === "line") return { ...base, borderTop: `4px solid ${stroke || "#0f172a"}` };
-  const box: CSSProperties = { ...base, background: resolveColor(e.fill, theme) || "transparent", border: stroke ? `3px solid ${stroke}` : undefined };
+  if (e.type === "line") return { ...base, borderTop: `${e.strokeWidth || 4}px ${e.dash ? "dashed" : "solid"} ${stroke || "#0f172a"}` };
+  const box: CSSProperties = { ...base, background: resolveColor(e.fill, theme) || "transparent", border: stroke ? `${e.strokeWidth || 3}px solid ${stroke}` : undefined };
   if (e.type === "ellipse") box.borderRadius = "50%";
+  if (e.type === "shape" && e.shape === "roundRect") box.borderRadius = 24;
   return box;
 }
 
@@ -45,6 +47,23 @@ export function ElementView({ e, theme, imageUrl, prompts = false }: { e: SlideE
   if (e.type === "image") {
     // eslint-disable-next-line @next/next/no-img-element
     return <img alt="" src={e.blobId && imageUrl ? imageUrl(e.blobId) : undefined} draggable={false} style={{ ...style, objectFit: "contain" }} />;
+  }
+  if (e.type === "shape" && e.shape && e.shape !== "roundRect") {
+    const stroke = resolveColor(e.stroke, theme);
+    const { background: _b, border: _o, ...frame } = style; void _b; void _o;
+    return (
+      <svg data-shape={e.shape} viewBox="0 0 100 100" preserveAspectRatio="none" style={{ ...frame, overflow: "visible" }}>
+        <polygon points={shapePoints(e.shape) ?? ""} fill={resolveColor(e.fill, theme) || "none"} stroke={stroke || "none"} strokeWidth={e.strokeWidth || 3} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      </svg>
+    );
+  }
+  if (e.type === "line" && (e.arrowStart || e.arrowEnd)) {
+    const t = e.strokeWidth || 4, head = Math.max(8, t * 3), color = resolveColor(e.stroke, theme) || "#0f172a";
+    const tri = (end: boolean): CSSProperties => ({
+      position: "absolute", top: -t / 2 - head, width: 0, height: 0, borderTop: `${head}px solid transparent`, borderBottom: `${head}px solid transparent`,
+      ...(end ? { right: 0, borderLeft: `${head * 1.6}px solid ${color}` } : { left: 0, borderRight: `${head * 1.6}px solid ${color}` }),
+    });
+    return <div style={style}>{e.arrowStart && <div data-arrow="start" style={tri(false)} />}{e.arrowEnd && <div data-arrow="end" style={tri(true)} />}</div>;
   }
   return <div style={style} />;
 }

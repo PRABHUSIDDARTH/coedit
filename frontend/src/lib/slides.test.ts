@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, slideIds, updateElements } from "./slides";
+import { expandGroups } from "./slide-arrange";
+import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, slideIds, updateElements } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -187,5 +188,79 @@ describe("addSlide with a layout", () => {
     expect(s.elements.map((e) => e.z)).toEqual([0, 1, 2]);
     h.undo();
     expect(slideIds(d)).toHaveLength(1);
+  });
+});
+
+describe("phase 2 fields", () => {
+  const v1 = (d: Y.Doc, s: string, fields: Record<string, unknown>) => {
+    const els = d.getMap<Y.Map<Y.Map<unknown>>>("slides").get(s)!.get("elements") as unknown as Y.Map<Y.Map<unknown>>;
+    const e = new Y.Map<unknown>(); for (const [k, v] of Object.entries(fields)) e.set(k, v);
+    e.set("text", new Y.Text()); els.set("e1", e);
+  };
+  it("reads a v1 element with the new defaults", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    v1(d, s, { type: "line", x: 1, y: 2, w: 3, h: 0 });
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0 });
+  });
+  it("adds a themed shape", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    addElement(d, s, "shape", { shape: "star" });
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ type: "shape", shape: "star", fill: "theme:accent1" });
+  });
+  it("reads an unknown shape as empty and clamps the stroke width to 0..40", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    v1(d, s, { type: "shape", shape: "blob", strokeWidth: -3 });
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ shape: "", strokeWidth: 0 });
+    const els = d.getMap<Y.Map<Y.Map<unknown>>>("slides").get(s)!.get("elements") as unknown as Y.Map<Y.Map<unknown>>;
+    els.get("e1")!.set("strokeWidth", 999);
+    expect(readSlide(d, s)!.elements[0].strokeWidth).toBe(40);
+  });
+  it("keeps groupId and shape when a slide is duplicated", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    const id = addElement(d, s, "shape", { shape: "diamond", groupId: "g1" })!;
+    const copy = duplicateSlide(d, s)!;
+    expect(readSlide(d, copy)!.elements[0]).toMatchObject({ shape: "diamond", groupId: "g1" });
+    expect(id).toBeTruthy();
+  });
+});
+
+describe("phase 2 operations", () => {
+  const deck = () => { const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0]; return { d, s }; };
+  const pos = (d: Y.Doc, s: string) => Object.fromEntries(readSlide(d, s)!.elements.map((e) => [e.id, [e.x, e.y]]));
+  it("moves several elements as one undo step and skips a deleted id", () => {
+    const { d, s } = deck(); const h = createDeckHistory(d);
+    const a = addElement(d, s, "rect", { x: 0, y: 0 })!, b = addElement(d, s, "rect", { x: 10, y: 10 })!; h.stopCapturing();
+    moveElements(d, s, [a, b, "gone"], 5, 7);
+    expect(pos(d, s)).toEqual({ [a]: [5, 7], [b]: [15, 17] });
+    h.undo(); expect(pos(d, s)).toEqual({ [a]: [0, 0], [b]: [10, 10] });
+  });
+  it("writes only x/y/w/h in setElementRects", () => {
+    const { d, s } = deck();
+    const a = addElement(d, s, "rect", { x: 0, y: 0, fill: "#123456" })!;
+    setElementRects(d, s, { [a]: { x: 1, y: 2, w: 30, h: 40 }, nope: { x: 9, y: 9, w: 9, h: 9 } });
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ x: 1, y: 2, w: 30, h: 40, fill: "#123456" });
+  });
+  it("groups, regroups and ungroups", () => {
+    const { d, s } = deck();
+    const [a, b, c] = [1, 2, 3].map(() => addElement(d, s, "rect")!);
+    expect(groupElements(d, s, [a])).toBeNull();
+    expect(groupElements(d, s, [a, "gone"])).toBeNull();
+    const g1 = groupElements(d, s, [a, b])!; expect(g1).toBeTruthy();
+    const els = () => readSlide(d, s)!.elements;
+    expect(new Set(els().filter((e) => e.id !== c).map((e) => e.groupId))).toEqual(new Set([g1]));
+    const g2 = groupElements(d, s, [b, c])!; expect(g2).not.toBe(g1);
+    // a is alone in g1 now: reads as ungrouped through expandGroups
+    expect(expandGroups(els(), [a])).toEqual([a]);
+    expect(expandGroups(els(), [c]).sort()).toEqual([b, c].sort());
+    ungroupElements(d, s, [b]);
+    expect(els().filter((e) => e.id === b || e.id === c).map((e) => e.groupId)).toEqual(["", ""]);
+  });
+  it("converges when clients move different elements, or one moves what the other deletes", () => {
+    const { d: a, s } = deck(); const b = new Y.Doc(); Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+    const x = addElement(a, s, "rect", { x: 0, y: 0 })!, y = addElement(a, s, "rect", { x: 50, y: 50 })!; sync(a, b);
+    moveElements(a, s, [x], 10, 10); moveElements(b, s, [y], -5, -5); deleteElements(b, s, [x]);
+    sync(a, b);
+    expect(pos(a, s)).toEqual(pos(b, s));
+    expect(pos(a, s)[y]).toEqual([45, 45]);
   });
 });

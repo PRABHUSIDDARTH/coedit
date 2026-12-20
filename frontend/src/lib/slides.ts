@@ -1,6 +1,8 @@
 import * as Y from "yjs";
 import { placeholders } from "./slide-layouts";
 import { DEFAULT_THEME } from "./slide-themes";
+import type { Rect } from "./slide-arrange";
+import { isShapeKind, type ShapeKind } from "./slide-shapes";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
 export const SLIDE_W = 1280;
@@ -8,7 +10,7 @@ export const SLIDE_H = 720;
 export const MAX_SLIDES = 200;
 export const MAX_ELEMENTS = 500;
 
-export type ElementType = "text" | "rect" | "ellipse" | "line" | "image";
+export type ElementType = "text" | "rect" | "ellipse" | "line" | "image" | "shape";
 export type Align = "left" | "center" | "right";
 /** Placeholder role: drives the theme font and the "Click to add …" prompt when the box is empty. */
 export type ElementRole = "" | "title" | "subtitle" | "body";
@@ -35,6 +37,15 @@ export interface SlideElement {
   role: ElementRole;
   /** "" (follow the role), "theme:title", "theme:body" or a font family. */
   font: string;
+  /** Elements with the same non-empty id move, select and delete together (one level). */
+  groupId: string;
+  /** For `type: "shape"`; "" otherwise. */
+  shape: ShapeKind | "";
+  arrowStart: boolean;
+  arrowEnd: boolean;
+  dash: boolean;
+  /** Outline or line width in px; 0 = the v1 default (4 for lines, 3 for shape outlines). */
+  strokeWidth: number;
 }
 
 export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; elements: SlideElement[] }
@@ -53,6 +64,7 @@ export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
   x: 160, y: 120, w: 400, h: 120, z: 0,
   fill: "#e2e8f0", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "",
   rot: 0, opacity: 1, role: "", font: "",
+  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0,
 };
 
 /** What a new element gets from the toolbar: theme references, so a theme switch restyles it. */
@@ -60,6 +72,7 @@ const THEMED: Partial<Record<ElementType, Partial<SlideElement>>> = {
   text: { color: "theme:text" },
   rect: { fill: "theme:accent1" },
   ellipse: { fill: "theme:accent1" },
+  shape: { fill: "theme:accent1" },
   line: { stroke: "theme:text" },
 };
 
@@ -239,6 +252,50 @@ export function updateElements(doc: Y.Doc, slideId: string, ids: string[], patch
   });
 }
 
+/** Move several elements together as one step; ids that no longer exist are skipped. */
+export function moveElements(doc: Y.Doc, slideId: string, ids: string[], dx: number, dy: number): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  editDeck(doc, () => {
+    for (const id of ids) {
+      const e = els.get(id);
+      if (e) { e.set("x", num(e.get("x"), DEFAULTS.x) + dx); e.set("y", num(e.get("y"), DEFAULTS.y) + dy); }
+    }
+  });
+}
+
+/** Write boxes for several elements as one step (align, distribute, multi-resize); missing ids are skipped. */
+export function setElementRects(doc: Y.Doc, slideId: string, rects: Record<string, Rect>): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  editDeck(doc, () => {
+    for (const [id, r] of Object.entries(rects)) {
+      const e = els.get(id);
+      if (!e) continue;
+      for (const k of ["x", "y", "w", "h"] as const) if (e.get(k) !== r[k]) e.set(k, r[k]);
+    }
+  });
+}
+
+/** Group existing elements under a fresh id (leaving any old group). Needs two or more; returns the id. */
+export function groupElements(doc: Y.Doc, slideId: string, ids: string[]): string | null {
+  const els = elementsOf(doc, slideId);
+  const present = [...new Set(ids)].filter((id) => els?.has(id));
+  if (!els || present.length < 2) return null;
+  const gid = uid();
+  editDeck(doc, () => present.forEach((id) => els.get(id)!.set("groupId", gid)));
+  return gid;
+}
+
+/** Dissolve every group the given elements belong to. */
+export function ungroupElements(doc: Y.Doc, slideId: string, ids: string[]): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  const gids = new Set(ids.map((id) => str(els.get(id)?.get("groupId"), "")).filter(Boolean));
+  if (gids.size === 0) return;
+  editDeck(doc, () => els.forEach((e) => { if (gids.has(str(e.get("groupId"), ""))) e.set("groupId", ""); }));
+}
+
 export function setElementText(doc: Y.Doc, slideId: string, id: string, text: string): void {
   const t = elementsOf(doc, slideId)?.get(id)?.get("text") as Y.Text | undefined;
   if (t) setText(t, text);
@@ -313,6 +370,10 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
       opacity: Math.min(1, Math.max(0, num(e.get("opacity"), 1))),
       role: (["title", "subtitle", "body"].includes(e.get("role") as string) ? e.get("role") : "") as ElementRole,
       font: str(e.get("font"), ""),
+      groupId: str(e.get("groupId"), ""),
+      shape: isShapeKind(e.get("shape")) ? (e.get("shape") as ShapeKind) : "",
+      arrowStart: e.get("arrowStart") === true, arrowEnd: e.get("arrowEnd") === true, dash: e.get("dash") === true,
+      strokeWidth: Math.min(40, Math.max(0, num(e.get("strokeWidth"), 0))),
     });
   });
   elements.sort((a, b) => a.z - b.z || a.id.localeCompare(b.id));

@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements } from "./slide-clipboard";
+import { addElement, CASCADE_STEP, createDeckHistory, ensureDeck, groupElements, MAX_ELEMENTS, readSlide, slideIds } from "./slides";
+
+const deck = () => { const d = new Y.Doc(); ensureDeck(d); return { d, s: slideIds(d)[0] }; };
+
+describe("slide clipboard", () => {
+  it("uses its own MIME type", () => expect(CLIPBOARD_MIME).toBe("application/x-coedit-slides+json"));
+
+  it("round-trips grouped elements and text between decks", () => {
+    const a = deck();
+    const r1 = addElement(a.d, a.s, "rect", { x: 100, y: 100, w: 50, h: 60, fill: "#123456" })!;
+    const r2 = addElement(a.d, a.s, "shape", { x: 200, y: 100, shape: "star" })!;
+    addElement(a.d, a.s, "text", { x: 10, y: 10, text: "Hello" });
+    groupElements(a.d, a.s, [r1, r2]);
+    const src = readSlide(a.d, a.s)!.elements;
+    const { json, text } = serializeElements(src);
+    expect(text).toBe("Hello");
+    const payload = parseClipboard(json)!;
+    expect(payload.elements).toHaveLength(3);
+
+    const b = deck();
+    addElement(b.d, b.s, "rect"); // something already there: pasted elements go above it
+    const { ids, dropped } = pasteElements(b.d, b.s, payload);
+    expect(dropped).toBe(0); expect(ids).toHaveLength(3);
+    const pasted = readSlide(b.d, b.s)!.elements.filter((e) => ids.includes(e.id));
+    const orig = Object.fromEntries(src.map((e) => [e.type + e.text, e]));
+    const rect = pasted.find((e) => e.type === "rect")!;
+    expect(rect).toMatchObject({ fill: "#123456", w: 50, h: 60, x: 100 + CASCADE_STEP, y: 100 + CASCADE_STEP });
+    expect(pasted.find((e) => e.type === "text")!.text).toBe("Hello");
+    expect(pasted.find((e) => e.type === "shape")!.shape).toBe("star");
+    const gids = pasted.filter((e) => e.type !== "text").map((e) => e.groupId);
+    expect(gids[0]).not.toBe(""); expect(gids[0]).toBe(gids[1]);
+    expect(gids[0]).not.toBe(orig["rect"].groupId);
+    expect(pasted.find((e) => e.type === "text")!.groupId).toBe("");
+    const existing = readSlide(b.d, b.s)!.elements.find((e) => !ids.includes(e.id))!;
+    expect(Math.min(...pasted.map((e) => e.z))).toBeGreaterThan(existing.z);
+  });
+
+  it("pastes a one-member group label as ungrouped", () => {
+    const a = deck(); addElement(a.d, a.s, "rect", { groupId: "lonely" });
+    const b = deck();
+    const { ids } = pasteElements(b.d, b.s, parseClipboard(serializeElements(readSlide(a.d, a.s)!.elements).json)!);
+    expect(readSlide(b.d, b.s)!.elements.find((e) => e.id === ids[0])!.groupId).toBe("");
+  });
+
+  it("never throws on hostile or stale input", () => {
+    const bad = ["", "nope", "[]", "null", '{"version":2,"elements":[{"type":"rect"}]}', '{"version":1,"elements":"x"}', '{"version":1,"elements":[]}',
+      JSON.stringify({ version: 1, elements: Array.from({ length: 501 }, () => ({ type: "rect" })) })];
+    for (const raw of bad) expect(parseClipboard(raw)).toBeNull();
+    const huge = JSON.stringify({ version: 1, elements: [{ type: "rect", x: 1e999, y: "NaN", w: 1e12, h: -5, rot: "x", opacity: 7, strokeWidth: 1e9, shape: "blob", role: "evil", align: "evil", fontSize: 1e9 }, { type: "bogus" }, 5, null] });
+    const p = parseClipboard(huge)!;
+    expect(p.elements).toHaveLength(1);
+    for (const [k, v] of Object.entries(p.elements[0])) if (typeof v === "number") expect(Number.isFinite(v), k).toBe(true);
+    expect(p.elements[0].w!).toBeLessThanOrEqual(2560);
+    expect(p.elements[0].opacity).toBe(1);
+    expect(p.elements[0].strokeWidth).toBe(40);
+    expect(p.elements[0].shape).toBe("");
+  });
+
+  it("keeps markup in text as plain text", () => {
+    const raw = JSON.stringify({ version: 1, elements: [{ type: "text", text: "<script>alert(1)</script>" }] });
+    expect(parseClipboard(raw)!.elements[0].text).toBe("<script>alert(1)</script>");
+    expect(parseClipboard(JSON.stringify({ version: 1, elements: [{ type: "text", text: "x".repeat(30000) }] }))!.elements[0].text).toHaveLength(20000);
+  });
+
+  it("pastes what fits at the element limit as one undo step", () => {
+    const { d, s } = deck(); const h = createDeckHistory(d);
+    for (let i = 0; i < MAX_ELEMENTS - 1; i++) addElement(d, s, "rect", { x: i, y: i });
+    h.stopCapturing();
+    const payload = parseClipboard(JSON.stringify({ version: 1, elements: [{ type: "rect" }, { type: "rect" }, { type: "rect" }] }))!;
+    const r = pasteElements(d, s, payload);
+    expect(r.ids).toHaveLength(1); expect(r.dropped).toBe(2);
+    expect(readSlide(d, s)!.elements).toHaveLength(MAX_ELEMENTS);
+    h.undo();
+    expect(readSlide(d, s)!.elements).toHaveLength(MAX_ELEMENTS - 1);
+  });
+
+  it("keeps only colours the inspector could have produced, so a paste cannot plant a URL in the shared deck", () => {
+    const p = parseClipboard(JSON.stringify({ version: 1, elements: [
+      { type: "rect", fill: "url(https://tracker.example/x)", stroke: "#ABC", color: "theme:accent2", font: "Inter" },
+      { type: "text", fill: "theme:evil", stroke: "red", color: "#12345678", font: "x;background:url(//t)" },
+    ] }))!;
+    expect(p.elements[0]).toMatchObject({ fill: "", stroke: "#ABC", color: "theme:accent2", font: "Inter" });
+    expect(p.elements[1]).toMatchObject({ fill: "", stroke: "", font: "" });
+    expect(p.elements[1].color).toBe("#0f172a"); // an invalid text colour falls back to the default
+  });
+});

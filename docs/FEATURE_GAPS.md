@@ -29,7 +29,7 @@ A short, prioritised list, not full parity. Written 2026-11-29 against commit `0
 | 14 | **Open and save Office files and PDF** | .docx, .xlsx, .pptx | **Partial.** Imports `.md` and `.csv` (2 MB); exports `.md` from docs, `.csv` from sheets, PNG or SVG from the canvas. `.pptx` for slides (branch above); no .docx or .xlsx and no print layout | **L**: new libraries (note them in the README), fidelity testing, safe parsing of uploads | later |
 | 15 | **Images in documents** | Word pictures | **Missing** | **M**: upload, permissions, size limits, export | later |
 | 16 | **Charts** (Sheets) | Excel charts | **Missing** | **L**: chart editor, live data, export, a charting library | later |
-| 17 | **Slide decks with a present mode** | PowerPoint | **Partial** (branch `claude/project-thread-h8av02`, see `docs/superpowers/specs/2026-12-19-slides-editor-design.md`): live co-editing, text/shape/line elements, speaker notes, own-edit undo, present mode, .pptx export and import. No images, animations, tables or charts yet | **M** for images, then tables | later |
+| 17 | **Slide decks with a present mode** | PowerPoint | **Partial** (branch `claude/project-thread-h8av02`, see `docs/superpowers/specs/2026-12-19-slides-editor-design.md`): live co-editing, text/shape/line elements, speaker notes, own-edit undo, present mode, .pptx export and import. Slides v2 (`docs/superpowers/specs/2026-12-20-slides-v2-design.md`) has added themes, layouts and templates (phase 1) and multi-select, groups, copy/paste, align and snap, more shapes and arrows, and others' selections (phase 2). Still missing: rich text, tables, crop, transitions, animations, presenter view, comments, charts | **M** for images, then tables | later |
 
 ## Grouped
 

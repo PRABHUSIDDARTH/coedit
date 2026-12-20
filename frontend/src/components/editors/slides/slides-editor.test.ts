@@ -3,16 +3,17 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { addSlide, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { addElement, addSlide, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import { getTheme } from "@/lib/slide-themes";
 
-const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false }));
+const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false, upload: vi.fn(), peers: [] as unknown[], awareness: { setLocalStateField: vi.fn() } }));
 vi.mock("@/lib/collab/session", () => ({
-  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: undefined, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
+  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: { awareness: box.awareness }, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
 }));
-vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => [] }));
+vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => box.peers }));
 vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "Tester" } }) }));
-vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: vi.fn() }), downloadUrl: () => "" }));
+vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
 vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
 vi.mock("./fonts", () => ({ slideFontsClass: "" })); // next/font runs only in the Next build
@@ -167,6 +168,320 @@ describe("slides editor", () => {
     await click(button("Slide 2"));
     expect(document.querySelector('[data-testid="stage"]')!.textContent).not.toContain("Click to add");
     box.readOnly = false;
+  });
+
+  describe("selecting and arranging several elements", () => {
+    const SCALE = 800 / 1280; // the stage's width in jsdom, over the slide's
+    const sid = () => readDeck(box.doc)[0].id;
+    const stage = () => document.querySelector<HTMLElement>('[data-testid="stage"]')!;
+    const props = () => document.querySelector('aside[aria-label="Properties"]')!.textContent ?? "";
+    const hit = (id: string) => document.querySelector(`[data-element="${id}"]`)!;
+    const ptr = (el: Element, type: string, x: number, y: number, shiftKey = false, altKey = false) =>
+      act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x * SCALE, clientY: y * SCALE, shiftKey, altKey })); });
+    const clickEl = async (id: string, shift = false) => { await ptr(hit(id), "pointerdown", 0, 0, shift); await ptr(stage(), "pointerup", 0, 0, shift); };
+    const addTwo = async () => {
+      const a = addElement(box.doc, sid(), "rect", { x: 100, y: 100, w: 50, h: 50 })!;
+      const b = addElement(box.doc, sid(), "rect", { x: 300, y: 100, w: 50, h: 50 })!;
+      await act(async () => {}); return [a, b] as const;
+    };
+    const key = (k: string, mods: KeyboardEventInit = {}) => act(async () => { document.querySelector('[role="toolbar"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...mods })); });
+    const clip = (data: Record<string, string> = {}, files: File[] = []) => {
+      const store: Record<string, string> = { ...data };
+      return { store, dt: { setData: (k: string, v: string) => { store[k] = v; }, getData: (k: string) => store[k] ?? "", files } };
+    };
+    const fire = (type: "copy" | "cut" | "paste", dt: unknown) => act(async () => {
+      const ev = new Event(type, { bubbles: true, cancelable: true }); Object.assign(ev, { clipboardData: dt });
+      document.querySelector('[role="toolbar"]')!.dispatchEvent(ev);
+    });
+
+    it("shift-click adds to the selection", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); expect(props()).toContain("rect");
+      await clickEl(b, true); expect(props()).toContain("2 elements");
+    });
+
+    it("a marquee selects what it touches and a click on empty stage clears", async () => {
+      await addTwo();
+      await ptr(stage(), "pointerdown", 20, 20); await ptr(stage(), "pointermove", 500, 400); await ptr(stage(), "pointerup", 500, 400);
+      expect(props()).toContain("2 elements");
+      await ptr(stage(), "pointerdown", 900, 600); await ptr(stage(), "pointerup", 900, 600);
+      expect(props()).toContain("Slide background");
+    });
+
+    it("moves the selection together as one undo step", async () => {
+      const [a, b] = await addTwo();
+      await new Promise((r) => setTimeout(r, 450)); // past the undo manager's capture window, so adding the boxes is its own step
+      await clickEl(a); await clickEl(b, true);
+      await ptr(hit(a), "pointerdown", 0, 0); await ptr(stage(), "pointermove", 100, 20); await ptr(stage(), "pointerup", 100, 20);
+      expect(elements().map((e) => [e.x, e.y])).toEqual([[200, 120], [400, 120]]);
+      await click(button("Undo"));
+      expect(elements().map((e) => [e.x, e.y])).toEqual([[100, 100], [300, 100]]);
+    });
+
+    it("resizes the selection's bounding box, scaling each member", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true);
+      const se = document.querySelector('[data-handle="se"]')!; // bounds are x 100..350, y 100..150
+      await ptr(se, "pointerdown", 350, 150); await ptr(stage(), "pointermove", 600, 150); await ptr(stage(), "pointerup", 600, 150);
+      expect(elements().map((e) => [e.x, e.w])).toEqual([[100, 100], [500, 100]]);
+    });
+
+    it("groups, selects a group as one, and ungroups", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true);
+      await click(button("Group"));
+      expect(new Set(elements().map((e) => e.groupId)).size).toBe(1);
+      await ptr(stage(), "pointerdown", 900, 600); await ptr(stage(), "pointerup", 900, 600);
+      await clickEl(a); expect(props()).toContain("2 elements");
+      await click(button("Ungroup"));
+      expect(elements().map((e) => e.groupId)).toEqual(["", ""]);
+    });
+
+    it("deleting a grouped element deletes the group, and arrows nudge all", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true); await click(button("Group"));
+      await key("ArrowRight", { shiftKey: true });
+      expect(elements().map((e) => e.x)).toEqual([110, 310]);
+      await key("Delete");
+      expect(elements()).toHaveLength(0);
+    });
+
+    it("Ctrl+A selects everything and Escape clears", async () => {
+      await addTwo();
+      await key("a", { ctrlKey: true }); expect(props()).toContain("2 elements");
+      await key("Escape"); expect(props()).toContain("Slide background");
+    });
+
+    it("copy then paste adds an offset copy and leaves the original", async () => {
+      const [a] = await addTwo(); await clickEl(a);
+      const c = clip(); await fire("copy", c.dt);
+      expect(c.store[CLIPBOARD_MIME]).toContain('"version":1');
+      await fire("paste", c.dt);
+      expect(elements()).toHaveLength(3);
+      expect(elements().find((e) => e.x === 124 && e.y === 124)).toBeTruthy();
+      expect(elements().find((e) => e.id === a)!.x).toBe(100);
+    });
+
+    it("Ctrl+D duplicates; cut removes and paste restores", async () => {
+      const [a] = await addTwo(); await clickEl(a);
+      await key("d", { ctrlKey: true }); expect(elements()).toHaveLength(3);
+      const c = clip(); await fire("cut", c.dt); expect(elements()).toHaveLength(2);
+      await fire("paste", c.dt); expect(elements()).toHaveLength(3);
+    });
+
+    it("pastes nothing, and does not throw, for an oversized or foreign payload", async () => {
+      await addTwo();
+      const big = JSON.stringify({ version: 1, elements: Array.from({ length: 600 }, () => ({ type: "rect" })) });
+      await fire("paste", clip({ [CLIPBOARD_MIME]: big }).dt);
+      await fire("paste", clip({ "text/plain": "just words" }).dt);
+      expect(elements()).toHaveLength(2);
+    });
+
+    it("pasting an image uploads it once", async () => {
+      globalThis.createImageBitmap = (async () => ({ width: 10, height: 10, close() {} })) as never;
+      box.upload.mockReset(); box.upload.mockResolvedValue({ id: "blob1" });
+      await fire("paste", clip({}, [new File(["x"], "a.png", { type: "image/png" })]).dt);
+      expect(box.upload).toHaveBeenCalledTimes(1);
+      expect(elements().some((e) => e.type === "image" && e.blobId === "blob1")).toBe(true);
+    });
+
+    it("leaves a text box's own copy and paste alone while typing", async () => {
+      await click(button("Add text box"));
+      const c = clip(); const t = editor()!;
+      await act(async () => { const ev = new Event("paste", { bubbles: true, cancelable: true }); Object.assign(ev, { clipboardData: c.dt }); t.dispatchEvent(ev); });
+      expect(elements()).toHaveLength(1);
+    });
+
+    it("lets viewers select and copy but not paste, group or drag", async () => {
+      await act(async () => root.unmount());
+      box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+      const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+      await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true); expect(props()).toContain("2 elements");
+      expect(document.querySelector('button[aria-label="Group"]')).toBeNull();
+      const c = clip(); await fire("copy", c.dt); expect(c.store[CLIPBOARD_MIME]).toBeTruthy();
+      await fire("paste", c.dt); expect(elements()).toHaveLength(2);
+      await ptr(hit(a), "pointerdown", 0, 0); await ptr(stage(), "pointermove", 100, 0); await ptr(stage(), "pointerup", 100, 0);
+      expect(elements().map((e) => e.x)).toEqual([100, 300]);
+      box.readOnly = false;
+    });
+
+    it("survives a peer deleting a selected element mid-drag", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true);
+      await ptr(hit(a), "pointerdown", 0, 0); await ptr(stage(), "pointermove", 100, 0);
+      deleteElements(box.doc, sid(), [b]); await act(async () => {});
+      await ptr(stage(), "pointerup", 100, 0);
+      expect(elements().map((e) => e.x)).toEqual([200]);
+      expect(props()).toContain("rect");
+    });
+
+    describe("arranging", () => {
+      const openArrange = async () => { await act(async () => { button("Arrange").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }); };
+      const item = (text: string) => [...document.querySelectorAll('[role^="menuitem"]')].find((m) => m.textContent?.trim() === text)!;
+      const three = async () => {
+        const ids = [100, 300, 500].map((x, i) => addElement(box.doc, sid(), "rect", { x, y: 100 + i * 100, w: 50, h: 50 })!);
+        await act(async () => {}); await new Promise((r) => setTimeout(r, 450));
+        await key("a", { ctrlKey: true }); return ids;
+      };
+
+      it("aligns the selection left in one undo step", async () => {
+        await three();
+        await openArrange(); await click(item("Align left"));
+        expect(elements().map((e) => e.x)).toEqual([100, 100, 100]);
+        await click(button("Undo"));
+        expect(elements().map((e) => e.x)).toEqual([100, 300, 500]);
+      });
+
+      it("aligns to the slide when asked, and distributes evenly", async () => {
+        await three();
+        await openArrange(); await click(item("Slide"));
+        await openArrange(); await click(item("Align centre"));
+        expect(elements().map((e) => e.x)).toEqual([615, 615, 615]);
+        await openArrange(); await click(item("Selection"));
+        updateElements(box.doc, sid(), elements().map((e) => e.id), { x: 0 });
+        updateElements(box.doc, sid(), [elements()[1].id], { x: 40 }); updateElements(box.doc, sid(), [elements()[2].id], { x: 300 });
+        await act(async () => {});
+        await openArrange(); await click(item("Distribute horizontally"));
+        expect(elements().map((e) => e.x)).toEqual([0, 150, 300]);
+      });
+
+      it("disables Distribute with fewer than three selected, and the menu for viewers", async () => {
+        const [a, b] = await addTwo();
+        await clickEl(a); await clickEl(b, true);
+        await openArrange();
+        expect(item("Distribute horizontally").getAttribute("aria-disabled")).toBe("true");
+        await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+        await act(async () => root.unmount());
+        box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+        const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+        await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+        expect(button("Arrange").disabled).toBe(true);
+        box.readOnly = false;
+      });
+    });
+
+    describe("snapping", () => {
+      const guide = () => document.querySelector('[data-guide="x"]');
+      it("snaps an edge to a nearby element and shows a guide until release", async () => {
+        const [, b] = await addTwo(); // a spans x 100..150
+        await ptr(hit(b), "pointerdown", 0, 0); await ptr(stage(), "pointermove", -146, 0);
+        expect(guide()).not.toBeNull();
+        await ptr(stage(), "pointerup", -146, 0);
+        expect(elements().find((e) => e.id === b)!.x).toBe(150);
+        expect(guide()).toBeNull();
+      });
+      it("does not snap while Alt is held", async () => {
+        const [, b] = await addTwo();
+        await ptr(hit(b), "pointerdown", 0, 0); await ptr(stage(), "pointermove", -146, 0, false, true);
+        expect(guide()).toBeNull();
+        await ptr(stage(), "pointerup", -146, 0);
+        expect(elements().find((e) => e.id === b)!.x).toBe(154);
+      });
+    });
+  });
+
+  describe("shape and line tools", () => {
+    const open = (label: string) => act(async () => { button(label).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const item = (text: string) => [...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent?.trim() === text)!;
+    const toggle = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+
+    it("the Shape menu adds the chosen shape, selected", async () => {
+      await open("Add shape");
+      expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent)).toEqual(["Rounded rectangle", "Triangle", "Diamond", "Right arrow", "Chevron", "Star", "Speech bubble"]);
+      await click(item("Star"));
+      expect(elements()).toHaveLength(1);
+      expect(elements()[0]).toMatchObject({ type: "shape", shape: "star" });
+      expect(document.querySelector('aside[aria-label="Properties"]')!.textContent).toContain("shape");
+    });
+
+    it("the Line menu adds plain, arrow, double-arrow and dashed lines", async () => {
+      for (const name of ["Line", "Arrow", "Double arrow", "Dashed line"]) { await open("Add line"); await click(item(name)); }
+      expect(elements().map((e) => [e.type, e.arrowStart, e.arrowEnd, e.dash])).toEqual([
+        ["line", false, false, false], ["line", false, true, false], ["line", true, true, false], ["line", false, false, true],
+      ]);
+    });
+
+    it("toggles a line's end arrow, dash and start arrow from the inspector", async () => {
+      await open("Add line"); await click(item("Line"));
+      await click(toggle("End arrow")); expect(elements()[0].arrowEnd).toBe(true);
+      expect(toggle("End arrow").getAttribute("aria-pressed")).toBe("true");
+      await click(toggle("End arrow")); expect(elements()[0].arrowEnd).toBe(false);
+      await click(toggle("Start arrow")); expect(elements()[0].arrowStart).toBe(true);
+      await click(toggle("Dashed")); expect(elements()[0].dash).toBe(true);
+    });
+
+    it("writes the outline width, clamped, and ignores non-numbers", async () => {
+      await click(button("Add rectangle"));
+      const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Outline width"]')!;
+      await type(width(), "12"); expect(elements()[0].strokeWidth).toBe(12);
+      await type(width(), "-5"); expect(elements()[0].strokeWidth).toBe(0);
+      await type(width(), "99"); expect(elements()[0].strokeWidth).toBe(40);
+      await type(width(), "abc"); expect(elements()[0].strokeWidth).toBe(40);
+    });
+
+    it("disables the tools for viewers and keeps the rectangle, ellipse and text buttons", async () => {
+      expect(button("Add rectangle")).not.toBeNull(); expect(button("Add ellipse")).not.toBeNull(); expect(button("Add text box")).not.toBeNull();
+      expect(button("Add shape").disabled).toBe(false);
+      await act(async () => root.unmount());
+      box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+      const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+      await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+      expect(button("Add shape").disabled).toBe(true); expect(button("Add line").disabled).toBe(true);
+      box.readOnly = false;
+    });
+  });
+
+  describe("other people's selections", () => {
+    const sid = () => readDeck(box.doc)[0].id;
+    const peer = (ids: string[], slideId = sid()) => ({ id: "p1", name: "Pat", seat: 2, slideSel: { slideId, ids } });
+    afterEach(() => { box.peers = []; box.awareness.setLocalStateField.mockClear(); });
+
+    it("outlines what a peer selected on this slide in their name and seat colour", async () => {
+      const a = addElement(box.doc, sid(), "rect", { x: 10, y: 10 })!;
+      box.peers = [peer([a])];
+      await act(async () => {});
+      const mark = document.querySelector<HTMLElement>("[data-peer-selection]")!;
+      expect(mark).not.toBeNull();
+      expect(mark.textContent).toContain("Pat");
+      expect(mark.outerHTML).toContain("--seat-2");
+    });
+    it("draws nothing for another slide or an element that is gone", async () => {
+      const a = addElement(box.doc, sid(), "rect")!;
+      box.peers = [peer([a], "some-other-slide"), peer(["deleted"])];
+      await act(async () => {});
+      expect(document.querySelector("[data-peer-selection]")).toBeNull();
+    });
+    it("publishes the local selection and clears it", async () => {
+      const a = addElement(box.doc, sid(), "rect", { x: 100, y: 100, w: 50, h: 50 })!;
+      await act(async () => {});
+      await act(async () => { document.querySelector(`[data-element="${a}"]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+      expect(box.awareness.setLocalStateField).toHaveBeenLastCalledWith("slideSel", { slideId: sid(), ids: [a] });
+      await act(async () => { document.querySelector('[role="toolbar"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      expect(box.awareness.setLocalStateField).toHaveBeenLastCalledWith("slideSel", null);
+    });
+  });
+
+  it("turns the selection handles with a rotated element", async () => {
+    await click(button("Add rectangle"));
+    updateElements(box.doc, readDeck(box.doc)[0].id, [elements()[0].id], { rot: 30 });
+    await act(async () => {});
+    expect(document.querySelector<HTMLElement>("[data-handles]")!.style.transform).toContain("rotate(30deg)");
+  });
+
+  it("does not treat keys typed in menus and selects as shortcuts for the selected elements", async () => {
+    await click(button("Add text box")); await act(async () => { editor()!.blur(); }); await click(button("Add rectangle"));
+    await act(async () => { document.querySelector('[role="toolbar"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true })); });
+    const before = elements().map((e) => [e.x, e.y]);
+    const font = document.querySelector<HTMLSelectElement>('select[aria-label="Font"]')!;
+    await act(async () => { font.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    await act(async () => { button("Arrange").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const menu = document.querySelector('[role="menu"]')!;
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true })); });
+    expect(elements().map((e) => [e.x, e.y])).toEqual(before);
+    expect(elements()).toHaveLength(2);
   });
 });
 
