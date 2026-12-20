@@ -4,6 +4,7 @@ import { placeholders } from "./slide-layouts";
 import { DEFAULT_THEME } from "./slide-themes";
 import type { Rect } from "./slide-arrange";
 import { isShapeKind, type ShapeKind } from "./slide-shapes";
+import { cleanCrop, cleanTable, evenTable, NO_CROP, TABLE_LIMITS, type Crop, type TableData } from "./slide-table";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
 export const SLIDE_W = 1280;
@@ -11,7 +12,7 @@ export const SLIDE_H = 720;
 export const MAX_SLIDES = 200;
 export const MAX_ELEMENTS = 500;
 
-export type ElementType = "text" | "rect" | "ellipse" | "line" | "image" | "shape";
+export type ElementType = "text" | "rect" | "ellipse" | "line" | "image" | "shape" | "table";
 export type Align = "left" | "center" | "right";
 /** Placeholder role: drives the theme font and the "Click to add …" prompt when the box is empty. */
 export type ElementRole = "" | "title" | "subtitle" | "body";
@@ -49,6 +50,10 @@ export interface SlideElement {
   strokeWidth: number;
   /** Rich text (text boxes): a snapshot of the element's `rich` fragment, or null for a v1 box. When set, `text` is its plain text. */
   rich?: RichDoc | null;
+  /** Cells of a `table` element (a snapshot of its Y types); null for every other type. */
+  table?: TableData | null;
+  /** Fractions of an image hidden on each side; all 0 when uncropped. */
+  crop: Crop;
 }
 
 export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; elements: SlideElement[] }
@@ -67,7 +72,7 @@ export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
   x: 160, y: 120, w: 400, h: 120, z: 0,
   fill: "#e2e8f0", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "",
   rot: 0, opacity: 1, role: "", font: "",
-  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0,
+  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: NO_CROP,
 };
 
 /** What a new element gets from the toolbar: theme references, so a theme switch restyles it. */
@@ -159,9 +164,11 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
   editDeck(doc, () => {
     const els: [string, Y.Map<unknown>][] = [];
     const richs: [Y.Map<unknown>, RichDoc][] = [];
+    const tables: [Y.Map<unknown>, TableData][] = [];
     (src.get("elements") as Y.Map<Y.Map<unknown>>).forEach((el) => {
       const e = new Y.Map<unknown>();
-      el.forEach((v, k) => { if (!(v instanceof Y.Text) && !(v instanceof Y.XmlFragment)) e.set(k, v); });
+      el.forEach((v, k) => { if (!(v instanceof Y.AbstractType)) e.set(k, v); });
+      const tb = el.get("type") === "table" ? readTable(el) : null; if (tb) tables.push([e, tb]);
       const r = richOf(el); if (r) richs.push([e, r]);
       const t = new Y.Text();
       const text = (el.get("text") as Y.Text | undefined)?.toString() ?? "";
@@ -172,6 +179,7 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
     const m = newSlideMap(src.get("bg") as string, (src.get("notes") as Y.Text).toString(), els);
     slides(doc).set(copy, m);
     richs.forEach(([e, r]) => attachRich(e, r));
+    tables.forEach(([e, t]) => attachTable(e, t));
     order(doc).insert(order(doc).toArray().indexOf(id) + 1, [copy]);
   });
   return copy;
@@ -272,17 +280,18 @@ export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init:
     const base = { ...DEFAULTS, ...spot, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...themed, ...init, z };
     const e = new Y.Map<unknown>();
     e.set("type", type);
-    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type" && k !== "rich") e.set(k, v);
+    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP)) e.set(k, v);
     const t = new Y.Text();
     t.insert(0, type === "text" ? (init.rich ? plainOf(init.rich) : (init.text ?? TEXT_PLACEHOLDER)) : "");
     e.set("text", t);
     els.set(id, e);
     if (type === "text" && init.rich) attachRich(e, init.rich);
+    if (type === "table") attachTable(e, init.table ?? evenTable(3, 3));
   });
   return id;
 }
 
-export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text" | "rich">>;
+export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text" | "rich" | "table">>;
 
 export function updateElements(doc: Y.Doc, slideId: string, ids: string[], patch: ElementPatch): void {
   const els = elementsOf(doc, slideId);
@@ -415,6 +424,8 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
       align: (["left", "center", "right"].includes(e.get("align") as string) ? e.get("align") : "left") as Align,
       text: richOf(e) ? plainOf(richOf(e)!) : (e.get("text") as Y.Text | undefined)?.toString() ?? "",
       rich: richOf(e),
+      table: type === "table" ? readTable(e) : null,
+      crop: cleanCrop(e.get("crop")),
       blobId: str(e.get("blobId"), ""),
       rot: normaliseRotation(e.get("rot")),
       opacity: Math.min(1, Math.max(0, num(e.get("opacity"), 1))),
@@ -462,10 +473,12 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
     slides(doc).clear();
     for (const s of content.slides.slice(0, MAX_SLIDES)) {
       const richs: [Y.Map<unknown>, RichDoc][] = [];
+      const tables: [Y.Map<unknown>, TableData][] = [];
       const els: [string, Y.Map<unknown>][] = s.elements.slice(0, MAX_ELEMENTS).map((el, z) => {
         const e = new Y.Map<unknown>();
         const merged = { ...DEFAULTS, z, ...(el.type === "text" ? { fill: "" } : {}), ...el };
-        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id" && k !== "rich") e.set(k, v);
+        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP)) e.set(k, k === "crop" ? cleanCrop(v) : v);
+        if (el.type === "table") tables.push([e, cleanTable(el.table) ?? evenTable(3, 3)]);
         const rich = el.type === "text" ? sanitiseRich(el.rich) : null;
         if (rich) richs.push([e, rich]);
         const t = new Y.Text(); const plain = rich ? plainOf(rich) : el.text; if (plain) t.insert(0, plain);
@@ -475,6 +488,7 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
       const id = uid();
       slides(doc).set(id, newSlideMap(s.bg || "#ffffff", s.notes, els, s.layout ?? ""));
       richs.forEach(([e, r]) => attachRich(e, r));
+      tables.forEach(([e, t]) => attachTable(e, t));
       arr.push([id]);
     }
     if (arr.length === 0) addSlideRaw(doc);
@@ -485,4 +499,105 @@ function addSlideRaw(doc: Y.Doc): void {
   const id = uid();
   slides(doc).set(id, newSlideMap());
   order(doc).push([id]);
+}
+
+// ---- tables and crop ----
+
+/** Fresh Y types for a table, written after `e` is part of a document (never reuse types from another place). */
+function attachTable(e: Y.Map<unknown>, t: TableData): void {
+  e.set("rows", new Y.Array<Y.Array<Y.Text>>());
+  e.set("colW", new Y.Array<number>());
+  e.set("header", t.header);
+  const rows = e.get("rows") as Y.Array<Y.Array<Y.Text>>;
+  (e.get("colW") as Y.Array<number>).push(t.colW);
+  for (const cells of t.rows) {
+    const row = new Y.Array<Y.Text>();
+    rows.push([row]);
+    row.push(cells.map(() => new Y.Text()));
+    cells.forEach((c, i) => { if (c) row.get(i).insert(0, c); });
+  }
+}
+
+function readTable(e: Y.Map<unknown>): TableData | null {
+  const rows = e.get("rows"), colW = e.get("colW");
+  if (!(rows instanceof Y.Array) || !(colW instanceof Y.Array)) return null;
+  const cols = (colW.toArray() as unknown[]).length;
+  return cleanTable({
+    rows: rows.toArray().map((r) => (r instanceof Y.Array ? r.toArray().map((c) => (c instanceof Y.Text ? c.toString() : "")) : [])),
+    colW: colW.toArray(), header: e.get("header") === true,
+  }, cols > 0 ? cols : undefined);
+}
+
+/** The Y parts of a table element, or null for any other element. */
+function tableParts(doc: Y.Doc, slideId: string, id: string) {
+  const e = elementsOf(doc, slideId)?.get(id);
+  const rows = e?.get("rows"), colW = e?.get("colW");
+  if (!e || e.get("type") !== "table" || !(rows instanceof Y.Array) || !(colW instanceof Y.Array)) return null;
+  return { e, rows: rows as Y.Array<Y.Array<Y.Text>>, colW: colW as Y.Array<number> };
+}
+
+export function addTable(doc: Y.Doc, slideId: string, rows: number, cols: number): string | null {
+  const t = evenTable(rows, cols);
+  return addElement(doc, slideId, "table", { table: t, fill: "", fontSize: 24, w: 640, h: 40 * t.rows.length, x: 320, y: 160 });
+}
+
+export function setCellText(doc: Y.Doc, slideId: string, id: string, row: number, col: number, text: string): void {
+  const p = tableParts(doc, slideId, id);
+  const cell = p?.rows.get(row)?.get(col);
+  if (cell instanceof Y.Text) setText(cell, text.slice(0, TABLE_LIMITS.cell));
+}
+
+export function insertTableRow(doc: Y.Doc, slideId: string, id: string, at: number): void {
+  const p = tableParts(doc, slideId, id);
+  if (!p || p.rows.length >= TABLE_LIMITS.rows) return;
+  editDeck(doc, () => {
+    const row = new Y.Array<Y.Text>();
+    p.rows.insert(Math.min(Math.max(0, at), p.rows.length), [row]);
+    row.push(Array.from({ length: p.colW.length }, () => new Y.Text()));
+  });
+}
+
+export function removeTableRow(doc: Y.Doc, slideId: string, id: string, at: number): void {
+  const p = tableParts(doc, slideId, id);
+  if (!p || p.rows.length <= 1 || at < 0 || at >= p.rows.length) return;
+  editDeck(doc, () => p.rows.delete(at, 1));
+}
+
+export function insertTableCol(doc: Y.Doc, slideId: string, id: string, at: number): void {
+  const p = tableParts(doc, slideId, id);
+  if (!p || p.colW.length >= TABLE_LIMITS.cols) return;
+  const n = p.colW.length, i = Math.min(Math.max(0, at), n);
+  editDeck(doc, () => {
+    p.rows.forEach((row) => row.insert(Math.min(i, row.length), [new Y.Text()]));
+    p.colW.insert(i, [1 / n]); // widths are renormalised when read
+  });
+}
+
+export function removeTableCol(doc: Y.Doc, slideId: string, id: string, at: number): void {
+  const p = tableParts(doc, slideId, id);
+  if (!p || p.colW.length <= 1 || at < 0 || at >= p.colW.length) return;
+  editDeck(doc, () => {
+    p.rows.forEach((row) => { if (at < row.length) row.delete(at, 1); });
+    p.colW.delete(at, 1);
+  });
+}
+
+export function setTableHeader(doc: Y.Doc, slideId: string, id: string, on: boolean): void {
+  const p = tableParts(doc, slideId, id);
+  if (p && p.e.get("header") !== on) editDeck(doc, () => p.e.set("header", on));
+}
+
+export function setColWidths(doc: Y.Doc, slideId: string, id: string, colW: number[]): void {
+  const p = tableParts(doc, slideId, id);
+  if (!p || colW.length !== p.colW.length || !colW.every((w) => Number.isFinite(w) && w > 0)) return;
+  const sum = colW.reduce((a, b) => a + b, 0);
+  editDeck(doc, () => { p.colW.delete(0, p.colW.length); p.colW.push(colW.map((w) => w / sum)); });
+}
+
+/** Crop images (other elements are left alone); the values are clamped. */
+export function setCrop(doc: Y.Doc, slideId: string, ids: string[], crop: Crop): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  const c = cleanCrop(crop);
+  editDeck(doc, () => { for (const id of ids) { const e = els.get(id); if (e?.get("type") === "image") e.set("crop", c); } });
 }
