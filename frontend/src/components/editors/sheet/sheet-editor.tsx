@@ -9,6 +9,7 @@ import { COLUMN_TYPES, type ColumnType } from "@/api/sheetTypes";
 import type { FileEntry } from "@/api/workspaces";
 import { ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { usePeers } from "@/lib/collab/awareness";
@@ -18,11 +19,13 @@ import { downloadText, withExtension } from "@/lib/download";
 import { cellKey, columnName, COLS, parseKey, ROWS, SheetEngine } from "@/lib/formula";
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
-import { applyCells, bindSheet, createSheetHistory, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, editSheet, readCharts, readSize, setColumnWidth, setRowHeight, writeCell } from "@/lib/sheet";
+import { applyCells, bindSheet, createSheetHistory, applyStructure, DEFAULT_COL_WIDTH, editSheet, readCharts, readSize, readStructureInput, setColumnWidth, setRowHeight, writeCell } from "@/lib/sheet";
 import { fillRange, type FillDirection } from "@/lib/sheet-fill";
 import { copyPayload, parseSheetPayload, parseTsv, planPaste, SHEET_MIME, toTsv } from "@/lib/sheet-clipboard";
 import { inRange, rangeLabel, rangeOf, type Range } from "@/lib/sheet-range";
+import { useStructureNotices, publishStructureNote } from "@/lib/sheet-notices";
 import { shiftFormula } from "@/lib/sheet-refs";
+import { describeOp, planStructure, type StructureOp } from "@/lib/sheet-structure";
 import { cn } from "@/lib/utils";
 import { ChartPanel } from "./chart-panel";
 import { alignsRight, formatCell, STATUS_TONE } from "./format";
@@ -55,7 +58,7 @@ const Cell = memo(function Cell({ r, c, display, t, inBlock, active, cut, handle
   const shown = formatCell(display, t);
   const err = shown.startsWith("#");
   return (
-    <td role="gridcell" aria-selected={inBlock} data-cut={cut || undefined} onMouseDown={(e) => api.current?.down(r, c, e)} onMouseOver={() => api.current?.over(r, c)} onDoubleClick={() => api.current?.dbl(r, c)}
+    <td role="gridcell" data-r={r} data-c={c} aria-selected={inBlock} data-cut={cut || undefined} onMouseDown={(e) => api.current?.down(r, c, e)} onMouseOver={() => api.current?.over(r, c)} onDoubleClick={() => api.current?.dbl(r, c)}
       style={active ? { outline: `2px solid ${ownColor}`, outlineOffset: -2 } : cut ? { outline: `2px dashed ${ownColor}`, outlineOffset: -2 } : peer ? { outline: `2px solid ${seatColor(peer.seat)}`, outlineOffset: -2 } : undefined}
       className={cn("relative max-w-0 truncate border-b border-r border-border bg-panel px-2", inBlock && !active && "bg-azure/10", alignsRight(t, shown) && "text-right font-mono text-[13px]", err && "text-danger")}>
       {editValue !== null ? (
@@ -183,6 +186,56 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   for (const [k, v] of widthMap) if (/^[A-Z]$/.test(k)) sizeVars[`--col-${k}`] = `${readSize(v, "col")}px`;
 
   const dropCut = () => { pendingCut.current = null; setCutRange(null); };
+
+  // Insert and delete rows and columns: one undoable step, then tell the others.
+  const [menu, setMenu] = useState<{ rows: [number, number] | null; cols: [number, number] | null } | null>(null);
+  useStructureNotices(session.provider, (who, text) => toast.info(`${who} ${text}`));
+  const runStructure = (op: StructureOp) => {
+    if (readOnly) return;
+    if (edit) commit(); // what is being typed is written first, so it moves with the rest
+    dropCut();
+    const plan = planStructure(readStructureInput(session.doc), op);
+    if ("refused" in plan) { toast.error(plan.refused); return; }
+    applyStructure(session.doc, plan);
+    const n = Math.min(op.count, op.axis === "row" ? ROWS : COLS);
+    if (op.kind === "insert") {
+      if (op.axis === "row") { setAnchor({ row: op.at, col: 0 }); setHead({ row: Math.min(op.at + n - 1, ROWS - 1), col: COLS - 1 }); }
+      else { setAnchor({ row: 0, col: op.at }); setHead({ row: ROWS - 1, col: Math.min(op.at + n - 1, COLS - 1) }); }
+    } else {
+      moveTo(op.axis === "row" ? { row: Math.min(op.at, ROWS - 1), col: anchor.col } : { row: anchor.row, col: Math.min(op.at, COLS - 1) });
+    }
+    publishStructureNote(session.provider, `${me.display_name} ${describeOp({ ...op, count: n })}`);
+    const parts: string[] = [];
+    const gone = plan.charts.removed.length;
+    if (gone) parts.push(`${gone} ${gone === 1 ? "chart was" : "charts were"} removed because the data ${gone === 1 ? "it" : "they"} showed was deleted`);
+    if (plan.offGrid) parts.push(`${plan.offGrid} ${plan.offGrid === 1 ? "reference became" : "references became"} #REF!`);
+    if (parts.length) toast.warning(parts.join(". "));
+  };
+  /** Which rows and columns a right-click means: a block it lands in keeps the block, anything else moves the selection first. */
+  const onContextTarget = (e: React.MouseEvent) => {
+    const el = e.target as Element;
+    const td = el.closest<HTMLElement>("td[data-r]");
+    const rowTh = el.closest<HTMLElement>("th[data-row-header]");
+    const colTh = el.closest<HTMLElement>("th[data-col-header]");
+    if (readOnly || edit || !(td || rowTh || colTh)) { e.preventDefault(); setMenu(null); return; }
+    if (td) {
+      const r = Number(td.dataset.r), c = Number(td.dataset.c);
+      const rg: Range = inRange(range, r, c) ? range : { r0: r, r1: r, c0: c, c1: c };
+      if (rg !== range) moveTo({ row: r, col: c });
+      setMenu({ rows: [rg.r0, rg.r1], cols: [rg.c0, rg.c1] });
+    } else if (rowTh) {
+      const r = Number(rowTh.dataset.rowHeader);
+      const inside = isBlock && r >= range.r0 && r <= range.r1;
+      if (!inside) moveTo({ row: r, col: anchor.col });
+      setMenu({ rows: inside ? [range.r0, range.r1] : [r, r], cols: null });
+    } else if (colTh) {
+      const c = Number(colTh.dataset.colHeader);
+      const inside = isBlock && c >= range.c0 && c <= range.c1;
+      if (!inside) moveTo({ row: anchor.row, col: c });
+      setMenu({ rows: null, cols: inside ? [range.c0, range.c1] : [c, c] });
+    }
+  };
+  const noun = (n: number, one: string) => (n === 1 ? one : `${n} ${one}s`);
   const warn = (dropped: number, offGrid: number) => {
     const parts: string[] = [];
     if (dropped) parts.push(`${dropped} ${dropped === 1 ? "cell did not fit on the sheet and was" : "cells did not fit on the sheet and were"} left out`);
@@ -304,6 +357,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   useEffect(() => {
     api.current = {
       down: (r, c, e) => {
+        if (e.button !== 0) return; // a right-click is for the menu, not a selection
         if (edit && edit.pos.row === r && edit.pos.col === c) return;
         if (edit) commit();
         if (e.shiftKey) setHead({ row: r, col: c }); else moveTo({ row: r, col: c });
@@ -376,7 +430,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
       </div>
 
       <div className="flex min-h-0 flex-1">
-      <div ref={grid} tabIndex={0} onKeyDown={onGridKey} onCopy={(e) => copyOut(e, false)} onCut={(e) => copyOut(e, true)} onPaste={onPaste} role="grid" aria-label={`${file.name} spreadsheet`} aria-rowcount={ROWS + 1} aria-colcount={COLS}
+      <ContextMenu>
+      <ContextMenuTrigger asChild disabled={readOnly || edit !== null}>
+      <div ref={grid} tabIndex={0} onContextMenu={onContextTarget} onKeyDown={onGridKey} onCopy={(e) => copyOut(e, false)} onCut={(e) => copyOut(e, true)} onPaste={onPaste} role="grid" aria-label={`${file.name} spreadsheet`} aria-rowcount={ROWS + 1} aria-colcount={COLS}
         className="min-h-0 min-w-0 flex-1 select-none overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
         <table ref={tableEl} className="table-fixed border-separate border-spacing-0 text-sm" style={{ ...sizeVars, width: TABLE_WIDTH } as React.CSSProperties}>
           <colgroup>
@@ -389,7 +445,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
               {colIdx.map((c) => {
                 const t = typeOf(c); const Icon = ICONS[t];
                 return (
-                  <th key={c} role="columnheader" className="relative h-8 overflow-hidden border-b border-r border-border bg-raised px-2 text-left text-xs font-normal">
+                  <th key={c} role="columnheader" data-col-header={c} className="relative h-8 overflow-hidden border-b border-r border-border bg-raised px-2 text-left text-xs font-normal">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild disabled={readOnly}>
                         <button type="button" className="flex w-full items-center gap-1.5 text-left disabled:cursor-default" aria-label={`Column ${columnName(c)}, ${t}${readOnly ? "" : ". Change type"}`}>
@@ -414,7 +470,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
           <tbody>
             {rows.map((r) => (
               <tr key={r} role="row" aria-rowindex={r + 2} style={{ height: readSize(heightMap.get(String(r + 1)), "row") }}>
-                <th scope="row" className="sticky left-0 z-10 w-12 border-b border-r border-border bg-raised text-center font-mono text-[11px] font-normal text-ink-3">{r + 1}
+                <th scope="row" data-row-header={r} className="sticky left-0 z-10 w-12 border-b border-r border-border bg-raised text-center font-mono text-[11px] font-normal text-ink-3">{r + 1}
                   {!readOnly && <ResizeHandle kind="row" id={`row-${r + 1}`} label={`Resize row ${r + 1}`} value={readSize(heightMap.get(String(r + 1)), "row")} tabbable={r === anchor.row}
                     onPreview={(px) => previewRow(r, px)} onCommit={(px) => { if (px !== null) previewRow(r, px); setRowHeight(session.doc, r, px); }} />}
                 </th>
@@ -431,6 +487,33 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
           </tbody>
         </table>
       </div>
+      </ContextMenuTrigger>
+      {menu && (
+        <ContextMenuContent aria-label="Rows and columns">
+          {menu.rows && (() => {
+            const [a, b] = menu.rows; const n = b - a + 1;
+            return (
+              <>
+                <ContextMenuItem onSelect={() => runStructure({ axis: "row", kind: "insert", at: a, count: n })}>Insert {noun(n, "row")} above</ContextMenuItem>
+                <ContextMenuItem disabled={b >= ROWS - 1} onSelect={() => runStructure({ axis: "row", kind: "insert", at: b + 1, count: n })}>Insert {noun(n, "row")} below</ContextMenuItem>
+                <ContextMenuItem variant="destructive" onSelect={() => runStructure({ axis: "row", kind: "delete", at: a, count: n })}>Delete {noun(n, "row")}</ContextMenuItem>
+              </>
+            );
+          })()}
+          {menu.rows && menu.cols && <ContextMenuSeparator />}
+          {menu.cols && (() => {
+            const [a, b] = menu.cols; const n = b - a + 1;
+            return (
+              <>
+                <ContextMenuItem onSelect={() => runStructure({ axis: "col", kind: "insert", at: a, count: n })}>Insert {noun(n, "column")} left</ContextMenuItem>
+                <ContextMenuItem disabled={b >= COLS - 1} onSelect={() => runStructure({ axis: "col", kind: "insert", at: b + 1, count: n })}>Insert {noun(n, "column")} right</ContextMenuItem>
+                <ContextMenuItem variant="destructive" onSelect={() => runStructure({ axis: "col", kind: "delete", at: a, count: n })}>Delete {noun(n, "column")}</ContextMenuItem>
+              </>
+            );
+          })()}
+        </ContextMenuContent>
+      )}
+      </ContextMenu>
       {chartsOpen && <ChartPanel doc={session.doc} engine={engine} fileId={file.id} readOnly={readOnly} />}
       </div>
     </div>
