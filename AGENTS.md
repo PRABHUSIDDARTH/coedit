@@ -21,7 +21,9 @@ docker compose up --build         # everything: web :5173, api/sync/db on 127.0.
 make dev                          # db in docker; api/sync/web run locally with reload
 make test                         # backend pytest + sync tests + frontend vitest
 make lint                         # ruff check + ruff format --check + eslint + tsc --noEmit
+make e2e                         # Playwright against a throwaway `coedit_e2e` compose project (own ports, secrets, volume); never touches `coedit`
 make licences                     # fails on non-allowlisted prod JS licences or any @tiptap-pro/* package
+make audit                        # known-vulnerability scan of prod deps (needs network; run it before a release and when lockfiles change). Transitive fixes: frontend/pnpm-workspace.yaml `overrides`
 make migrate                      # alembic upgrade head
 make seed SEED_PASSWORD=...       # demo users/workspace/doc/sheet on the running stack (idempotent)
 ```
