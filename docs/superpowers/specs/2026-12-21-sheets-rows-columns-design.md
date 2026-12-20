@@ -1,6 +1,6 @@
 # Sheets: insert, delete and resize rows and columns (design)
 
-Status: draft for the owner. Feature-gap row 11 (the riskiest item in the beta order). The owner chose approach 3 below ("insert by rewrite, kept in one module so it can move to stable ids later").
+Status: draft; builder calls from the review are in the last section, two owner questions are open. Feature-gap row 11 (the riskiest item in the beta order). The owner chose approach 3 below ("insert by rewrite, kept in one module so it can move to stable ids later").
 
 ## Intent and why
 
@@ -64,7 +64,7 @@ A sheet is a fixed 26 x 100 grid: you cannot insert a row, delete a column, wide
 `applyStructure(doc, plan)` applies a plan in one `editSheet`. `createSheetHistory(cells, types, charts?, extra?)` also tracks `colWidths` and `rowHeights`.
 
 ### Grid size
-`ROWS` 100 -> 200 (a constant used by the scanner, clipboard, import and editor, so everything follows). The reference scanner already accepts row numbers up to 999. The builder measures render time at 200 rows in a real browser; if it is not smooth, the cap is lowered and virtualisation is queued as the follow-up (a ruling, not a stall).
+`ROWS` 100 -> 200. The constant is used by the scanner, clipboard, import and editor, but `parseRange` in `lib/chart.ts` has its own `r >= 100` bound (used by chart read/add/update and the slide-chart source reader) and several texts hard-code "100" (`chart-panel.tsx` "rows 1-100", `importFile.ts`, comments); all of them move to `ROWS`. The reference scanner already accepts row numbers up to 999. The builder measures render time at 200 rows in a real browser; if it is not smooth, the cap is lowered and virtualisation is queued as the follow-up (a ruling, not a stall).
 
 ### Editor
 - **Menu:** right-click on a cell opens a context menu acting on the current selection: Insert row above / below, Delete row(s), Insert column left / right, Delete column(s). Right-clicking inside a block keeps the block (this also fixes a known annoyance of the ranges work). Column headers' existing dropdown gets the three column items; row headers get a right-click menu with the row items. Items are disabled for viewers. Menu text names the count ("Insert 3 rows above").
@@ -88,3 +88,20 @@ A sheet is a fixed 26 x 100 grid: you cannot insert a row, delete a column, wide
 ## Left to the builder
 
 File and component names beyond those above, the exact visual of the resize handles and menu, toast wording, how the scanner is parameterised to share code across shift, move and structure (provided the existing `sheet-refs` tests stay green), and the rendering approach for sizes.
+
+## Builder calls added by the review (settled, not owner questions)
+
+- **The scanner needs a whole-range mapper.** `shiftFormula` moves each end of a range alone and returns early at zero offset. Structure changes need a mapper that sees a whole range (grow on insert inside it, shrink across a delete) and that is not short-circuited by a zero offset. The builder adds a second entry point on the same scanner (`rewriteReferences(raw, mapper)` with `mapper` given each single reference and each whole range) and keeps `shiftFormula`'s behaviour and tests unchanged.
+- **Range edge rules.** Insert at `at`: a range grows only when `start < at <= end`; an insert exactly at `end + 1` does not grow it (so `SUM(A1:A10)` does not grow when a row goes in below row 10). Reversed ranges (`B5:A1`) are normalised before mapping. A reference pushed beyond row 200 or column Z by an insert becomes `#REF!`. Whole-column/row ranges are removed to one `#REF!` only when their whole band is deleted. Sheet-qualified references (`Sheet1!A1`) are left alone (there is one sheet).
+- **Charts.** Only charts `readCharts` returns are rewritten; the 20-chart cap and dropped invalid entries stay as they are.
+- **History and re-render.** The two new maps are tracked by `createSheetHistory`, and the editor's store subscribes to them so widths and heights re-render.
+- **Sizes need a table-fixed layout.** The table becomes `table-fixed` with a `<colgroup>` driven by the stored widths (defaults 120 px), `min-w-[7.5rem]` and the fixed `minWidth` go; rows take heights from the stored map. A drag updates a CSS variable on the grid, not React state, and writes to the map on release.
+- **Right-click.** `Cell.onMouseDown` ignores buttons other than the primary; a right-click on a cell outside the block moves the selection there first, inside the block keeps it.
+- **Context menu.** There is no menu component in `components/ui`, but `radix-ui` (already a dependency) includes ContextMenu: add a thin `context-menu.tsx` wrapper, no new dependency. A keyboard path is Shift+F10 / the context-menu key opening the same menu; shortcuts Ctrl+Shift+= (insert) and Ctrl+- (delete) act on the selected rows by default, columns when Alt is held.
+- **Resize handles** are `role="separator"` with `aria-orientation`, `aria-valuenow`, focusable, and resize with arrow keys; they sit outside the column header's dropdown button so the button's pointer-down does not swallow them. Row headers become focusable for the menu. Viewers get no handles and no menu items.
+- **Insert position.** "Below" and "right" use the selection's last row or column plus one (`r1 + 1`, `c1 + 1`), "above" and "left" its first.
+- **Open edit.** An open cell edit is committed before a structural operation. After undo or redo the selection is left where it is.
+- **Pending cut** is cancelled explicitly by the operation (`dropCut()`), not only by the key observer.
+- **Doc growth.** The builder measures the update size of an insert at row 1 of a full sheet (5,200 keys) and records it; no cap is added now.
+- **Menu acts on the selection** (a column header's dropdown acts on that column when the selection does not include it, otherwise on the selection); the band selected after an insert is full width for rows (A-Z) and full height for columns.
+- The backend reads sheets only for search text (`backend/app/rag/extract.py`), has no row cap, and is unaffected.
