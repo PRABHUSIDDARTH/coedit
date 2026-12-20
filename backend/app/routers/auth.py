@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
+from app.db import SessionLocal
 from app.deps import CurrentUser, DbSession
 from app.models import DeviceSession, User
 from app.ratelimit import enforce, enforce_ip
@@ -207,5 +208,70 @@ async def verify_email(body: TokenIn, request: Request, db: DbSession) -> None:
         update(User)
         .where(User.id == row.user_id, User.email_verified_at.is_(None))
         .values(email_verified_at=func.now())
+    )
+    await db.commit()
+
+
+class ForgotIn(BaseModel):
+    email: EmailStr
+
+
+class ResetIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(min_length=8, max_length=256)
+
+
+async def _send_reset_mail(email: str) -> None:
+    """Runs after the answer has gone out, so a known and an unknown address cost the caller the
+    same time: the lookup, the token and the send are all here."""
+    async with SessionLocal() as db:
+        user = await db.scalar(select(User).where(User.email == email))
+        if user is None:
+            return
+        token = await email_tokens.issue(db, user.id, "reset")
+    await _send_quietly(
+        Mail(
+            to=user.email,
+            subject="Reset your password",
+            text=(
+                "Someone asked to reset the password for this account. Open this link within "
+                f"1 hour to choose a new one:\n\n{_link('/reset-password', token)}\n\n"
+                "If this was not you, ignore this message; your password has not changed."
+            ),
+        )
+    )
+
+
+@router.post("/password/forgot", status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(
+    body: ForgotIn, request: Request, background: BackgroundTasks
+) -> dict[str, str]:
+    """Always the same answer, whether or not the address has an account."""
+    await enforce(request, "forgot", body.email)
+    background.add_task(_send_reset_mail, body.email.lower())
+    return {}
+
+
+@router.post("/password/reset", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_password(body: ResetIn, request: Request, db: DbSession) -> None:
+    """Public: the mailed token is the credential. Ends every session of the account."""
+    await enforce_ip(request, "reset")
+    row = await email_tokens.consume(db, body.token, "reset")
+    if row is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This link is invalid or has expired")
+    await db.execute(
+        update(User)
+        .where(User.id == row.user_id)
+        .values(
+            password_hash=await hash_password(body.password),
+            session_version=User.session_version + 1,
+            # the link proved control of the address
+            email_verified_at=func.coalesce(User.email_verified_at, func.now()),
+        )
+    )
+    await db.execute(
+        update(DeviceSession)
+        .where(DeviceSession.user_id == row.user_id, DeviceSession.revoked_at.is_(None))
+        .values(revoked_at=func.now())
     )
     await db.commit()
