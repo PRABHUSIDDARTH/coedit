@@ -542,16 +542,34 @@ export function addTable(doc: Y.Doc, slideId: string, rows: number, cols: number
   return addElement(doc, slideId, "table", { table: t, fill: "", fontSize: 24, w: 640, h: 40 * t.rows.length });
 }
 
+/**
+ * Make every row exactly `colW.length` cells long. Concurrent row and column edits can leave a row short (its last cell is only a blank in the
+ * snapshot, and cannot be typed in) or long (a deleted column's cell would show under another column); every write repairs the rows it can see.
+ * Call inside the caller's `editDeck`.
+ */
+function healRows(p: { rows: Y.Array<Y.Array<Y.Text>>; colW: Y.Array<number> }): void {
+  const n = p.colW.length;
+  p.rows.forEach((row) => {
+    if (row.length > n) row.delete(n, row.length - n);
+    else if (row.length < n) row.push(Array.from({ length: n - row.length }, () => new Y.Text()));
+  });
+}
+
 export function setCellText(doc: Y.Doc, slideId: string, id: string, row: number, col: number, text: string): void {
   const p = tableParts(doc, slideId, id);
-  const cell = p?.rows.get(row)?.get(col);
-  if (cell instanceof Y.Text) setText(cell, text.slice(0, TABLE_LIMITS.cell));
+  if (!p) return;
+  editDeck(doc, () => {
+    healRows(p);
+    const cell = p.rows.get(row)?.get(col);
+    if (cell instanceof Y.Text) setText(cell, text.slice(0, TABLE_LIMITS.cell));
+  });
 }
 
 export function insertTableRow(doc: Y.Doc, slideId: string, id: string, at: number): void {
   const p = tableParts(doc, slideId, id);
   if (!p || p.rows.length >= TABLE_LIMITS.rows) return;
   editDeck(doc, () => {
+    healRows(p);
     const row = new Y.Array<Y.Text>();
     p.rows.insert(Math.min(Math.max(0, at), p.rows.length), [row]);
     row.push(Array.from({ length: p.colW.length }, () => new Y.Text()));
@@ -561,7 +579,7 @@ export function insertTableRow(doc: Y.Doc, slideId: string, id: string, at: numb
 export function removeTableRow(doc: Y.Doc, slideId: string, id: string, at: number): void {
   const p = tableParts(doc, slideId, id);
   if (!p || p.rows.length <= 1 || at < 0 || at >= p.rows.length) return;
-  editDeck(doc, () => p.rows.delete(at, 1));
+  editDeck(doc, () => { healRows(p); p.rows.delete(at, 1); });
 }
 
 export function insertTableCol(doc: Y.Doc, slideId: string, id: string, at: number): void {
@@ -569,6 +587,7 @@ export function insertTableCol(doc: Y.Doc, slideId: string, id: string, at: numb
   if (!p || p.colW.length >= TABLE_LIMITS.cols) return;
   const n = p.colW.length, i = Math.min(Math.max(0, at), n);
   editDeck(doc, () => {
+    healRows(p);
     p.rows.forEach((row) => row.insert(Math.min(i, row.length), [new Y.Text()]));
     p.colW.insert(i, [1 / n]); // widths are renormalised when read
   });
@@ -578,6 +597,7 @@ export function removeTableCol(doc: Y.Doc, slideId: string, id: string, at: numb
   const p = tableParts(doc, slideId, id);
   if (!p || p.colW.length <= 1 || at < 0 || at >= p.colW.length) return;
   editDeck(doc, () => {
+    healRows(p);
     p.rows.forEach((row) => { if (at < row.length) row.delete(at, 1); });
     p.colW.delete(at, 1);
   });

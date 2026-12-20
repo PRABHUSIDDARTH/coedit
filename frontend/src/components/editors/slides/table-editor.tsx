@@ -16,7 +16,7 @@ export function TableEditor({ table, theme, w, h, color, fontSize, style, editab
   const line = `1px solid ${theme.colors.muted}`;
   const cell: CSSProperties = { border: line, padding: 0, overflow: "hidden", verticalAlign: "top", boxSizing: "border-box" };
   return (
-    <table style={{ ...style, width: w, height: h, borderCollapse: "collapse", tableLayout: "fixed", color: resolveColor(color ?? "theme:text", theme), fontSize: fontSize ?? 24, lineHeight: 1.2, outline: "2px solid #3b82f6" }}>
+    <table data-table-editor style={{ ...style, width: w, height: h, borderCollapse: "collapse", tableLayout: "fixed", color: resolveColor(color ?? "theme:text", theme), fontSize: fontSize ?? 24, lineHeight: 1.2, outline: "2px solid #3b82f6" }}>
       <colgroup>{table.colW.map((f, i) => <col key={i} style={{ width: `${f * 100}%` }} />)}</colgroup>
       <tbody>
         {table.rows.map((cells, r) => (

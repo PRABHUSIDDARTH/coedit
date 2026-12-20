@@ -18,6 +18,9 @@ describe("cleanTable", () => {
     expect(cleanTable({ rows: [["a", "b"]], colW: [1, 3] })!.colW).toEqual([0.25, 0.75]);
     expect(cleanTable({ rows: [["a", "b"]], colW: [1] })!.colW).toEqual([0.5, 0.5]);
   });
+  it("uses even widths when the widths cannot be added up", () => {
+    expect(cleanTable({ rows: [["a", "b"]], colW: [1e308, 1e308] })!.colW).toEqual([0.5, 0.5]);
+  });
   it("keeps markup as plain text and reads the header flag", () => {
     const t = cleanTable({ rows: [["<img onerror=x>"]], header: true })!;
     expect(t.rows[0][0]).toBe("<img onerror=x>");

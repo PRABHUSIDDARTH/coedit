@@ -423,6 +423,30 @@ describe("tables", () => {
     expect(t.rows.every((r) => r.length === t.colW.length)).toBe(true);
     expect(t.colW).toHaveLength(3);
   });
+  it("repairs a row left short by a concurrent column insert, so its padded cell can be typed in", () => {
+    const a = mk(2, 2); const b = clone(a.d);
+    insertTableRow(a.d, a.sid, a.id, 2); insertTableCol(b, a.sid, a.id, 2);
+    sync(a.d, b); sync(a.d, b);
+    setCellText(a.d, a.sid, a.id, 2, 2, "kept");
+    expect(readSlide(a.d, a.sid)!.elements[0].table!.rows[2][2]).toBe("kept");
+    sync(a.d, b);
+    expect(readSlide(b, a.sid)!.elements[0].table!.rows[2][2]).toBe("kept");
+  });
+  it("trims a cell that a concurrent column delete left behind, so text does not sit under the wrong column", () => {
+    const a = mk(2, 2); const b = clone(a.d);
+    removeTableCol(b, a.sid, a.id, 0); insertTableRow(a.d, a.sid, a.id, 2);
+    sync(a.d, b); sync(a.d, b);
+    setCellText(a.d, a.sid, a.id, 2, 0, "x");
+    const t = readSlide(a.d, a.sid)!.elements[0].table!;
+    expect(t.rows.every((r) => r.length === 1)).toBe(true);
+    const raw = (((a.d.getMap("slides").get(a.sid) as Y.Map<unknown>).get("elements") as Y.Map<Y.Map<unknown>>).get(a.id)!.get("rows") as Y.Array<Y.Array<Y.Text>>);
+    expect(raw.toArray().every((r) => r.length === 1)).toBe(true);
+  });
+  it("huge column widths fall back to even widths", () => {
+    const { d, sid, id } = mk(1, 2);
+    setColWidths(d, sid, id, [1e308, 1e308]);
+    expect(readSlide(d, sid)!.elements[0].table!.colW).toEqual([0.5, 0.5]);
+  });
   it("duplicating the slide copies the table with its own types", () => {
     const { d, sid, id } = mk(2, 2);
     setCellText(d, sid, id, 0, 1, "x");

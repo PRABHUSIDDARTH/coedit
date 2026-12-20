@@ -15,8 +15,9 @@ export function cleanTable(raw: unknown, cols?: number): TableData | null {
   const n = Math.min(TABLE_LIMITS.cols, cols ?? Math.max(...rows.map((r) => r.length)));
   if (n < 1) return null;
   const square = rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? ""));
-  const w = Array.isArray(o.colW) && o.colW.length === n && o.colW.every((x) => fin(x) && x > 0) ? (o.colW as number[]) : null;
+  let w = Array.isArray(o.colW) && o.colW.length === n && o.colW.every((x) => fin(x) && x > 0) ? (o.colW as number[]) : null;
   const sum = w ? w.reduce((a, b) => a + b, 0) : 0;
+  if (!Number.isFinite(sum)) w = null; // widths too large to add up
   return { rows: square, colW: w ? w.map((x) => x / sum) : Array.from({ length: n }, () => 1 / n), header: o.header === true };
 }
 

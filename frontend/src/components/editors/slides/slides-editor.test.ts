@@ -615,6 +615,21 @@ describe("tables in the editor", () => {
     expect(table().table!.rows).toHaveLength(4);
     expect(document.activeElement).toBe(cells()[9]);
   });
+  it("clicking another cell keeps cell editing open", async () => {
+    await openTable();
+    await act(async () => { cells()[4].dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+    expect(cells()).toHaveLength(9);
+  });
+  it("clicking inside the text box being edited keeps it open", async () => {
+    await click(button("Add text box")); await settle();
+    await act(async () => { editor()!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+    expect(editor()).not.toBeNull();
+  });
+  it("clicking the empty stage still leaves cell editing", async () => {
+    await openTable();
+    await act(async () => { document.querySelector('[data-testid="stage"]')!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+    expect(cells()).toHaveLength(0);
+  });
   it("Escape leaves cell editing", async () => {
     await openTable();
     await key(cells()[0], "Escape");

@@ -492,8 +492,11 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </nav>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={(ev) => { if (!ev.shiftKey) selection.clear(); setEditing(null); }}>
-            <div ref={stageRef} className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => { setGesture(null); setMarquee(null); }}
+          <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={(ev) => {
+            if ((ev.target as Element).closest?.("[data-rich-editor], [data-table-editor]")) return; // a click inside the open editor is for the editor
+            if (!ev.shiftKey) selection.clear(); setEditing(null);
+          }}>
+            <div ref={stageRef} className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => { setGesture(null); setMarquee(null); setCropDrag(null); }}
               onPointerDown={(ev) => { if (editing) return; capture(ev.currentTarget as HTMLElement, ev.pointerId); const p = toSlide(ev); setMarquee({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, shift: ev.shiftKey }); }}>
               <SlideView slide={{ ...slide, elements: [] }} theme={theme} scale={scale} imageUrl={imageUrl}>
                 {slide.elements.map((raw) => {
