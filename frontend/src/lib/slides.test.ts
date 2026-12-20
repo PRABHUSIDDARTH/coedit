@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { animSteps, NO_TRANSITION } from "./slide-motion";
 import { expandGroups } from "./slide-arrange";
 import { plainOf, readRich, richFromText, writeRich, type RichDoc } from "./slide-rich";
-import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, richFragment, addTable, setCellText, insertTableRow, removeTableRow, insertTableCol, removeTableCol, setTableHeader, setColWidths, setCrop, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
+import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, richFragment, addTable, setTransition, setAnim, moveAnim, setCellText, insertTableRow, removeTableRow, insertTableCol, removeTableCol, setTableHeader, setColWidths, setCrop, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -472,5 +473,94 @@ describe("image crop", () => {
     setCrop(d, sid, [img, txt], { l: 0.2, t: 0, r: 0.1, b: 9 });
     expect(read(img).crop).toEqual({ l: 0.2, t: 0, r: 0.1, b: 0.95 });
     expect(read(txt).crop).toEqual({ l: 0, t: 0, r: 0, b: 0 });
+  });
+});
+
+describe("motion", () => {
+  const deckWith = (n: number) => {
+    const d = new Y.Doc(); ensureDeck(d); const sid = slideIds(d)[0];
+    const ids = Array.from({ length: n }, () => addElement(d, sid, "rect")!);
+    return { d, sid, ids };
+  };
+  const orders = (d: Y.Doc, sid: string) => Object.fromEntries(readSlide(d, sid)!.elements.map((e) => [e.id, e.anim?.order ?? null]));
+  it("a slide with no transition reads as none", () => {
+    const { d, sid } = deckWith(0);
+    expect(readSlide(d, sid)!.transition).toEqual(NO_TRANSITION);
+  });
+  it("sets a transition on several slides in one undo step, and none removes it", () => {
+    const d = new Y.Doc(); ensureDeck(d); const a = slideIds(d)[0]; const b = addSlide(d)!;
+    const h = createDeckHistory(d);
+    setTransition(d, [a, b], { kind: "fade", ms: 500 });
+    expect(readSlide(d, a)!.transition).toEqual({ kind: "fade", ms: 500 });
+    expect(readSlide(d, b)!.transition).toEqual({ kind: "fade", ms: 500 });
+    h.undo();
+    expect(readSlide(d, a)!.transition).toEqual(NO_TRANSITION);
+    expect(readSlide(d, b)!.transition).toEqual(NO_TRANSITION);
+    setTransition(d, [a], { kind: "zoom", ms: 300 }); setTransition(d, [a], { kind: "none", ms: 300 });
+    expect((d.getMap("slides").get(a) as Y.Map<unknown>).has("transition")).toBe(false);
+  });
+  it("reads a hostile stored transition as none", () => {
+    const { d, sid } = deckWith(0);
+    (d.getMap("slides").get(sid) as Y.Map<unknown>).set("transition", { kind: "spin", ms: 1e9 });
+    expect(readSlide(d, sid)!.transition).toEqual(NO_TRANSITION);
+  });
+  it("numbers animations in the order they are added, and renumbers when one is removed", () => {
+    const { d, sid, ids } = deckWith(3);
+    setAnim(d, sid, [ids[0]], "fade"); setAnim(d, sid, [ids[1]], "zoom"); setAnim(d, sid, [ids[2]], "fly-up");
+    expect(orders(d, sid)).toEqual({ [ids[0]]: 1, [ids[1]]: 2, [ids[2]]: 3 });
+    setAnim(d, sid, [ids[1]], null);
+    expect(orders(d, sid)).toEqual({ [ids[0]]: 1, [ids[1]]: null, [ids[2]]: 2 });
+  });
+  it("changing the kind keeps the place in the order", () => {
+    const { d, sid, ids } = deckWith(2);
+    setAnim(d, sid, ids, "fade"); setAnim(d, sid, [ids[0]], "zoom");
+    expect(readSlide(d, sid)!.elements.find((e) => e.id === ids[0])!.anim).toEqual({ kind: "zoom", order: 1 });
+  });
+  it("skips ids that no longer exist", () => {
+    const { d, sid, ids } = deckWith(1);
+    expect(() => setAnim(d, sid, ["gone", ids[0]], "fade")).not.toThrow();
+    expect(orders(d, sid)).toEqual({ [ids[0]]: 1 });
+  });
+  it("moves an animation earlier or later as one undo step", () => {
+    const { d, sid, ids } = deckWith(3);
+    setAnim(d, sid, ids, "fade");
+    const h = createDeckHistory(d);
+    moveAnim(d, sid, ids[0], 1);
+    expect(animSteps(readSlide(d, sid)!.elements)).toEqual([ids[1], ids[0], ids[2]]);
+    expect(Object.values(orders(d, sid)).sort()).toEqual([1, 2, 3]);
+    h.undo();
+    expect(animSteps(readSlide(d, sid)!.elements)).toEqual(ids);
+    moveAnim(d, sid, ids[0], -1); moveAnim(d, sid, ids[2], 1); moveAnim(d, sid, "gone", 1);
+    expect(animSteps(readSlide(d, sid)!.elements)).toEqual(ids);
+  });
+  it("two clients animating different elements at once still give a total order", () => {
+    const a = new Y.Doc(); ensureDeck(a); const sid = slideIds(a)[0];
+    const ids = [addElement(a, sid, "rect")!, addElement(a, sid, "rect")!];
+    const b = new Y.Doc(); sync(a, b);
+    setAnim(a, sid, [ids[0]], "fade"); setAnim(b, sid, [ids[1]], "zoom");
+    sync(a, b);
+    for (const doc of [a, b]) expect(animSteps(readSlide(doc, sid)!.elements).sort()).toEqual([...ids].sort());
+    expect(animSteps(readSlide(a, sid)!.elements)).toEqual(animSteps(readSlide(b, sid)!.elements));
+  });
+  it("duplicating a slide copies its transition and animations, not shares them", () => {
+    const { d, sid, ids } = deckWith(1);
+    setTransition(d, [sid], { kind: "slide", ms: 600 }); setAnim(d, sid, ids, "fly-left");
+    const copy = duplicateSlide(d, sid)!;
+    expect(readSlide(d, copy)!.transition).toEqual({ kind: "slide", ms: 600 });
+    expect(readSlide(d, copy)!.elements[0].anim).toEqual({ kind: "fly-left", order: 1 });
+    setTransition(d, [copy], { kind: "none", ms: 400 }); setAnim(d, copy, [readSlide(d, copy)!.elements[0].id], null);
+    expect(readSlide(d, sid)!.transition.kind).toBe("slide");
+    expect(readSlide(d, sid)!.elements[0].anim).not.toBeNull();
+  });
+  it("loadDeck keeps a clean transition and animation and drops hostile ones", () => {
+    const d = new Y.Doc(); ensureDeck(d);
+    loadDeck(d, { slides: [
+      { bg: "#fff", notes: "", transition: { kind: "fade", ms: 250 }, elements: [{ type: "rect", anim: { kind: "zoom", order: 2 } }, { type: "rect", anim: { kind: "spin", order: 1 } as never }] },
+      { bg: "#fff", notes: "", transition: { kind: "spin", ms: 1 } as never, elements: [] },
+    ] });
+    const [s1, s2] = slideIds(d).map((id) => readSlide(d, id)!);
+    expect(s1.transition).toEqual({ kind: "fade", ms: 250 });
+    expect(s1.elements.map((e) => e.anim)).toEqual([{ kind: "zoom", order: 2 }, null]);
+    expect(s2.transition).toEqual(NO_TRANSITION);
   });
 });

@@ -9,11 +9,11 @@ import { flattenRich, plainOf, sanitiseRich, type RichDoc, type RichNode } from 
 import { DEFAULTS, type SlideSnapshot } from "./slides";
 
 const el = (o: Partial<SlideSnapshot["elements"][number]> & { id: string; type: SlideSnapshot["elements"][number]["type"] }) =>
-  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: { l: 0, t: 0, r: 0, b: 0 }, ...o });
+  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: { l: 0, t: 0, r: 0, b: 0 }, anim: null, ...o });
 
 const deck: SlideSnapshot[] = [
-  { id: "a", bg: "#ffeedd", notes: "Say hello", layout: "blank", elements: [el({ id: "1", type: "text", text: "Title\nSecond line", fontSize: 40, bold: true, align: "center", color: "#ff0000", x: 100, y: 50, w: 800, h: 100 }), el({ id: "2", type: "rect", fill: "#00ff00", x: 640, y: 360, w: 320, h: 180 })] },
-  { id: "b", bg: "#ffffff", notes: "", layout: "blank", elements: [el({ id: "3", type: "ellipse", fill: "#0000ff" }), el({ id: "4", type: "line", stroke: "#111111", h: 0, w: 300 })] },
+  { id: "a", bg: "#ffeedd", notes: "Say hello", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [el({ id: "1", type: "text", text: "Title\nSecond line", fontSize: 40, bold: true, align: "center", color: "#ff0000", x: 100, y: 50, w: 800, h: 100 }), el({ id: "2", type: "rect", fill: "#00ff00", x: 640, y: 360, w: 320, h: 180 })] },
+  { id: "b", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [el({ id: "3", type: "ellipse", fill: "#0000ff" }), el({ id: "4", type: "line", stroke: "#111111", h: 0, w: 300 })] },
 ];
 
 describe("pptx round trip", () => {
@@ -42,7 +42,7 @@ describe("pptx round trip", () => {
 
   it("writes theme references as the theme's literal colours and fonts", async () => {
     const sunrise = getTheme("sunrise");
-    const themed: SlideSnapshot[] = [{ id: "t", bg: "theme:bg", notes: "", layout: "blank", elements: [
+    const themed: SlideSnapshot[] = [{ id: "t", bg: "theme:bg", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [
       el({ id: "r", type: "rect", fill: "theme:accent2", x: 100, y: 100, w: 200, h: 100 }),
       el({ id: "x", type: "text", text: "Hello", color: "theme:text", font: "theme:title", x: 100, y: 300, w: 600, h: 100 }),
     ] }];
@@ -56,32 +56,32 @@ describe("pptx round trip", () => {
   });
 
   it("round-trips rotation", async () => {
-    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "blank", elements: [el({ id: "r", type: "rect", fill: "#00ff00", rot: 30 })] }], "Deck");
+    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [el({ id: "r", type: "rect", fill: "#00ff00", rot: 30 })] }], "Deck");
     const { content } = await parsePptx(new File([blob], "d.pptx"));
     expect(Math.abs(content.slides[0].elements[0].rot! - 30)).toBeLessThan(0.5);
   });
 
   it("writes opacity as fill alpha", async () => {
-    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "blank", elements: [el({ id: "r", type: "rect", fill: "#00ff00", opacity: 0.4 })] }], "Deck");
+    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [el({ id: "r", type: "rect", fill: "#00ff00", opacity: 0.4 })] }], "Deck");
     const xml = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
     expect(xml).toContain('<a:alpha val="40000"/>');
   });
 
   it("skips empty placeholders", async () => {
-    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "title", elements: [el({ id: "p", type: "text", text: "", role: "title" })] }], "Deck");
+    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "title", transition: { kind: "none" as const, ms: 400 }, elements: [el({ id: "p", type: "text", text: "", role: "title" })] }], "Deck");
     const { content } = await parsePptx(new File([blob], "d.pptx"));
     expect(content.slides[0].elements).toEqual([]);
   });
 
   it("exports a deck whose colours or font name an inherited property", async () => {
-    const odd: SlideSnapshot[] = [{ id: "s", bg: "theme:__proto__", notes: "", layout: "blank", elements: [
+    const odd: SlideSnapshot[] = [{ id: "s", bg: "theme:__proto__", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [
       el({ id: "r", type: "rect", fill: "theme:constructor" }), el({ id: "t", type: "text", text: "x", font: "constructor" }),
     ] }];
     await expect(exportPptx(odd, "Deck")).resolves.toBeInstanceOf(Blob);
   });
 
   describe("phase 2: shapes, arrows, dashes and widths", () => {
-    const one = (elements: SlideSnapshot["elements"]): SlideSnapshot[] => [{ id: "s", bg: "#ffffff", notes: "", layout: "blank", elements }];
+    const one = (elements: SlideSnapshot["elements"]): SlideSnapshot[] => [{ id: "s", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements }];
     const roundTrip = async (elements: SlideSnapshot["elements"]) => parsePptx(new File([await exportPptx(one(elements), "Deck")], "d.pptx"));
     const near = (a: number | undefined, b: number, tol = 1) => expect(Math.abs((a ?? NaN) - b)).toBeLessThanOrEqual(tol);
 
@@ -139,7 +139,7 @@ describe("rich text export", () => {
   const rich = (...content: RichNode[]) => ({ type: "doc", content }) as RichDoc;
   const xmlOf = async (r: RichDoc | null, o: Partial<SlideSnapshot["elements"][number]> = {}) => {
     const e = { ...DEFAULTS, id: "1", type: "text" as const, text: "", rich: r, ...o };
-    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [e] }], "Deck");
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [e] }], "Deck");
     const zip = await JSZip.loadAsync(blob);
     return { slide: await zip.file("ppt/slides/slide1.xml")!.async("string"), rels: await zip.file("ppt/slides/_rels/slide1.xml.rels")!.async("string") };
   };
@@ -173,7 +173,7 @@ describe("rich text export", () => {
     expect(bad.rels).not.toContain("javascript:");
   });
   it("resolves a palette colour through the deck theme", async () => {
-    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [{ ...DEFAULTS, id: "1", type: "text", text: "", rich: rich(p("x", [{ type: "textStyle", attrs: { color: "theme:accent2" } }])) }] }], "Deck", undefined, "sunrise");
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [{ ...DEFAULTS, id: "1", type: "text", text: "", rich: rich(p("x", [{ type: "textStyle", attrs: { color: "theme:accent2" } }])) }] }], "Deck", undefined, "sunrise");
     const xml = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
     expect(xml).toContain(`<a:srgbClr val="${getTheme("sunrise").colors.accent2.replace("#", "").toUpperCase()}"/>`);
   });
@@ -184,7 +184,7 @@ describe("rich text export", () => {
   });
   it("a v1 box exports exactly as before", async () => {
     const e = { ...DEFAULTS, id: "1", type: "text" as const, text: "Hello\nWorld", bold: true, align: "center" as const, fontSize: 40, x: 100, y: 50, w: 800, h: 100 };
-    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [e] }], "Deck");
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [e] }], "Deck");
     expect(await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string")).toBe(v1Slide);
   });
 });
@@ -194,7 +194,7 @@ describe("final review fixes", () => {
   const doc = (...c: RichNode[]) => ({ type: "doc", content: [{ type: "paragraph", content: c }] }) as RichDoc;
   const trip = async (r: RichDoc) => {
     const e = { ...DEFAULTS, id: "1", type: "text" as const, text: "", rich: r };
-    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [e] }], "Deck");
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [e] }], "Deck");
     return { blob, ...(await parsePptx(new File([blob], "d.pptx"))) };
   };
   it("exports a three-digit hex colour as the colour it names, not black", async () => {
@@ -214,7 +214,7 @@ describe("rich text import", () => {
   const p = (text: string, marks?: RichNode["marks"], attrs?: Record<string, unknown>): RichNode =>
     ({ type: "paragraph", ...(attrs ? { attrs } : {}), content: text ? [{ type: "text", text, ...(marks ? { marks } : {}) }] : [] });
   const rich = (...content: RichNode[]) => ({ type: "doc", content }) as RichDoc;
-  const deckOf = (r: RichDoc | null, text = "x"): SlideSnapshot[] => [{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [{ ...DEFAULTS, id: "1", type: "text", text, rich: r, w: 800, h: 300 }] }];
+  const deckOf = (r: RichDoc | null, text = "x"): SlideSnapshot[] => [{ id: "a", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [{ ...DEFAULTS, id: "1", type: "text", text, rich: r, w: 800, h: 300 }] }];
   /** Export, let `edit` rewrite slide1.xml, then import. */
   const roundTrip = async (decks: SlideSnapshot[], edit?: (xml: string) => string) => {
     const zip = await JSZip.loadAsync(await exportPptx(decks, "Deck"));
@@ -267,7 +267,7 @@ describe("tables and crop in .pptx", () => {
   const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
   const tableEl = (table: { rows: string[][]; colW: number[]; header: boolean }, o: Partial<SlideSnapshot["elements"][number]> = {}) =>
     el({ id: "t", type: "table", table, x: 100, y: 100, w: 800, h: 240, fontSize: 24, ...o });
-  const one = (e: SlideSnapshot["elements"][number][]) => [{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: e }];
+  const one = (e: SlideSnapshot["elements"][number][]) => [{ id: "a", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: e }];
   const slideXml = async (blob: Blob) => (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
   const T = { rows: [["Name", "Qty"], ["Apples", "3"], ["Pears", "5"]], colW: [0.75, 0.25], header: true };
   const roundTrip = async (e: SlideSnapshot["elements"][number], edit?: (xml: string) => string) => {
