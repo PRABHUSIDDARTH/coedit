@@ -34,3 +34,15 @@ describe("ChartView under react-dom/server", () => {
     expect(out).toContain("#"); // palette colours are hex
   });
 });
+
+describe("category labels", () => {
+  it("shows every short label that fits, and thins out only when they would collide", () => {
+    const names = ["North", "South", "East", "West", "Total"];
+    const few = html(spec("bar", { data: { categories: names, series: [{ name: "Q1", values: [1, 2, 3, 4, 5] }] } }), 288, 180);
+    for (const n of names) expect(few).toContain(`>${n}<`);
+    const many = Array.from({ length: 50 }, (_, i) => `Category ${i}`);
+    const out = html(spec("bar", { data: { categories: many, series: [{ name: "s", values: many.map(() => 1) }] } }), 288, 180);
+    expect((out.match(/>Category \d+</g) ?? []).length).toBeLessThan(10);
+  });
+});
+

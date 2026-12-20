@@ -75,7 +75,8 @@ export function ChartView({ spec, width, height, colors }: ChartViewProps) {
   const iw = Math.max(10, w - left - right), ih = Math.max(10, h - top - bottom);
   const y = scaleLinear<number>({ domain: [lo, hi === lo ? lo + 1 : hi], range: [ih, 0], nice: true });
   const x = scaleBand<string>({ domain: categories.map((_, i) => String(i)), range: [0, iw], padding: 0.2 });
-  const step = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / (fs * 5)))));
+  const widest = Math.min(12, Math.max(1, ...categories.map((c) => c.length))) * fs * 0.6 + 8; // px a label needs, with a gap
+  const step = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / widest))));
   const xAt = (i: number) => (x(String(i)) ?? 0) + x.bandwidth() / 2;
   const grouped = spec.kind === "bar" && !spec.stacked;
   const slot = grouped ? x.bandwidth() / series.length : x.bandwidth();

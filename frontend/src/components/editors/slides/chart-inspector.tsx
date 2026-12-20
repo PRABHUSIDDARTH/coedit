@@ -49,13 +49,13 @@ export function ChartInspector({ chart, source, sheetName, canWrite, onPatch, on
   return (
     <div className="space-y-2 text-sm" data-chart-inspector>
       <label className="block">
-        <span className="text-xs text-muted">Type</span>
+        <span className="text-xs text-ink-3">Type</span>
         <select aria-label="Chart kind" value={chart.kind} disabled={off} onChange={(e) => onPatch({ kind: e.target.value as ChartKind })} className={`mt-1 ${field}`}>
           {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
         </select>
       </label>
       <label className="block">
-        <span className="text-xs text-muted">Title</span>
+        <span className="text-xs text-ink-3">Title</span>
         <input aria-label="Chart title" value={chart.title} maxLength={CHART_LIMITS.title} disabled={off} onChange={(e) => onPatch({ title: e.target.value })} className={`mt-1 ${field}`} />
       </label>
       <div className="flex gap-4">
@@ -64,7 +64,7 @@ export function ChartInspector({ chart, source, sheetName, canWrite, onPatch, on
       </div>
 
       {source && (
-        <div className="rounded border border-border p-2 text-xs text-muted">
+        <div className="rounded border border-border p-2 text-xs text-ink-3">
           <p>{`Data copied from ${sheetName ?? "a sheet"} ${source.range}${when ? ` · ${when}` : ""}`}</p>
           {onUpdate && canWrite && (
             <Button type="button" size="sm" variant="outline" className="mt-1" aria-label="Update from sheet" disabled={updating} onClick={onUpdate}>
@@ -83,7 +83,7 @@ export function ChartInspector({ chart, source, sheetName, canWrite, onPatch, on
                 <th key={j} className="p-1 align-top">
                   <input aria-label={`Series ${j + 1} name`} value={s.name} maxLength={CHART_LIMITS.name} disabled={off} className={`${field} w-20 min-w-0 px-1`}
                     onChange={(e) => setSeries(j, (x) => ({ ...x, name: e.target.value }))} />
-                  <button type="button" aria-label={`Remove series ${j + 1}`} disabled={off || series.length <= 1} className="block text-muted disabled:opacity-40"
+                  <button type="button" aria-label={`Remove series ${j + 1}`} disabled={off || series.length <= 1} className="block text-ink-3 disabled:opacity-40"
                     onClick={() => onData({ categories, series: series.filter((_, k) => k !== j) })}>Remove</button>
                 </th>
               ))}
@@ -95,7 +95,7 @@ export function ChartInspector({ chart, source, sheetName, canWrite, onPatch, on
                 <td className="p-1">
                   <input aria-label={`Category ${i + 1}`} value={c} maxLength={CHART_LIMITS.name} disabled={off} className={`${field} w-20 min-w-0 px-1`}
                     onChange={(e) => onData({ categories: categories.map((x, k) => (k === i ? e.target.value : x)), series })} />
-                  <button type="button" aria-label={`Remove category ${i + 1}`} disabled={off || categories.length <= 1} className="block text-muted disabled:opacity-40"
+                  <button type="button" aria-label={`Remove category ${i + 1}`} disabled={off || categories.length <= 1} className="block text-ink-3 disabled:opacity-40"
                     onClick={() => onData({ categories: categories.filter((_, k) => k !== i), series: series.map((s) => ({ ...s, values: s.values.filter((_, k) => k !== i) })) })}>Remove</button>
                 </td>
                 {series.map((s, j) => (
