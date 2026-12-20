@@ -5,11 +5,11 @@ import { exportPptx, parsePptx } from "./pptx";
 import type { SlideSnapshot } from "./slides";
 
 const el = (o: Partial<SlideSnapshot["elements"][number]> & { id: string; type: SlideSnapshot["elements"][number]["type"] }) =>
-  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", ...o });
+  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", ...o });
 
 const deck: SlideSnapshot[] = [
-  { id: "a", bg: "#ffeedd", notes: "Say hello", elements: [el({ id: "1", type: "text", text: "Title\nSecond line", fontSize: 40, bold: true, align: "center", color: "#ff0000", x: 100, y: 50, w: 800, h: 100 }), el({ id: "2", type: "rect", fill: "#00ff00", x: 640, y: 360, w: 320, h: 180 })] },
-  { id: "b", bg: "#ffffff", notes: "", elements: [el({ id: "3", type: "ellipse", fill: "#0000ff" }), el({ id: "4", type: "line", stroke: "#111111", h: 0, w: 300 })] },
+  { id: "a", bg: "#ffeedd", notes: "Say hello", layout: "blank", elements: [el({ id: "1", type: "text", text: "Title\nSecond line", fontSize: 40, bold: true, align: "center", color: "#ff0000", x: 100, y: 50, w: 800, h: 100 }), el({ id: "2", type: "rect", fill: "#00ff00", x: 640, y: 360, w: 320, h: 180 })] },
+  { id: "b", bg: "#ffffff", notes: "", layout: "blank", elements: [el({ id: "3", type: "ellipse", fill: "#0000ff" }), el({ id: "4", type: "line", stroke: "#111111", h: 0, w: 300 })] },
 ];
 
 describe("pptx round trip", () => {
