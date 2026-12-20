@@ -17,7 +17,7 @@ function preview(t: SlideTemplate): { slide: SlideSnapshot; themeId: string } {
   const content = t.content();
   const first = content?.slides[0];
   const elements = (first?.elements ?? []).map((e, i) => ({ ...DEFAULTS, text: "", id: `p${i}`, z: i, ...e }));
-  return { slide: { id: t.id, bg: first?.bg ?? "theme:bg", notes: "", layout: first?.layout ?? "blank", elements }, themeId: content?.theme ?? "classic" };
+  return { slide: { id: t.id, bg: first?.bg ?? "theme:bg", notes: "", layout: first?.layout ?? "blank", transition: { kind: "none", ms: 400 }, elements }, themeId: content?.theme ?? "classic" };
 }
 
 /** "New slides": a name and a starter deck. Loaded with next/dynamic, so the theme fonts load only when it opens. */

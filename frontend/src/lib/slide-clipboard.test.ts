@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements } from "./slide-clipboard";
+import { animSteps } from "./slide-motion";
 import { plainOf } from "./slide-rich";
-import { addElement, addTable, setCellText, CASCADE_STEP, createDeckHistory, ensureDeck, groupElements, MAX_ELEMENTS, readSlide, slideIds } from "./slides";
+import { addElement, setAnim, addTable, setCellText, CASCADE_STEP, createDeckHistory, ensureDeck, groupElements, MAX_ELEMENTS, readSlide, slideIds } from "./slides";
 
 const deck = () => { const d = new Y.Doc(); ensureDeck(d); return { d, s: slideIds(d)[0] }; };
 
@@ -147,5 +148,23 @@ describe("tables and crops on the clipboard", () => {
     expect(p.elements[1].crop).toEqual({ l: 0.2, t: 0, r: 0.1, b: 0 });
     const a = deck(); pasteElements(a.d, a.s, p);
     expect(readSlide(a.d, a.s)!.elements[1].crop.l).toBe(0.2);
+  });
+
+  it("keeps an animation on a pasted element and numbers it after the slide's own", () => {
+    const a = deck();
+    const x = addElement(a.d, a.s, "rect")!; const y = addElement(a.d, a.s, "rect")!;
+    setAnim(a.d, a.s, [y], "zoom"); setAnim(a.d, a.s, [x], "fade"); // y is order 1, x is order 2
+    const { json } = serializeElements(readSlide(a.d, a.s)!.elements);
+    const b = deck();
+    const mine = addElement(b.d, b.s, "rect")!; setAnim(b.d, b.s, [mine], "appear");
+    pasteElements(b.d, b.s, parseClipboard(json)!);
+    const els = readSlide(b.d, b.s)!.elements;
+    expect(animSteps(els)[0]).toBe(mine);
+    const pasted = animSteps(els).slice(1).map((id) => els.find((e) => e.id === id)!.anim!.kind);
+    expect(pasted).toEqual(["zoom", "fade"]);
+  });
+  it("cleans a hostile animation in a payload", () => {
+    const raw = JSON.stringify({ version: 1, elements: [{ type: "rect", anim: { kind: "spin", order: 1 } }, { type: "rect", anim: { kind: "fade", order: 1e12 } }] });
+    expect(parseClipboard(raw)!.elements.map((e) => e.anim)).toEqual([null, { kind: "fade", order: 1000 }]);
   });
 });

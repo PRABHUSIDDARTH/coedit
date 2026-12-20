@@ -4,6 +4,7 @@ import { placeholders } from "./slide-layouts";
 import { DEFAULT_THEME } from "./slide-themes";
 import type { Rect } from "./slide-arrange";
 import { isShapeKind, type ShapeKind } from "./slide-shapes";
+import { animSteps, cleanAnim, cleanTransition, type Anim, type AnimKind, type Transition } from "./slide-motion";
 import { cleanCrop, cleanTable, evenTable, NO_CROP, TABLE_LIMITS, type Crop, type TableData } from "./slide-table";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
@@ -54,9 +55,11 @@ export interface SlideElement {
   table?: TableData | null;
   /** Fractions of an image hidden on each side; all 0 when uncropped. */
   crop: Crop;
+  /** Entrance animation played in Present, or null. */
+  anim: Anim | null;
 }
 
-export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; elements: SlideElement[] }
+export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; transition: Transition; elements: SlideElement[] }
 
 /** Transaction origin of this client's own edits; only this origin is undoable. */
 export const LOCAL_EDIT = Symbol("slides-local-edit");
@@ -72,7 +75,7 @@ export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
   x: 160, y: 120, w: 400, h: 120, z: 0,
   fill: "#e2e8f0", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "",
   rot: 0, opacity: 1, role: "", font: "",
-  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: NO_CROP,
+  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: NO_CROP, anim: null,
 };
 
 /** What a new element gets from the toolbar: theme references, so a theme switch restyles it. */
@@ -178,6 +181,7 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
       els.push([uid(), e]);
     });
     const m = newSlideMap(src.get("bg") as string, (src.get("notes") as Y.Text).toString(), els);
+    const tr = cleanTransition(src.get("transition")); if (tr.kind !== "none") m.set("transition", tr);
     slides(doc).set(copy, m);
     richs.forEach(([e, r]) => attachRich(e, r));
     tables.forEach(([e, t]) => attachTable(e, t));
@@ -281,7 +285,7 @@ export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init:
     const base = { ...DEFAULTS, ...spot, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...themed, ...init, z };
     const e = new Y.Map<unknown>();
     e.set("type", type);
-    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP)) e.set(k, v);
+    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP) && !(k === "anim" && cleanAnim(v) === null)) e.set(k, k === "anim" ? cleanAnim(v) : v);
     const t = new Y.Text();
     t.insert(0, type === "text" ? (init.rich ? plainOf(init.rich) : (init.text ?? TEXT_PLACEHOLDER)) : "");
     e.set("text", t);
@@ -292,7 +296,7 @@ export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init:
   return id;
 }
 
-export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text" | "rich" | "table">>;
+export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text" | "rich" | "table" | "anim">>;
 
 export function updateElements(doc: Y.Doc, slideId: string, ids: string[], patch: ElementPatch): void {
   const els = elementsOf(doc, slideId);
@@ -427,6 +431,7 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
       rich: richOf(e),
       table: type === "table" ? readTable(e) : null,
       crop: cleanCrop(e.get("crop")),
+      anim: cleanAnim(e.get("anim")),
       blobId: str(e.get("blobId"), ""),
       rot: normaliseRotation(e.get("rot")),
       opacity: Math.min(1, Math.max(0, num(e.get("opacity"), 1))),
@@ -439,7 +444,7 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
     });
   });
   elements.sort((a, b) => a.z - b.z || a.id.localeCompare(b.id));
-  return { id, bg: str(s.get("bg"), "#ffffff"), notes: (s.get("notes") as Y.Text | undefined)?.toString() ?? "", layout: str(s.get("layout"), "blank") || "blank", elements };
+  return { id, bg: str(s.get("bg"), "#ffffff"), notes: (s.get("notes") as Y.Text | undefined)?.toString() ?? "", layout: str(s.get("layout"), "blank") || "blank", transition: cleanTransition(s.get("transition")), elements };
 }
 
 export function readDeck(doc: Y.Doc): SlideSnapshot[] {
@@ -461,7 +466,7 @@ export function clampRect(r: { x: number; y: number; w: number; h: number }) {
 export type ImportedElement = Partial<SlideElement> & { type: ElementType };
 
 /** Plain deck content, as read from a .pptx. */
-export interface DeckContent { theme?: string; slides: { bg: string; notes: string; layout?: string; elements: ImportedElement[] }[] }
+export interface DeckContent { theme?: string; slides: { bg: string; notes: string; layout?: string; transition?: Transition; elements: ImportedElement[] }[] }
 
 /** Fill an empty deck from parsed content in one non-undoable step. Replaces the placeholder first slide. */
 export function loadDeck(doc: Y.Doc, content: DeckContent): void {
@@ -478,7 +483,7 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
       const els: [string, Y.Map<unknown>][] = s.elements.slice(0, MAX_ELEMENTS).map((el, z) => {
         const e = new Y.Map<unknown>();
         const merged = { ...DEFAULTS, z, ...(el.type === "text" ? { fill: "" } : {}), ...el };
-        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP)) e.set(k, k === "crop" ? cleanCrop(v) : v);
+        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP) && !(k === "anim" && cleanAnim(v) === null)) e.set(k, k === "crop" ? cleanCrop(v) : k === "anim" ? cleanAnim(v) : v);
         if (el.type === "table") tables.push([e, cleanTable(el.table) ?? evenTable(3, 3)]);
         const rich = el.type === "text" ? sanitiseRich(el.rich) : null;
         if (rich) richs.push([e, rich]);
@@ -487,7 +492,9 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
         return [uid(), e];
       });
       const id = uid();
-      slides(doc).set(id, newSlideMap(s.bg || "#ffffff", s.notes, els, s.layout ?? ""));
+      const sm = newSlideMap(s.bg || "#ffffff", s.notes, els, s.layout ?? "");
+      const tr = cleanTransition(s.transition); if (tr.kind !== "none") sm.set("transition", tr);
+      slides(doc).set(id, sm);
       richs.forEach(([e, r]) => attachRich(e, r));
       tables.forEach(([e, t]) => attachTable(e, t));
       arr.push([id]);
@@ -621,4 +628,59 @@ export function setCrop(doc: Y.Doc, slideId: string, ids: string[], crop: Crop):
   if (!els) return;
   const c = cleanCrop(crop);
   editDeck(doc, () => { for (const id of ids) { const e = els.get(id); if (e?.get("type") === "image") e.set("crop", c); } });
+}
+
+// ---- transitions and animations ----
+
+/** Set one transition on several slides as one undo step. "none" removes the key. Pass every slide id for "apply to all". */
+export function setTransition(doc: Y.Doc, slideIds: string[], t: Transition): void {
+  const c = cleanTransition(t);
+  editDeck(doc, () => {
+    for (const id of slideIds) {
+      const s = slides(doc).get(id);
+      if (!s) continue;
+      if (c.kind === "none") s.delete("transition"); else s.set("transition", c);
+    }
+  });
+}
+
+const animItems = (els: Y.Map<Y.Map<unknown>>) => [...els.entries()].map(([id, e]) => ({ id, z: num(e.get("z"), 0), anim: cleanAnim(e.get("anim")) }));
+
+/** Number the animated elements 1..n in playback order (inside the caller's editDeck). */
+function renumberAnims(els: Y.Map<Y.Map<unknown>>, steps = animSteps(animItems(els))): void {
+  steps.forEach((id, i) => {
+    const e = els.get(id); const cur = cleanAnim(e?.get("anim"));
+    if (e && cur && cur.order !== i + 1) e.set("anim", { kind: cur.kind, order: i + 1 });
+  });
+}
+
+/** Give the elements an entrance animation, or remove it with null. A new one goes last; a changed kind keeps its place. */
+export function setAnim(doc: Y.Doc, slideId: string, ids: string[], kind: AnimKind | null): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  editDeck(doc, () => {
+    if (kind === null) {
+      for (const id of ids) els.get(id)?.delete("anim");
+      renumberAnims(els);
+      return;
+    }
+    let last = Math.max(0, ...animItems(els).map((e) => e.anim?.order ?? 0));
+    for (const id of ids) {
+      const e = els.get(id);
+      if (!e) continue;
+      const cur = cleanAnim(e.get("anim"));
+      e.set("anim", { kind, order: cur ? cur.order : ++last });
+    }
+  });
+}
+
+/** Swap an animated element with its neighbour in playback order; everything is renumbered 1..n in the same step. */
+export function moveAnim(doc: Y.Doc, slideId: string, id: string, by: -1 | 1): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  const steps = animSteps(animItems(els));
+  const i = steps.indexOf(id); const j = i + by;
+  if (i < 0 || j < 0 || j >= steps.length) return;
+  [steps[i], steps[j]] = [steps[j], steps[i]];
+  editDeck(doc, () => renumberAnims(els, steps));
 }

@@ -91,11 +91,21 @@ export function ElementView({ e, theme, imageUrl, prompts = false }: { e: SlideE
 }
 
 /** One slide drawn at design size; the caller scales it. Used by the stage, the sorter thumbnails and present mode. */
-export function SlideView({ slide, theme, scale, imageUrl, prompts = false, children }: { slide: SlideSnapshot; theme: SlideTheme; scale: number; imageUrl?: (blobId: string) => string; prompts?: boolean; children?: React.ReactNode }) {
+/**
+ * `hidden` leaves elements out (Present: animations that have not played yet). `elementRef` wraps each element in a full-slide, inert
+ * box that it reports, so Present can animate one element; without it the markup is unchanged.
+ */
+export function SlideView({ slide, theme, scale, imageUrl, prompts = false, hidden, elementRef, children }: { slide: SlideSnapshot; theme: SlideTheme; scale: number; imageUrl?: (blobId: string) => string; prompts?: boolean; hidden?: ReadonlySet<string>; elementRef?: (id: string, node: HTMLElement | null) => void; children?: React.ReactNode }) {
   return (
     <div style={{ width: SLIDE_W * scale, height: SLIDE_H * scale, position: "relative", overflow: "hidden", background: resolveColor(slide.bg, theme) }}>
       <div style={{ width: SLIDE_W, height: SLIDE_H, position: "absolute", left: 0, top: 0, transform: `scale(${scale})`, transformOrigin: "top left" }}>
-        {slide.elements.map((e) => <ElementView key={e.id} e={e} theme={theme} imageUrl={imageUrl} prompts={prompts} />)}
+        {slide.elements.map((e) => {
+          if (hidden?.has(e.id)) return null;
+          const view = <ElementView key={e.id} e={e} theme={theme} imageUrl={imageUrl} prompts={prompts} />;
+          return elementRef
+            ? <div key={e.id} data-present-element={e.id} ref={(n) => elementRef(e.id, n)} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>{view}</div>
+            : view;
+        })}
         {children}
       </div>
     </div>

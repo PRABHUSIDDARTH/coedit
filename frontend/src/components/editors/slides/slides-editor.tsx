@@ -2,8 +2,8 @@
 
 import { toast } from "sonner";
 import { exportPptx } from "@/lib/pptx";
-import { Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/api/auth";
 import { downloadUrl, useUpload, type FileEntry } from "@/api/workspaces";
 import { ErrorState } from "@/components/states/states";
@@ -17,8 +17,8 @@ import { seatForUser } from "@/lib/seats";
 import { alignRects, boundsOf, distributeRects, expandGroups, scaleRects, snapRect, type Guide, type Rect } from "@/lib/slide-arrange";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
-  addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
-  setElementRects, ungroupElements, normaliseRotation, readTheme, setDeckTheme, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
+  addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, restack,
+  moveAnim, setAnim, setTransition, setElementRects, ungroupElements, normaliseRotation, setDeckTheme, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
 // Bigger grab handles on touch screens.
@@ -26,7 +26,10 @@ const HANDLE = typeof window !== "undefined" && window.matchMedia?.("(pointer: c
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 import { cn } from "@/lib/utils";
+import { animSteps, ANIM_KINDS, leftOutOfPptx, MOTION_MS, TRANSITION_KINDS, type AnimKind, type TransitionKind } from "@/lib/slide-motion";
 import { Present } from "./present";
+import { PresenterSession } from "./presenter-view";
+import { useDeck } from "./use-deck";
 import type { Editor as TipTapEditor } from "@tiptap/core";
 import { FormatBar } from "./format-bar";
 import { RichEditor } from "./rich-editor";
@@ -35,7 +38,7 @@ import { cropEdge, resetCrop, type CropBox, type CropEdge } from "@/lib/slide-cr
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LAYOUTS } from "@/lib/slide-layouts";
 import { SHAPES } from "@/lib/slide-shapes";
-import { FONT_CHOICES, getTheme, resolveColor, themeVars, THEME_TOKENS, THEMES, type SlideTheme } from "@/lib/slide-themes";
+import { FONT_CHOICES, resolveColor, themeVars, THEME_TOKENS, THEMES, type SlideTheme } from "@/lib/slide-themes";
 import { slideFontsClass } from "./fonts";
 import { ElementView, SlideView, textStyle } from "./slide-view";
 import { ArrangeMenu } from "./arrange-menu";
@@ -60,25 +63,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const history = useMemo(() => createDeckHistory(doc), [doc]);
 
   // Re-render on any change to the deck or to the undo stacks.
-  const store = useMemo(() => {
-    let version = 0;
-    return {
-      subscribe(cb: () => void) {
-        const bump = () => { version++; cb(); };
-        // meta too: it holds the theme, which anyone in the deck may switch
-        const order = doc.getArray("order"), slides = doc.getMap("slides"), meta = doc.getMap("meta");
-        order.observe(bump); slides.observeDeep(bump); meta.observe(bump);
-        history.on("stack-item-added", bump); history.on("stack-item-popped", bump); history.on("stack-cleared", bump);
-        return () => { order.unobserve(bump); slides.unobserveDeep(bump); meta.unobserve(bump); history.off("stack-item-added", bump); history.off("stack-item-popped", bump); history.off("stack-cleared", bump); };
-      },
-      get: () => version,
-    };
-  }, [doc, history]);
-  const version = useSyncExternalStore(store.subscribe, store.get, () => 0);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const deck = useMemo(() => readDeck(doc), [doc, version]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const theme = useMemo(() => getTheme(readTheme(doc)), [doc, version]);
+  const { deck, theme } = useDeck(doc, history);
 
   // A brand-new deck gets its first slide from whoever opens it first, once the stored state has arrived.
   useEffect(() => {
@@ -94,7 +79,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const [cropFor, setCropFor] = useState<string | null>(null); // the image in crop mode
   const [cropDrag, setCropDrag] = useState<{ id: string; edge: CropEdge; startX: number; startY: number; orig: CropBox; live: CropBox } | null>(null);
   const [cell, setCell] = useState({ r: 0, c: 0 }); // the active table cell, for the inspector and Tab
-  const [presenting, setPresenting] = useState(false);
+  const [presentMode, setPresentMode] = useState<{ kind: "single" | "presenter"; start: number } | null>(null);
   const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number; guides: Guide[] } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number; shift: boolean } | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -107,6 +92,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const selection = useSelection(slide?.elements ?? NO_ELEMENTS, slide?.id);
   const selIds = selection.ids;
   const selEls = useMemo(() => (slide ? slide.elements.filter((e) => selIds.includes(e.id)) : NO_ELEMENTS), [slide, selIds]);
+  const animated = useMemo(() => (slide ? animSteps(slide.elements).map((id) => slide.elements.find((e) => e.id === id)!) : NO_ELEMENTS), [slide]);
   const sel = selEls[0] ?? null; // the inspector shows the first selected element's values
   const selected = selEls.length === 1 ? selEls[0].id : null;
   // Tell others what is selected (awareness only, never the document); an empty selection clears it.
@@ -152,6 +138,12 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   };
 
   const imageUrl = useCallback((blobId: string) => downloadUrl(blobId, 1), []);
+  // The audience window is a second copy of the app; without one (a blocked popup) it is the same single full screen as before.
+  const openPresenter = () => {
+    const win = window.open(`/present/${file.id}?from=${index}`, "coedit-audience", "popup,width=1280,height=720");
+    if (!win) toast.error("Your browser blocked the second window. Presenting on this screen only.");
+    setPresentMode({ kind: win ? "presenter" : "single", start: index });
+  };
   const addImage = async (picked: File) => {
     if (!slide || readOnly) return;
     if (!IMAGE_TYPES.includes(picked.type)) { toast.error("Use a PNG, JPEG, GIF or WebP image."); return; }
@@ -401,6 +393,14 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                   <input type="range" aria-label="Opacity" min={0} max={100} value={Math.round(sel.opacity * 100)} disabled={readOnly} onChange={(e) => patch({ opacity: Math.min(1, Math.max(0, Number(e.target.value) / 100)) })} className="mt-2 w-full" />
                 </label>
               </div>
+              <label className="block text-xs text-ink-3">Animation
+                <select aria-label="Animation" value={sel.anim?.kind ?? "none"} disabled={readOnly}
+                  onChange={(e) => setAnim(doc, slide.id, selIds, e.target.value === "none" ? null : (e.target.value as AnimKind))}
+                  className="mt-1 w-full rounded border border-border bg-panel px-2 py-1 text-sm text-ink">
+                  <option value="none">None</option>
+                  {ANIM_KINDS.map((k) => <option key={k} value={k}>{ANIM_LABELS[k]}</option>)}
+                </select>
+              </label>
               {!readOnly && (
                 <div className="flex gap-1">
                   <Button type="button" size="sm" variant="outline" aria-label="Bring to front" onClick={() => selIds.forEach((id) => restack(doc, slide.id, id, "front"))}><BringToFront className="size-4" /></Button>
@@ -412,7 +412,36 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               )}
             </>
           ) : (
-            <Color label="Slide background" theme={theme} value={slide.bg} disabled={readOnly} onChange={(v) => setSlideBg(doc, slide.id, v)} />
+            <>
+              <Color label="Slide background" theme={theme} value={slide.bg} disabled={readOnly} onChange={(v) => setSlideBg(doc, slide.id, v)} />
+              <div className="space-y-2">
+                <label className="block text-xs text-ink-3">Transition
+                  <select aria-label="Transition" value={slide.transition.kind} disabled={readOnly}
+                    onChange={(e) => setTransition(doc, [slide.id], { kind: e.target.value as TransitionKind, ms: slide.transition.ms })}
+                    className="mt-1 w-full rounded border border-border bg-panel px-2 py-1 text-sm text-ink">
+                    {TRANSITION_KINDS.map((k) => <option key={k} value={k}>{TRANSITION_LABELS[k]}</option>)}
+                  </select>
+                </label>
+                <label className="block text-xs text-ink-3">Duration (ms)
+                  <DurationField key={slide.id} value={slide.transition.ms} disabled={readOnly || slide.transition.kind === "none"} onCommit={(ms) => setTransition(doc, [slide.id], { kind: slide.transition.kind, ms })} />
+                </label>
+                <Button type="button" size="sm" variant="outline" disabled={readOnly} onClick={() => setTransition(doc, deck.map((d) => d.id), slide.transition)}>Apply to all slides</Button>
+              </div>
+              {animated.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-xs text-ink-3">Animation order</div>
+                  <ol className="space-y-1">
+                    {animated.map((e, i) => (
+                      <li key={e.id} data-anim-row className="flex items-center gap-1 rounded border border-border px-1.5 py-1 text-xs">
+                        <button type="button" className="min-w-0 flex-1 truncate text-left" onClick={() => selection.set([e.id])}>{i + 1}. {elementLabel(e)} · {ANIM_LABELS[e.anim!.kind]}</button>
+                        <Button type="button" size="sm" variant="ghost" aria-label="Move earlier" disabled={readOnly || i === 0} onClick={() => moveAnim(doc, slide.id, e.id, -1)}><ArrowUp className="size-3" /></Button>
+                        <Button type="button" size="sm" variant="ghost" aria-label="Move later" disabled={readOnly || i === animated.length - 1} onClick={() => moveAnim(doc, slide.id, e.id, 1)}><ArrowDown className="size-3" /></Button>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </>
           )}
         </>);
 
@@ -457,9 +486,17 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </DropdownMenu>
         <ArrangeMenu selected={selEls.length} disabled={readOnly} onAlign={onAlign} onDistribute={onDistribute} />
         <input ref={imageInput} type="file" hidden accept={IMAGE_TYPES.join(",")} aria-label="Choose an image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addImage(f); }} />
-        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => downloadBlob(b, withExtension(file.name, ".pptx"))).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
+        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => { downloadBlob(b, withExtension(file.name, ".pptx")); const left = leftOutOfPptx(deck); if (left.length) toast.info(`Left out of the .pptx: ${left.join(", ")}`); }).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
-        <Button type="button" size="sm" onClick={() => setPresenting(true)}><Play className="size-4" /> Present</Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button type="button" size="sm" aria-label="Present"><Play className="size-4" /> Present <ChevronDown className="size-3" /></Button></DropdownMenuTrigger>
+          {/* The presentation takes focus when it opens; the menu must not hand it back to its button, or Escape and the arrow keys would miss. */}
+          <DropdownMenuContent align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
+            <DropdownMenuItem onSelect={() => setPresentMode({ kind: "single", start: 0 })}>Present</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPresentMode({ kind: "single", start: index })}>From current slide</DropdownMenuItem>
+            <DropdownMenuItem onSelect={openPresenter}>Presenter view</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       {editing && richEd && !readOnly && <FormatBar editor={richEd} theme={theme} baseSize={slide?.elements.find((x) => x.id === editing)?.fontSize} />}
 
@@ -584,7 +621,8 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
 
         <aside aria-label="Properties" className="hidden w-56 shrink-0 space-y-3 overflow-y-auto border-l border-border p-3 text-sm lg:block">{inspector}</aside>
       </div>
-      {presenting && <Present slides={deck} theme={theme} start={index} onExit={() => setPresenting(false)} imageUrl={imageUrl} />}
+      {presentMode?.kind === "single" && <Present slides={deck} theme={theme} start={presentMode.start} onExit={() => setPresentMode(null)} imageUrl={imageUrl} />}
+      {presentMode?.kind === "presenter" && <PresenterSession fileId={file.id} slides={deck} theme={theme} start={presentMode.start} onExit={() => setPresentMode(null)} imageUrl={imageUrl} />}
     </div>
   );
 }
@@ -600,6 +638,28 @@ async function fetchImageData(blobId: string): Promise<string | null> {
     let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return `data:image/${kind};base64,${btoa(bin)}`;
   } catch { return null; }
+}
+
+const TRANSITION_LABELS: Record<TransitionKind, string> = { none: "None", fade: "Fade", slide: "Slide", zoom: "Zoom" };
+const ANIM_LABELS: Record<AnimKind, string> = { appear: "Appear", fade: "Fade in", "fly-left": "Fly in from left", "fly-right": "Fly in from right", "fly-up": "Fly in from below", zoom: "Zoom in" };
+const elementLabel = (e: SlideElement) => (e.text.trim() ? e.text.trim().slice(0, 24) : e.type);
+
+/** Milliseconds, typed freely and written once on Enter or blur, clamped to the allowed range. */
+function DurationField({ value, disabled, onCommit }: { value: number; disabled?: boolean; onCommit: (ms: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft.trim() !== "" && Number.isFinite(Number(draft))) {
+      const ms = Math.round(Math.min(MOTION_MS.max, Math.max(MOTION_MS.min, Number(draft))));
+      if (ms !== value) onCommit(ms);
+    }
+    setDraft(null);
+  };
+  return (
+    <input type="text" inputMode="numeric" aria-label="Duration" value={draft ?? String(value)} disabled={disabled}
+      onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") { e.stopPropagation(); setDraft(null); } }}
+      className="mt-1 w-full rounded border border-border bg-panel px-2 py-1 text-sm text-ink disabled:opacity-50" />
+  );
 }
 
 /** Degrees, typed freely ("-", "-3", …) and written once on Enter or blur; Escape or a non-number restores. */

@@ -28,7 +28,7 @@ describe("ElementView and SlideView", () => {
     expect(render(el({ id: "r", type: "rect", fill: "theme:accent1" }), "midnight")).toContain(`background:${m.colors.accent1}`);
     expect(render(el({ id: "r", type: "rect", fill: "#ff0000" }), "midnight")).toContain("background:#ff0000");
     expect(render(el({ id: "t", type: "text", text: "x", color: "theme:text", role: "title" }), "midnight")).toContain(`font-family:${m.fonts.title.css.split(",")[0]}`); // the rest is HTML-escaped (quotes)
-    const slide: SlideSnapshot = { id: "s", bg: "theme:bg", notes: "", layout: "blank", elements: [] };
+    const slide: SlideSnapshot = { id: "s", bg: "theme:bg", notes: "", layout: "blank", transition: { kind: "none", ms: 400 }, elements: [] };
     expect(renderToStaticMarkup(createElement(SlideView, { slide, theme: m, scale: 0.5 }))).toContain(`background:${m.colors.bg}`);
   });
 

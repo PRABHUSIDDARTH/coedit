@@ -1,10 +1,11 @@
 import * as Y from "yjs";
 import { sanitiseRich } from "./slide-rich";
 import { isShapeKind } from "./slide-shapes";
+import { cleanAnim } from "./slide-motion";
 import { cleanCrop, cleanTable } from "./slide-table";
 import { safeColour as colour, safeFont as font } from "./slide-themes";
 import {
-  addElement, CASCADE_STEP, clampRect, DEFAULTS, editDeck, MAX_ELEMENTS, normaliseRotation, type ElementType, type ImportedElement, type SlideElement,
+  addElement, CASCADE_STEP, clampRect, DEFAULTS, editDeck, MAX_ELEMENTS, normaliseRotation, readSlide, type ElementType, type ImportedElement, type SlideElement,
 } from "./slides";
 
 export const CLIPBOARD_MIME = "application/x-coedit-slides+json";
@@ -44,6 +45,7 @@ function cleanElement(raw: unknown): ImportedElement | null {
     shape: isShapeKind(o.shape) ? o.shape : "",
     strokeWidth: Math.min(40, Math.max(0, fin(o.strokeWidth, 0))),
     crop: cleanCrop(o.crop),
+    anim: cleanAnim(o.anim),
     ...(o.type === "table" ? { table: cleanTable(o.table) } : {}),
     ...(o.type === "text" && o.rich != null ? { rich: sanitiseRich(o.rich) } : {}),
   };
@@ -67,12 +69,16 @@ export function pasteElements(doc: Y.Doc, slideId: string, payload: ClipboardPay
   for (const e of payload.elements) if (e.groupId) uses.set(e.groupId, (uses.get(e.groupId) ?? 0) + 1);
   const fresh = new Map<string, string>();
   const ids: string[] = [];
+  // Pasted animations keep their relative order but play after the slide's own.
+  const taken = Math.max(0, ...(readSlide(doc, slideId)?.elements ?? []).map((e) => e.anim?.order ?? 0));
+  const ranked = payload.elements.flatMap((e, i) => (e.anim ? [{ i, order: e.anim.order }] : [])).sort((a, b) => a.order - b.order || a.i - b.i);
+  const newOrder = new Map(ranked.map((r, n) => [r.i, taken + n + 1]));
   editDeck(doc, () => {
-    for (const e of payload.elements) {
+    for (const [at, e] of payload.elements.entries()) {
       const label = e.groupId ?? "";
       if (label && uses.get(label)! > 1 && !fresh.has(label)) fresh.set(label, crypto.randomUUID());
       const groupId = label && uses.get(label)! > 1 ? fresh.get(label)! : "";
-      const id = addElement(doc, slideId, e.type, { ...e, groupId, x: (e.x ?? DEFAULTS.x) + offset, y: (e.y ?? DEFAULTS.y) + offset });
+      const id = addElement(doc, slideId, e.type, { ...e, anim: e.anim ? { kind: e.anim.kind, order: newOrder.get(at)! } : null, groupId, x: (e.x ?? DEFAULTS.x) + offset, y: (e.y ?? DEFAULTS.y) + offset });
       if (id) ids.push(id);
     }
   });
