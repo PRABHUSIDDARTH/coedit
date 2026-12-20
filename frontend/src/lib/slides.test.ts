@@ -356,6 +356,13 @@ describe("tables", () => {
     expect(t().rows[1][2]).toBe("hi");
     expect(readSlide(d, sid)!.elements[0].type).toBe("table");
   });
+  it("a second table does not land exactly on top of the first", () => {
+    const { d, sid } = mk();
+    const second = addTable(d, sid, 3, 3)!;
+    const [a, b] = readSlide(d, sid)!.elements;
+    expect([a.x, a.y]).not.toEqual([b.x, b.y]);
+    expect(b.id === second || a.id === second).toBe(true);
+  });
   it("inserts and removes rows and columns anywhere, but never the last one", () => {
     const { d, sid, id, t } = mk(2, 2);
     setCellText(d, sid, id, 0, 0, "a"); setCellText(d, sid, id, 1, 1, "d");

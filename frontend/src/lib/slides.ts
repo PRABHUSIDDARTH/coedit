@@ -539,7 +539,7 @@ function tableParts(doc: Y.Doc, slideId: string, id: string) {
 
 export function addTable(doc: Y.Doc, slideId: string, rows: number, cols: number): string | null {
   const t = evenTable(rows, cols);
-  return addElement(doc, slideId, "table", { table: t, fill: "", fontSize: 24, w: 640, h: 40 * t.rows.length, x: 320, y: 160 });
+  return addElement(doc, slideId, "table", { table: t, fill: "", fontSize: 24, w: 640, h: 40 * t.rows.length });
 }
 
 export function setCellText(doc: Y.Doc, slideId: string, id: string, row: number, col: number, text: string): void {
