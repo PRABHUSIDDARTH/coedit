@@ -1,4 +1,15 @@
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from sqlalchemy import func, select, update
+
+from app.db import SessionLocal
+from app.models import CouncilRun, File, Folder, Membership, Provider, RagChunk, RunStatus
+from app.rag.index import refresh_workspace
+from app.rag.tenant import scope_to_workspace
 from tests.conftest import World, new_client, register, unique_email
+from tests.rag_helpers import FakeEmbedder, doc_state, new_file
 
 
 async def tree(w: World) -> dict:
@@ -155,3 +166,99 @@ async def test_last_owner_cannot_leave_or_be_demoted(world: World) -> None:
     other = f"/api/workspaces/{world.workspace_id}/members/{world.users['editor']['id']}"
     assert (await world.owner.patch(other, json={"role": "owner"})).status_code == 200
     assert (await world.owner.patch(me, json={"role": "viewer"})).status_code == 200
+
+
+# --- rename and delete -----------------------------------------------------------------
+
+
+async def test_owner_renames_workspace(world: World) -> None:
+    url = f"/api/workspaces/{world.workspace_id}"
+    resp = await world.owner.patch(url, json={"name": "  Platform team  "})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "Platform team"
+    assert resp.json()["role"] == "owner"
+    # every member sees the new name
+    rows = (await world.viewer.get("/api/workspaces")).json()
+    assert [r["name"] for r in rows] == ["Platform team"]
+    for bad in ("", "   ", "x" * 300):
+        assert (await world.owner.patch(url, json={"name": bad})).status_code == 422
+
+
+async def chunks(db, workspace_id: uuid.UUID) -> int:
+    """Filtered by hand as well: the table owner (the default test role) bypasses row security."""
+    query = select(func.count()).select_from(RagChunk).where(RagChunk.workspace_id == workspace_id)
+    return await db.scalar(query)
+
+
+async def test_owner_deletes_workspace_and_everything_in_it(world: World) -> None:
+    # a second workspace of the same owner must not be touched
+    other = (await world.owner.post("/api/workspaces", json={"name": "Other"})).json()["id"]
+    kept = await new_file(world.owner, other, "Kept", doc_state("other workspace text"))
+    await new_file(world.owner, world.workspace_id, "Plan", doc_state("launch plan for falcon"))
+    ws = uuid.UUID(world.workspace_id)
+    async with SessionLocal() as db:
+        for w in (ws, uuid.UUID(other)):
+            await scope_to_workspace(db, w)
+            await refresh_workspace(db, w, FakeEmbedder())
+        await scope_to_workspace(db, ws)
+        assert await chunks(db, ws) > 0
+
+    resp = await world.owner.delete(f"/api/workspaces/{world.workspace_id}")
+    assert resp.status_code == 204, resp.text
+
+    for client in (world.owner, world.editor, world.viewer):
+        assert (await client.get(f"/api/workspaces/{world.workspace_id}")).status_code == 404
+        assert (await client.post(f"/api/files/{world.file_id}/ws-ticket")).status_code == 404
+    assert [r["id"] for r in (await world.owner.get("/api/workspaces")).json()] == [other]
+    assert (await world.editor.get("/api/workspaces")).json() == []
+    assert (await world.owner.delete(f"/api/workspaces/{world.workspace_id}")).status_code == 404
+
+    async with SessionLocal() as db:
+        for model in (File, Folder, Membership):
+            assert (
+                await db.scalar(
+                    select(func.count()).select_from(model).where(model.workspace_id == ws)
+                )
+                == 0
+            )
+        # the cascade reached the row-level-security table too (CI also runs this as coedit_app)
+        await scope_to_workspace(db, ws)
+        assert await chunks(db, ws) == 0
+        await scope_to_workspace(db, uuid.UUID(other))
+        assert await chunks(db, uuid.UUID(other)) > 0
+    tree = (await world.owner.get(f"/api/workspaces/{other}/tree")).json()
+    assert [f["id"] for f in tree["files"]] == [kept]
+
+
+async def test_delete_waits_for_a_live_council_run(world: World) -> None:
+    async with SessionLocal() as db:
+        run = CouncilRun(
+            workspace_id=uuid.UUID(world.workspace_id),
+            created_by=uuid.UUID(world.users["owner"]["id"]),
+            brief="x",
+            synth_provider=Provider.anthropic,
+            status=RunStatus.drafting,
+            token_cap=1000,
+            cost_cap_usd=Decimal(1),
+            owner_id="api-1",
+            lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+        db.add(run)
+        await db.commit()
+        run_id = run.id
+
+    url = f"/api/workspaces/{world.workspace_id}"
+    resp = await world.owner.delete(url)
+    assert resp.status_code == 409
+    assert "Council" in resp.json()["detail"]
+    assert (await world.owner.get(url)).status_code == 200
+
+    # a run whose process died (lease lapsed) does not hold the workspace hostage
+    async with SessionLocal() as db:
+        await db.execute(
+            update(CouncilRun)
+            .where(CouncilRun.id == run_id)
+            .values(lease_expires_at=datetime.now(UTC) - timedelta(minutes=1))
+        )
+        await db.commit()
+    assert (await world.owner.delete(url)).status_code == 204

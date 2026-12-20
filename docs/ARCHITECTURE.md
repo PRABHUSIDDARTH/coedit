@@ -36,6 +36,7 @@ Docs and sheets live in `files` (kind doc/sheet) with content in `doc_states`. B
 | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | — / user |
 | `GET /health` | none |
 | `GET/POST /workspaces`; `GET /workspaces/{id}` | user / member |
+| `PATCH /workspaces/{id}` (rename `{name}`) · `DELETE /workspaces/{id}` (for everyone, for good: DB cascade removes members, folders, files, states, versions, search chunks, council runs; blob bytes stay, content-addressed; 409 while a council run holds a live lease) | owner |
 | `GET/POST/PATCH/DELETE /workspaces/{id}/members[/{user_id}]` | owner (GET: viewer) |
 | `GET /workspaces/{id}/tree` (folders + files) | viewer |
 | `POST /workspaces/{id}/folders`; `PATCH/DELETE /folders/{id}` | editor |

@@ -4,11 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, EmailStr
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.council import pipeline
 from app.deps import CurrentUser, DbSession, require_role
-from app.models import File, FileKind, Folder, Membership, Role, User, Workspace
+from app.models import CouncilRun, File, FileKind, Folder, Membership, Role, User, Workspace
 from app.schemas import Name
 
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
@@ -104,6 +105,45 @@ async def get_workspace(workspace_id: uuid.UUID, user: CurrentUser, db: DbSessio
     role = await require_role(db, user, workspace_id, Role.viewer)
     ws = await db.get_one(Workspace, workspace_id)
     return workspace_out(ws, role)
+
+
+@router.patch("/{workspace_id}", response_model=WorkspaceOut)
+async def rename_workspace(
+    workspace_id: uuid.UUID, body: WorkspaceIn, user: CurrentUser, db: DbSession
+) -> WorkspaceOut:
+    role = await require_role(db, user, workspace_id, Role.owner)
+    ws = await db.get_one(Workspace, workspace_id)
+    ws.name = body.name
+    await db.commit()
+    return workspace_out(ws, role)
+
+
+@router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_workspace(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -> None:
+    """Delete the workspace for everyone, at once and for good. Every row under it goes with it
+    through the database's ON DELETE CASCADE foreign keys: memberships, folders, files and their
+    states, versions, canvas scenes and search chunks, council runs and surveys. Blob bytes stay
+    in storage: they are content-addressed and may back files elsewhere (as for a deleted file).
+    """
+    await require_role(db, user, workspace_id, Role.owner)
+    # A run still vouched for by a live process would keep writing steps for rows that are gone.
+    # A run whose process died (lease lapsed), or one no worker has claimed yet, does not block.
+    live = await db.scalar(
+        select(func.count())
+        .select_from(CouncilRun)
+        .where(
+            CouncilRun.workspace_id == workspace_id,
+            CouncilRun.status.in_(pipeline.ACTIVE),
+            CouncilRun.lease_expires_at > func.now(),
+        )
+    )
+    if live:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A Council run is still working in this workspace. Wait for it to finish, then delete.",
+        )
+    await db.execute(delete(Workspace).where(Workspace.id == workspace_id))
+    await db.commit()
 
 
 @router.get("/{workspace_id}/tree", response_model=TreeOut)

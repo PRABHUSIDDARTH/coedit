@@ -72,6 +72,27 @@ export function useCreateWorkspace() {
   });
 }
 
+export function useRenameWorkspace(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api<Workspace>(`/workspaces/${workspaceId}`, { method: "PATCH", body: { name } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["workspaces"] }),
+  });
+}
+
+/** Deletes for every member. The caller moves the user off the workspace; the list then falls back to another. */
+export function useDeleteWorkspace(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>(`/workspaces/${workspaceId}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      qc.removeQueries({ queryKey: ["tree", workspaceId] });
+      qc.removeQueries({ queryKey: ["members", workspaceId] });
+      await qc.invalidateQueries({ queryKey: ["workspaces"] });
+    },
+  });
+}
+
 export function useTree(workspaceId: string) {
   return useQuery({
     queryKey: ["tree", workspaceId],
