@@ -1,4 +1,4 @@
-.PHONY: env up down dev db migrate rag-model test test-backend test-sync test-frontend lint licences secrets-check seed
+.PHONY: env up down dev db migrate rag-model test test-backend test-sync test-frontend lint licences audit e2e secrets-check seed
 
 # Creates .env with random secrets (refuses if .env exists; prints no secret).
 env:
@@ -52,6 +52,21 @@ secrets-check:
 licences:
 	cd frontend && node scripts/check-licences.mjs
 	cd sync && node ../frontend/scripts/check-licences.mjs
+
+# Known-vulnerability scan of production dependencies (needs network). Fails on high or critical
+# in the JS trees and on any advisory in the Python tree. New advisories appear without a commit,
+# so run it regularly; there is no scheduled CI job for it yet. pip-audit runs through `uv run --with`
+# and is not a project dependency. Advisory fixes that need a transitive bump go in
+# frontend/pnpm-workspace.yaml `overrides`.
+audit:
+	cd frontend && pnpm audit --prod --audit-level high
+	cd sync && npm audit --omit=dev --audit-level=high
+	cd backend && uv export --locked --no-dev --no-hashes --no-emit-project -o /dev/stdout 2>/dev/null | uvx pip-audit --disable-pip --no-deps -r /dev/stdin
+
+# Browser end-to-end run (Playwright + Chromium) against a freshly built, throwaway `coedit_e2e`
+# stack on ports 15173/18000/11234/55433; see e2e/run.sh. Removes its own stack afterwards.
+e2e:
+	e2e/run.sh
 
 # Demo users, workspace, sample doc and sheet, on the running compose stack:  make seed SEED_PASSWORD=...
 seed:
