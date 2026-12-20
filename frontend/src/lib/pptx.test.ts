@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { exportPptx, parsePptx } from "./pptx";
 import { getTheme } from "./slide-themes";
 import { sanitiseRich, type RichDoc, type RichNode } from "./slide-rich";
 import { DEFAULTS, type SlideSnapshot } from "./slides";
-import v1Slide from "./fixtures/pptx-v1-text-slide.xml?raw";
 
 const el = (o: Partial<SlideSnapshot["elements"][number]> & { id: string; type: SlideSnapshot["elements"][number]["type"] }) =>
   ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, ...o });
@@ -129,6 +129,8 @@ describe("pptx round trip", () => {
     });
   });
 });
+
+const v1Slide = readFileSync(new URL("./fixtures/pptx-v1-text-slide.xml", import.meta.url), "utf8");
 
 describe("rich text export", () => {
   const p = (text: string, marks?: RichNode["marks"], attrs?: Record<string, unknown>): RichNode =>
