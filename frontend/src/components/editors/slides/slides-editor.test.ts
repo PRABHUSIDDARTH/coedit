@@ -83,6 +83,26 @@ describe("slides editor", () => {
     expect(document.querySelector('button[aria-label="Slide 2"]')?.getAttribute("aria-current")).toBe("true");
   });
 
+  it("keeps typed text when editing ends by clicking the empty stage, not only on blur", async () => {
+    await click(button("Add text box"));
+    editor()!.value = "Hello";
+    const stageBox = document.querySelector('[data-testid="stage"]')!.parentElement!;
+    await act(async () => { stageBox.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    expect(editor()).toBeNull();
+    expect(elements()[0].text).toBe("Hello");
+  });
+
+  it("keeps typed text when switching slides while editing", async () => {
+    await act(async () => { button("New slide").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent === "Blank")!);
+    await click(button("Slide 1"));
+    await click(button("Add text box"));
+    editor()!.value = "On slide one";
+    await click(button("Slide 2"));
+    expect(editor()).toBeNull();
+    expect(readDeck(box.doc)[0].elements[0].text).toBe("On slide one");
+  });
+
   it("switching theme restyles theme colours and keeps hand-picked ones", async () => {
     await click(button("Add rectangle"));
     await click(button("Add rectangle"));

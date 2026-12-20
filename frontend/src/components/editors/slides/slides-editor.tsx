@@ -97,6 +97,13 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   usePageMeta({ title: file.name, kind: "slides", peers: [{ id: me.id, name: me.display_name, seat: seatForUser(me.id) }, ...peers] });
 
   const scale = stageW / SLIDE_W;
+  // Save the edit box's text whenever it goes away, however that happens (a click on the stage, another
+  // slide, Present, a new box). React does not fire blur on an element it removes, so blur alone lost text.
+  const slideId = slide?.id;
+  const editRef = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el || !slideId || !editing || readOnly) return;
+    return () => setElementText(doc, slideId, editing, el.value);
+  }, [doc, slideId, editing, readOnly]);
   const patch = useCallback((p: ElementPatch) => { if (slide && selected && !readOnly) updateElements(doc, slide.id, [selected], p); }, [doc, slide, selected, readOnly]);
 
   const add = (type: ElementType) => {
@@ -239,7 +246,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         {<Button type="button" variant="ghost" size="sm" aria-label="Add image" title="Add image" disabled={readOnly || upload.isPending} onClick={() => imageInput.current?.click()}><ImageIcon className="size-4" /></Button>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label="Theme" title="Theme" disabled={readOnly}><Palette className="size-4" /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
+          <DropdownMenuContent align="start" className="min-w-48">
             <DropdownMenuRadioGroup value={theme.id} onValueChange={(v) => setDeckTheme(doc, v)}>
               {THEMES.map((t) => (
                 <DropdownMenuRadioItem key={t.id} value={t.id}>
@@ -293,7 +300,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                   return (
                     <div key={e.id}>
                       {isEditing ? (
-                        <textarea autoFocus aria-label="Edit text" defaultValue={e.text}
+                        <textarea ref={editRef} autoFocus aria-label="Edit text" defaultValue={e.text}
                           // Typing replaces the placeholder; real text keeps the caret at its end (focus alone puts it at the start).
                           onFocus={(ev) => { const t = ev.currentTarget; if (t.value === TEXT_PLACEHOLDER) t.select(); else t.setSelectionRange(t.value.length, t.value.length); }}
                           onBlur={(ev) => { setElementText(doc, slide.id, e.id, ev.target.value); setEditing(null); }}
