@@ -1,6 +1,6 @@
 # Sheets: insert, delete and resize rows and columns (design)
 
-Status: draft; builder calls from the review are in the last section, two owner questions are open. Feature-gap row 11 (the riskiest item in the beta order). The owner chose approach 3 below ("insert by rewrite, kept in one module so it can move to stable ids later").
+Status: draft; owner decisions recorded in the last section, awaiting approval of the whole document. Feature-gap row 11 (the riskiest item in the beta order). The owner chose approach 3 below ("insert by rewrite, kept in one module so it can move to stable ids later").
 
 ## Intent and why
 
@@ -105,3 +105,8 @@ File and component names beyond those above, the exact visual of the resize hand
 - **Doc growth.** The builder measures the update size of an insert at row 1 of a full sheet (5,200 keys) and records it; no cap is added now.
 - **Menu acts on the selection** (a column header's dropdown acts on that column when the selection does not include it, otherwise on the selection); the band selected after an insert is full width for rows (A-Z) and full height for columns.
 - The backend reads sheets only for search text (`backend/app/rag/extract.py`), has no row cap, and is unaffected.
+
+## Owner decisions
+
+- **Concurrency: accepted, and peers are told.** A structural change can race with a peer's concurrent typing and lose that cell's value (Yjs resolves conflicts per cell, so two inserts at different rows also interleave). The design states this plainly; it is not mitigated by blocking. Instead, after an operation the actor's client publishes a short note ("Ranges Check inserted 2 rows above row 7", "... deleted column C") in its awareness state with an incrementing counter; every other open client shows it once as a toast, so a peer can re-check what they were typing. Awareness is ephemeral: a peer who is offline or joins later is not told, and viewers are told too. The module boundary (`lib/sheet-structure.ts`) keeps a later move to stable ids contained.
+- **Charts:** the owner did not object to removing a chart whose whole range is deleted (one undo step, counted in the toast); this stays as written unless they say otherwise.
