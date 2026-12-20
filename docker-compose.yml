@@ -26,7 +26,11 @@ services:
       BLOB_DIR: /data/blobs
       # The bundled web proxy (on the compose network) tells the API the client address; trust only that.
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES-172.16.0.0/12,192.168.0.0/16}
-    volumes: [blobs:/data/blobs]
+    volumes:
+      - blobs:/data/blobs
+      # Ask workspace's embedding model, read-only (docs/RAG.md). Fill ./rag-model with `make rag-model`,
+      # then set RAG_EMBED_DIR=/models/rag in .env. An empty folder is harmless: search stays off.
+      - ${RAG_MODEL_DIR:-./rag-model}:/models/rag:ro
     # Linux has no host.docker.internal by default; this makes the Ollama preset work there too.
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:8000:8000"]  # loopback only; the web container reaches it as api:8000

@@ -1,0 +1,4 @@
+# Ask workspace's embedding model goes here (make rag-model; docs/RAG.md). It stays on this machine.
+# The folder is in the checkout so that Docker does not create it as root.
+*
+!.gitignore

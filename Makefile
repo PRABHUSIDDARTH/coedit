@@ -1,4 +1,4 @@
-.PHONY: env up down dev db migrate test test-backend test-sync test-frontend lint licences secrets-check seed
+.PHONY: env up down dev db migrate rag-model test test-backend test-sync test-frontend lint licences secrets-check seed
 
 # Creates .env with random secrets (refuses if .env exists; prints no secret).
 env:
@@ -12,6 +12,11 @@ down:
 
 db:
 	docker compose up -d db
+
+# Ask workspace: download the embedding model once (hash-checked, ~133 MB) into ./rag-model, which
+# docker-compose.yml mounts into the API. Then set RAG_EMBED_DIR=/models/rag in .env (docs/RAG.md).
+rag-model:
+	python3 scripts/rag/fetch_embedding_model.py rag-model
 
 migrate: db
 	cd backend && uv run alembic upgrade head
