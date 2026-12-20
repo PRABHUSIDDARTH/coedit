@@ -5,6 +5,7 @@ import { DEFAULT_THEME } from "./slide-themes";
 import type { Rect } from "./slide-arrange";
 import { isShapeKind, type ShapeKind } from "./slide-shapes";
 import { animSteps, cleanAnim, cleanTransition, type Anim, type AnimKind, type Transition } from "./slide-motion";
+import { cleanChartSource, cleanChartSpec, DEFAULT_CHART, type ChartData, type ChartKind, type ChartSource, type ChartSpec } from "./chart";
 import { cleanCrop, cleanTable, evenTable, NO_CROP, TABLE_LIMITS, type Crop, type TableData } from "./slide-table";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
@@ -13,7 +14,7 @@ export const SLIDE_H = 720;
 export const MAX_SLIDES = 200;
 export const MAX_ELEMENTS = 500;
 
-export type ElementType = "text" | "rect" | "ellipse" | "line" | "image" | "shape" | "table";
+export type ElementType = "text" | "rect" | "ellipse" | "line" | "image" | "shape" | "table" | "chart";
 export type Align = "left" | "center" | "right";
 /** Placeholder role: drives the theme font and the "Click to add …" prompt when the box is empty. */
 export type ElementRole = "" | "title" | "subtitle" | "body";
@@ -57,6 +58,10 @@ export interface SlideElement {
   crop: Crop;
   /** Entrance animation played in Present, or null. */
   anim: Anim | null;
+  /** What a `chart` element draws (a snapshot of its Y.Map); null for every other type. */
+  chart: ChartSpec | null;
+  /** Where a chart's data was copied from, if it came from a sheet. */
+  source: ChartSource | null;
 }
 
 export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; transition: Transition; elements: SlideElement[] }
@@ -75,7 +80,7 @@ export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
   x: 160, y: 120, w: 400, h: 120, z: 0,
   fill: "#e2e8f0", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "",
   rot: 0, opacity: 1, role: "", font: "",
-  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: NO_CROP, anim: null,
+  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: NO_CROP, anim: null, chart: null, source: null,
 };
 
 /** What a new element gets from the toolbar: theme references, so a theme switch restyles it. */
@@ -169,10 +174,12 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
     const els: [string, Y.Map<unknown>][] = [];
     const richs: [Y.Map<unknown>, RichDoc][] = [];
     const tables: [Y.Map<unknown>, TableData][] = [];
+    const charts: [Y.Map<unknown>, ChartSpec][] = [];
     (src.get("elements") as Y.Map<Y.Map<unknown>>).forEach((el) => {
       const e = new Y.Map<unknown>();
       el.forEach((v, k) => { if (!(v instanceof Y.AbstractType)) e.set(k, v); });
       const tb = el.get("type") === "table" ? readTable(el) : null; if (tb) tables.push([e, tb]);
+      const ch = el.get("type") === "chart" ? readChart(el) : null; if (ch) charts.push([e, ch]);
       const r = richOf(el); if (r) richs.push([e, r]);
       const t = new Y.Text();
       const text = (el.get("text") as Y.Text | undefined)?.toString() ?? "";
@@ -185,6 +192,7 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
     slides(doc).set(copy, m);
     richs.forEach(([e, r]) => attachRich(e, r));
     tables.forEach(([e, t]) => attachTable(e, t));
+    charts.forEach(([e, c]) => attachChart(e, c));
     order(doc).insert(order(doc).toArray().indexOf(id) + 1, [copy]);
   });
   return copy;
@@ -285,18 +293,19 @@ export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init:
     const base = { ...DEFAULTS, ...spot, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...themed, ...init, z };
     const e = new Y.Map<unknown>();
     e.set("type", type);
-    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP) && !(k === "anim" && cleanAnim(v) === null)) e.set(k, k === "anim" ? cleanAnim(v) : v);
+    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type" && k !== "rich" && k !== "table" && k !== "chart" && k !== "source" && !(k === "crop" && v === NO_CROP) && !(k === "anim" && cleanAnim(v) === null)) e.set(k, k === "anim" ? cleanAnim(v) : v);
     const t = new Y.Text();
     t.insert(0, type === "text" ? (init.rich ? plainOf(init.rich) : (init.text ?? TEXT_PLACEHOLDER)) : "");
     e.set("text", t);
     els.set(id, e);
     if (type === "text" && init.rich) attachRich(e, init.rich);
     if (type === "table") attachTable(e, init.table ?? evenTable(3, 3));
+    if (type === "chart") attachChart(e, cleanChartSpec(init.chart) ?? DEFAULT_CHART, init.source);
   });
   return id;
 }
 
-export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text" | "rich" | "table" | "anim">>;
+export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text" | "rich" | "table" | "anim" | "chart" | "source">>;
 
 export function updateElements(doc: Y.Doc, slideId: string, ids: string[], patch: ElementPatch): void {
   const els = elementsOf(doc, slideId);
@@ -432,6 +441,8 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
       table: type === "table" ? readTable(e) : null,
       crop: cleanCrop(e.get("crop")),
       anim: cleanAnim(e.get("anim")),
+      chart: type === "chart" ? readChart(e) : null,
+      source: type === "chart" ? cleanChartSource(e.get("source")) : null,
       blobId: str(e.get("blobId"), ""),
       rot: normaliseRotation(e.get("rot")),
       opacity: Math.min(1, Math.max(0, num(e.get("opacity"), 1))),
@@ -480,11 +491,13 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
     for (const s of content.slides.slice(0, MAX_SLIDES)) {
       const richs: [Y.Map<unknown>, RichDoc][] = [];
       const tables: [Y.Map<unknown>, TableData][] = [];
+      const charts: [Y.Map<unknown>, ChartSpec, unknown][] = [];
       const els: [string, Y.Map<unknown>][] = s.elements.slice(0, MAX_ELEMENTS).map((el, z) => {
         const e = new Y.Map<unknown>();
         const merged = { ...DEFAULTS, z, ...(el.type === "text" ? { fill: "" } : {}), ...el };
-        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id" && k !== "rich" && k !== "table" && !(k === "crop" && v === NO_CROP) && !(k === "anim" && cleanAnim(v) === null)) e.set(k, k === "crop" ? cleanCrop(v) : k === "anim" ? cleanAnim(v) : v);
+        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id" && k !== "rich" && k !== "table" && k !== "chart" && k !== "source" && !(k === "crop" && v === NO_CROP) && !(k === "anim" && cleanAnim(v) === null)) e.set(k, k === "crop" ? cleanCrop(v) : k === "anim" ? cleanAnim(v) : v);
         if (el.type === "table") tables.push([e, cleanTable(el.table) ?? evenTable(3, 3)]);
+        if (el.type === "chart") charts.push([e, cleanChartSpec(el.chart) ?? DEFAULT_CHART, el.source]);
         const rich = el.type === "text" ? sanitiseRich(el.rich) : null;
         if (rich) richs.push([e, rich]);
         const t = new Y.Text(); const plain = rich ? plainOf(rich) : el.text; if (plain) t.insert(0, plain);
@@ -497,6 +510,7 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
       slides(doc).set(id, sm);
       richs.forEach(([e, r]) => attachRich(e, r));
       tables.forEach(([e, t]) => attachTable(e, t));
+      charts.forEach(([e, c, src]) => attachChart(e, c, src));
       arr.push([id]);
     }
     if (arr.length === 0) addSlideRaw(doc);
@@ -683,4 +697,50 @@ export function moveAnim(doc: Y.Doc, slideId: string, id: string, by: -1 | 1): v
   if (i < 0 || j < 0 || j >= steps.length) return;
   [steps[i], steps[j]] = [steps[j], steps[i]];
   editDeck(doc, () => renumberAnims(els, steps));
+}
+
+// ---- charts ----
+
+/** A chart element's data as a Y.Map (scalars apart from `data`), so a rename and a data refresh by two people never overwrite each other. */
+function attachChart(e: Y.Map<unknown>, c: ChartSpec, source?: unknown): void {
+  const m = new Y.Map<unknown>();
+  e.set("chart", m);
+  m.set("kind", c.kind); m.set("stacked", c.stacked); m.set("title", c.title); m.set("legend", c.legend); m.set("data", c.data);
+  const src = cleanChartSource(source); if (src) e.set("source", src);
+}
+
+function readChart(e: Y.Map<unknown>): ChartSpec | null {
+  const m = e.get("chart");
+  if (!(m instanceof Y.Map)) return null;
+  return cleanChartSpec({ kind: m.get("kind"), stacked: m.get("stacked"), title: m.get("title"), legend: m.get("legend"), data: m.get("data") });
+}
+
+export function addChart(doc: Y.Doc, slideId: string, spec: ChartSpec = DEFAULT_CHART, source?: ChartSource): string | null {
+  return addElement(doc, slideId, "chart", { chart: spec, source: source ?? null, w: 640, h: 400, fill: "" });
+}
+
+const chartMap = (doc: Y.Doc, slideId: string, id: string): { e: Y.Map<unknown>; m: Y.Map<unknown> } | null => {
+  const e = elementsOf(doc, slideId)?.get(id); const m = e?.get("chart");
+  return e && e.get("type") === "chart" && m instanceof Y.Map ? { e, m } : null;
+};
+
+/** Change a chart's kind, title, legend or stacking; keys not given, and values that are not valid, are left alone. */
+export function setChart(doc: Y.Doc, slideId: string, id: string, patch: Partial<Pick<ChartSpec, "kind" | "stacked" | "title" | "legend">>): void {
+  const c = chartMap(doc, slideId, id); if (!c) return;
+  editDeck(doc, () => {
+    if (typeof patch.kind === "string" && cleanChartSpec({ ...DEFAULT_CHART, kind: patch.kind })) c.m.set("kind", patch.kind as ChartKind);
+    if (typeof patch.stacked === "boolean") c.m.set("stacked", patch.stacked);
+    if (typeof patch.title === "string") c.m.set("title", patch.title.slice(0, 100));
+    if (typeof patch.legend === "boolean") c.m.set("legend", patch.legend);
+  });
+}
+
+/** Replace a chart's categories and series (and, when given, where they came from). */
+export function setChartData(doc: Y.Doc, slideId: string, id: string, data: ChartData, source?: ChartSource): void {
+  const c = chartMap(doc, slideId, id); if (!c) return;
+  const clean = cleanChartSpec({ ...DEFAULT_CHART, data })?.data; if (!clean) return;
+  editDeck(doc, () => {
+    c.m.set("data", clean);
+    const src = source ? cleanChartSource(source) : null; if (src) c.e.set("source", src);
+  });
 }

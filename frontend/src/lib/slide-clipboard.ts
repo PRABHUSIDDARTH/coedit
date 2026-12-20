@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { sanitiseRich } from "./slide-rich";
 import { isShapeKind } from "./slide-shapes";
+import { cleanChartSource, cleanChartSpec } from "./chart";
 import { cleanAnim } from "./slide-motion";
 import { cleanCrop, cleanTable } from "./slide-table";
 import { safeColour as colour, safeFont as font } from "./slide-themes";
@@ -14,7 +15,7 @@ export interface ClipboardPayload { version: 1; elements: ImportedElement[] }
 
 const MAX_RAW = 5 * 1024 * 1024;
 const MAX_STRING = 20_000;
-const TYPES: ElementType[] = ["text", "rect", "ellipse", "line", "image", "shape", "table"];
+const TYPES: ElementType[] = ["text", "rect", "ellipse", "line", "image", "shape", "table", "chart"];
 
 export function serializeElements(elements: SlideElement[]): { json: string; text: string } {
   const sorted = [...elements].sort((a, b) => a.z - b.z);
@@ -32,6 +33,7 @@ function cleanElement(raw: unknown): ImportedElement | null {
   if (typeof raw !== "object" || raw === null) return null;
   const o = raw as Record<string, unknown>;
   if (!TYPES.includes(o.type as ElementType)) return null;
+  if (o.type === "chart" && !cleanChartSpec(o.chart)) return null;
   const box = clampRect({ x: fin(o.x, DEFAULTS.x), y: fin(o.y, DEFAULTS.y), w: fin(o.w, DEFAULTS.w), h: fin(o.h, DEFAULTS.h) });
   return {
     type: o.type as ElementType, ...box,
@@ -47,6 +49,7 @@ function cleanElement(raw: unknown): ImportedElement | null {
     crop: cleanCrop(o.crop),
     anim: cleanAnim(o.anim),
     ...(o.type === "table" ? { table: cleanTable(o.table) } : {}),
+    ...(o.type === "chart" ? { chart: cleanChartSpec(o.chart), source: cleanChartSource(o.source) } : {}),
     ...(o.type === "text" && o.rich != null ? { rich: sanitiseRich(o.rich) } : {}),
   };
 }

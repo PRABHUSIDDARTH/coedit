@@ -1055,3 +1055,20 @@ describe("comments in the editor", () => {
     expect(document.body.textContent).toContain("from Bob");
   });
 });
+
+describe("the chart element in the editor", () => {
+  it("Add chart adds a selected chart with the sample data; viewers do not get the button", async () => {
+    await click(button("Add chart"));
+    const [c] = elements();
+    expect(c).toMatchObject({ type: "chart" });
+    expect(c.chart!.data.categories).toEqual(["Q1", "Q2", "Q3"]);
+    expect(document.querySelector("[data-handles]")).not.toBeNull();
+    expect(document.querySelector('svg[role="img"]')).not.toBeNull();
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    box.readOnly = false;
+    expect(button("Add chart").disabled).toBe(true);
+  });
+});
