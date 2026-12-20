@@ -2,7 +2,7 @@
 
 import { toast } from "sonner";
 import { exportPptx } from "@/lib/pptx";
-import { Group, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMe } from "@/api/auth";
 import { downloadUrl, useUpload, type FileEntry } from "@/api/workspaces";
@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { Present } from "./present";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LAYOUTS } from "@/lib/slide-layouts";
+import { SHAPES } from "@/lib/slide-shapes";
 import { FONT_CHOICES, getTheme, resolveColor, THEME_TOKENS, THEMES, type SlideTheme } from "@/lib/slide-themes";
 import { slideFontsClass } from "./fonts";
 import { ElementView, SlideView, textStyle } from "./slide-view";
@@ -118,9 +119,9 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   }, [doc, slideId, editing, readOnly]);
   const patch = useCallback((p: ElementPatch) => { if (slide && selIds.length && !readOnly) updateElements(doc, slide.id, selIds, p); }, [doc, slide, selIds, readOnly]);
 
-  const add = (type: ElementType) => {
+  const add = (type: ElementType, init: Partial<SlideElement> = {}) => {
     if (!slide || readOnly) return;
-    const id = addElement(doc, slide.id, type);
+    const id = addElement(doc, slide.id, type, init);
     if (id) { selection.set([id]); if (type === "text") setEditing(id); }
   };
 
@@ -273,6 +274,22 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               <div className="font-medium capitalize">{selEls.length > 1 ? `${selEls.length} elements` : sel.type}</div>
               {sel.type !== "line" && sel.type !== "image" && <Color label="Fill" theme={theme} value={sel.fill || "#ffffff"} disabled={readOnly} onChange={(v) => patch({ fill: v })} onClear={sel.type === "text" ? () => patch({ fill: "" }) : undefined} />}
               {sel.type !== "image" && <Color label={sel.type === "line" ? "Line colour" : "Outline"} theme={theme} value={sel.stroke || "#0f172a"} disabled={readOnly} onChange={(v) => patch({ stroke: v })} onClear={sel.type === "line" ? undefined : () => patch({ stroke: "" })} />}
+              {sel.type !== "text" && sel.type !== "image" && (
+                <>
+                  <label className="block text-xs text-ink-3">Outline width
+                    <input type="number" aria-label="Outline width" min={0} max={40} placeholder="Default" value={sel.strokeWidth || ""} disabled={readOnly}
+                      onChange={(e) => { const n = Number(e.target.value); if (e.target.value !== "" && Number.isFinite(n)) patch({ strokeWidth: Math.max(0, Math.min(40, n)) }); }}
+                      className="mt-1 w-full rounded border border-border bg-panel px-2 py-1 text-sm text-ink" />
+                  </label>
+                  {sel.type === "line" && (
+                    <div className="flex gap-1">
+                      {([["Dashed", "dash", sel.dash], ["Start arrow", "arrowStart", sel.arrowStart], ["End arrow", "arrowEnd", sel.arrowEnd]] as const).map(([label, key, on]) => (
+                        <Button key={key} type="button" size="sm" variant={on ? "default" : "outline"} aria-label={label} aria-pressed={on} disabled={readOnly} onClick={() => patch({ [key]: !on })}>{label}</Button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
               {sel.type === "text" && (
                 <>
                   <Color label="Text colour" theme={theme} value={sel.color} disabled={readOnly} onChange={(v) => patch({ color: v })} />
@@ -330,7 +347,21 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         {tool("Add text box", Type, () => add("text"))}
         {tool("Add rectangle", Square, () => add("rect"))}
         {tool("Add ellipse", Circle, () => add("ellipse"))}
-        {tool("Add line", Minus, () => add("line"))}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label="Add shape" title="Add shape" disabled={readOnly}><Shapes className="size-4" /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {SHAPES.map((sh) => <DropdownMenuItem key={sh.id} onSelect={() => add("shape", { shape: sh.id })}>{sh.name}</DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label="Add line" title="Add line" disabled={readOnly}><Minus className="size-4" /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem onSelect={() => add("line")}>Line</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => add("line", { arrowEnd: true })}>Arrow</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => add("line", { arrowStart: true, arrowEnd: true })}>Double arrow</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => add("line", { dash: true })}>Dashed line</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         {<Button type="button" variant="ghost" size="sm" aria-label="Add image" title="Add image" disabled={readOnly || upload.isPending} onClick={() => imageInput.current?.click()}><ImageIcon className="size-4" /></Button>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label="Theme" title="Theme" disabled={readOnly}><Palette className="size-4" /></Button></DropdownMenuTrigger>

@@ -381,6 +381,57 @@ describe("slides editor", () => {
       });
     });
   });
+
+  describe("shape and line tools", () => {
+    const open = (label: string) => act(async () => { button(label).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const item = (text: string) => [...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent?.trim() === text)!;
+    const toggle = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+
+    it("the Shape menu adds the chosen shape, selected", async () => {
+      await open("Add shape");
+      expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent)).toEqual(["Rounded rectangle", "Triangle", "Diamond", "Right arrow", "Chevron", "Star", "Speech bubble"]);
+      await click(item("Star"));
+      expect(elements()).toHaveLength(1);
+      expect(elements()[0]).toMatchObject({ type: "shape", shape: "star" });
+      expect(document.querySelector('aside[aria-label="Properties"]')!.textContent).toContain("shape");
+    });
+
+    it("the Line menu adds plain, arrow, double-arrow and dashed lines", async () => {
+      for (const name of ["Line", "Arrow", "Double arrow", "Dashed line"]) { await open("Add line"); await click(item(name)); }
+      expect(elements().map((e) => [e.type, e.arrowStart, e.arrowEnd, e.dash])).toEqual([
+        ["line", false, false, false], ["line", false, true, false], ["line", true, true, false], ["line", false, false, true],
+      ]);
+    });
+
+    it("toggles a line's end arrow, dash and start arrow from the inspector", async () => {
+      await open("Add line"); await click(item("Line"));
+      await click(toggle("End arrow")); expect(elements()[0].arrowEnd).toBe(true);
+      expect(toggle("End arrow").getAttribute("aria-pressed")).toBe("true");
+      await click(toggle("End arrow")); expect(elements()[0].arrowEnd).toBe(false);
+      await click(toggle("Start arrow")); expect(elements()[0].arrowStart).toBe(true);
+      await click(toggle("Dashed")); expect(elements()[0].dash).toBe(true);
+    });
+
+    it("writes the outline width, clamped, and ignores non-numbers", async () => {
+      await click(button("Add rectangle"));
+      const width = () => document.querySelector<HTMLInputElement>('input[aria-label="Outline width"]')!;
+      await type(width(), "12"); expect(elements()[0].strokeWidth).toBe(12);
+      await type(width(), "-5"); expect(elements()[0].strokeWidth).toBe(0);
+      await type(width(), "99"); expect(elements()[0].strokeWidth).toBe(40);
+      await type(width(), "abc"); expect(elements()[0].strokeWidth).toBe(40);
+    });
+
+    it("disables the tools for viewers and keeps the rectangle, ellipse and text buttons", async () => {
+      expect(button("Add rectangle")).not.toBeNull(); expect(button("Add ellipse")).not.toBeNull(); expect(button("Add text box")).not.toBeNull();
+      expect(button("Add shape").disabled).toBe(false);
+      await act(async () => root.unmount());
+      box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+      const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+      await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+      expect(button("Add shape").disabled).toBe(true); expect(button("Add line").disabled).toBe(true);
+      box.readOnly = false;
+    });
+  });
 });
 
 function rgb(hex: string): string {
