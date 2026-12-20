@@ -19,7 +19,9 @@ export const DEFAULT_CHART: ChartSpec = {
 
 const plain = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
-const text = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
+/** Control characters XML 1.0 cannot hold (a vertical tab pasted into a cell would make an unopenable .pptx). */
+const xmlSafe = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+const text = (v: unknown, max: number): string => (typeof v === "string" ? xmlSafe(v).slice(0, max) : "");
 const when = (v: unknown): string => (typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? v : "");
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= CHART_LIMITS.value ? v : null);
 
@@ -30,13 +32,13 @@ export function cleanChartSpec(v: unknown): ChartSpec | null {
   const d = plain(own(o, "data")); if (!d) return null;
   const cats = own(d, "categories"), sers = own(d, "series");
   if (!Array.isArray(cats) || !Array.isArray(sers)) return null;
-  const categories = cats.slice(0, CHART_LIMITS.categories).map((c) => (typeof c === "string" || typeof c === "number" ? String(c).slice(0, CHART_LIMITS.name) : ""));
+  const categories = cats.slice(0, CHART_LIMITS.categories).map((c) => (typeof c === "string" || typeof c === "number" ? xmlSafe(String(c)).slice(0, CHART_LIMITS.name) : ""));
   const series: ChartData["series"] = [];
   for (const s of sers) {
     if (series.length >= CHART_LIMITS.series) break;
     const so = plain(s); const name = so && own(so, "name"); const vals = so && own(so, "values");
     if (typeof name !== "string" || !Array.isArray(vals)) continue;
-    series.push({ name: name.slice(0, CHART_LIMITS.name), values: categories.map((_, i) => num(vals[i])) });
+    series.push({ name: xmlSafe(name).slice(0, CHART_LIMITS.name), values: categories.map((_, i) => num(vals[i])) });
   }
   return { kind: kind as ChartKind, stacked: own(o, "stacked") === true, title: text(own(o, "title"), CHART_LIMITS.title), legend: own(o, "legend") === true, data: { categories, series } };
 }
@@ -44,7 +46,7 @@ export function cleanChartSpec(v: unknown): ChartSpec | null {
 export function cleanChartSource(v: unknown): ChartSource | null {
   const o = plain(v); if (!o) return null;
   const fileId = own(o, "fileId"), range = own(o, "range"), header = own(o, "header"), seriesIn = own(o, "seriesIn");
-  if (typeof fileId !== "string" || !fileId || fileId.length > 100 || typeof range !== "string" || !parseRange(range) || typeof header !== "boolean") return null;
+  if (typeof fileId !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(fileId) || typeof range !== "string" || !parseRange(range) || typeof header !== "boolean") return null;
   if (seriesIn !== "cols" && seriesIn !== "rows") return null;
   return { fileId, range: range.trim().toUpperCase(), header, seriesIn, at: when(own(o, "at")) };
 }
@@ -72,12 +74,12 @@ export function chartFromRange(values: string[][], opts: { header: boolean; seri
   if (g.length === 0 || g[0].length === 0 || g.every((r) => r.every((c) => c.trim() === ""))) return { categories: [], series: [] };
   const body = opts.header ? g.slice(1) : g;
   const first = opts.header ? 1 : 0;
-  const categories = body.slice(0, CHART_LIMITS.categories).map((r, i) => (opts.header ? String(r[0] ?? "") : String(i + 1)).slice(0, CHART_LIMITS.name));
+  const categories = body.slice(0, CHART_LIMITS.categories).map((r, i) => xmlSafe(opts.header ? String(r[0] ?? "") : String(i + 1)).slice(0, CHART_LIMITS.name));
   const width = g[0].length - first;
   const series: ChartData["series"] = [];
   for (let j = 0; j < width && series.length < CHART_LIMITS.series; j++) {
     const col = first + j;
-    const head = opts.header ? String(g[0][col] ?? "").trim() : "";
+    const head = opts.header ? xmlSafe(String(g[0][col] ?? "")).trim() : "";
     series.push({ name: (head || `Series ${j + 1}`).slice(0, CHART_LIMITS.name), values: body.slice(0, CHART_LIMITS.categories).map((r) => parseCell(String(r[col] ?? ""))) });
   }
   return { categories, series };

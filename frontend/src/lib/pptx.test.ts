@@ -347,7 +347,13 @@ describe("chart export", () => {
     for (const x of xml) { expect(x).toContain("North"); expect(x).toContain("South"); expect(x).toContain("Revenue"); }
     expect(xml[0]).toContain("Cost");
     expect(xml[3]).not.toContain("Cost"); // a pie draws the first series only
-    expect(xml[0]).toMatch(/<c:v>0<\/c:v>/);
+    expect(xml[1]).toContain("<c:dispBlanksAs val=\"gap\"/>"); // a blank cell is a gap, not a zero
+  });
+  it("writes a blank cell as blank and drops negative pie values", async () => {
+    const d = { categories: ["a", "b", "c"], series: [{ name: "s", values: [5, null, -3] as (number | null)[] }] };
+    const { xml } = await parts(await exportPptx(snap(chartEl("l", { kind: "line", data: d }), chartEl("p", { kind: "pie", data: d })), "Deck"));
+    expect(xml[0]).not.toMatch(/<c:v>0<\/c:v>/); expect(xml[0]).not.toContain("<c:v>-3</c:v>".replace("-3", "NaN"));
+    expect(xml[1]).not.toContain("<c:v>-3</c:v>");
   });
   it("stacks only when asked, and shows the title and legend only when set", async () => {
     const { xml } = await parts(await exportPptx(snap(chartEl("a", { stacked: true, title: "Sales", legend: true }), chartEl("b", { stacked: false })), "Deck"));

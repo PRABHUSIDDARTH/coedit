@@ -11,16 +11,17 @@ const PRESET: Record<string, string> = { roundRect: "roundRect", triangle: "tria
 const SHAPE_OF_PRESET = Object.fromEntries(Object.entries(PRESET).map(([k, v]) => [v, k])) as Record<string, string>;
 const hex = (c: string) => { const h = c.replace("#", "").toUpperCase(); return h.length === 3 ? [...h].map((d) => d + d).join("") : h; };
 
-/** A chart spec as pptxgenjs's addChart arguments: native, editable in PowerPoint; `null` becomes 0 because the format has no gap. */
+/** A chart spec as pptxgenjs's addChart arguments: native, editable in PowerPoint; a blank cell stays blank (a gap); a pie takes no negative or blank slices. */
 function chartArgs(pptx: { charts: Record<"BAR" | "LINE" | "AREA" | "PIE", unknown> }, c: ChartSpec, pos: { x: number; y: number; w: number; h: number }, col: (v: string) => string): { type: never; rows: never; opts: never } {
   const { categories, series } = c.data;
   const labels = categories.length ? categories : [" "];
   const used = c.kind === "pie" ? series.slice(0, 1) : series;
-  const rows = (used.length ? used : [{ name: " ", values: [] as (number | null)[] }]).map((s) => ({ name: s.name || " ", labels, values: labels.map((_, i) => s.values[i] ?? 0) }));
+  const rows = (used.length ? used : [{ name: " ", values: [] as (number | null)[] }]).map((s) => ({ name: s.name || " ", labels, values: labels.map((_, i) => { const v = s.values[i] ?? null; return c.kind === "pie" ? Math.max(0, v ?? 0) : v; }) }));
   const palette = (c.kind === "pie" ? labels : rows).map((_, i) => hex(CHART_COLORS[i % CHART_COLORS.length]));
   const type = { bar: pptx.charts.BAR, line: pptx.charts.LINE, area: pptx.charts.AREA, pie: pptx.charts.PIE }[c.kind];
   const opts = {
     ...pos, chartColors: palette, showLegend: c.legend, legendPos: "b", legendColor: hex(col("theme:text")),
+    displayBlanksAs: "gap" as const,
     showTitle: c.title !== "", ...(c.title ? { title: c.title, titleColor: hex(col("theme:text")), titleFontSize: 16 } : {}),
     catAxisLabelColor: hex(col("theme:text")), valAxisLabelColor: hex(col("theme:text")),
     ...(c.kind === "bar" ? { barDir: "col" as const } : {}),

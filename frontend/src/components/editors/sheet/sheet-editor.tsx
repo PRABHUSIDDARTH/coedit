@@ -16,7 +16,7 @@ import { downloadText, withExtension } from "@/lib/download";
 import { cellKey, columnName, COLS, ROWS, SheetEngine } from "@/lib/formula";
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
-import { bindSheet, createSheetHistory, editSheet, writeCell } from "@/lib/sheet";
+import { bindSheet, createSheetHistory, editSheet, readCharts, writeCell } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
 import { ChartPanel } from "./chart-panel";
 import { alignsRight, formatCell, STATUS_TONE } from "./format";
@@ -36,6 +36,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const chartList = useMemo(() => session.doc.getArray<unknown>("charts"), [session]);
   const history = useMemo(() => createSheetHistory(cells, typeMap, chartList), [cells, typeMap, chartList]);
   const [chartsOpen, setChartsOpen] = useState(false);
+  // Show a sheet's charts as soon as it has any: they are part of what the sheet says, not a tool to go looking for.
+  useEffect(() => { if (synced && readCharts(session.doc).length > 0) setChartsOpen(true); }, [synced, session]);
   const engine = useMemo(() => new SheetEngine(), []); // no destroy: React's dev double-mount would break it
 
   // Keep the engine and the grid in step with the shared map; `version` re-renders on every change.

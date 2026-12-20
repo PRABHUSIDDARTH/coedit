@@ -92,3 +92,17 @@ describe("chartFromRange on blank cells", () => {
     expect(chartFromRange([["", ""], ["", "5"]], { header: false, seriesIn: "rows" }).series.length).toBeGreaterThan(0);
   });
 });
+
+describe("review fixes", () => {
+  it("accepts only plain ids as a source file, so no id can reshape the request URL", () => {
+    const ok = { range: "A1:B2", header: true, seriesIn: "cols", at: "" };
+    for (const id of ["../auth/logout-all?", "a/b", "%2e%2e", "x#y", "a b", "", "x".repeat(65), "a.b"]) expect(cleanChartSource({ ...ok, fileId: id })).toBeNull();
+    expect(cleanChartSource({ ...ok, fileId: "c36e1570-104a-40b5-9a90-b8515e1a479d" })).not.toBeNull();
+  });
+  it("strips control characters XML cannot hold from every text", () => {
+    const c = cleanChartSpec({ kind: "bar", title: "a\u0000b\u000bc", data: { categories: ["x\u0001y"], series: [{ name: "s\u001fn", values: [1] }] } })!;
+    expect(c.title).toBe("abc"); expect(c.data.categories).toEqual(["xy"]); expect(c.data.series[0].name).toBe("sn");
+    expect(chartFromRange([["h\u0002", "v"], ["c\u0003", "1"]], { header: true, seriesIn: "cols" }).categories).toEqual(["c"]);
+  });
+});
+
