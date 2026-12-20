@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { addElement, addSlide, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { addElement, addSlide, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import type { Editor } from "@tiptap/core";
 import { getTheme } from "@/lib/slide-themes";
@@ -576,3 +576,100 @@ async function type(input: HTMLInputElement, value: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+describe("tables in the editor", () => {
+  const cells = () => [...document.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Cell row"]')];
+  const table = () => elements().find((e) => e.type === "table")!;
+  const openTable = async () => {
+    await click(button("Add table"));
+    const hit = document.querySelector(`[data-element="${table().id}"]`)!;
+    await act(async () => { hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    await settle();
+  };
+  const setValue = (ta: HTMLTextAreaElement, v: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(ta, v);
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const key = (el: Element, k: string, shift = false) => act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey: shift, bubbles: true, cancelable: true })); });
+
+  it("Add table puts a 3 x 3 table on the slide, selected, and double-click opens its cells", async () => {
+    await click(button("Add table"));
+    expect(table().table!.rows).toHaveLength(3);
+    expect(cells()).toHaveLength(0);
+    await openTable();
+    expect(cells()).toHaveLength(9);
+    expect(document.activeElement).toBe(cells()[0]);
+  });
+  it("typing in a cell reaches the deck", async () => {
+    await openTable();
+    await setValue(cells()[0], "A1");
+    expect(table().table!.rows[0][0]).toBe("A1");
+  });
+  it("Tab moves to the next cell, and Tab in the last cell adds a row", async () => {
+    await openTable();
+    await key(cells()[0], "Tab");
+    expect(document.activeElement).toBe(cells()[1]);
+    await key(cells()[1], "Tab", true);
+    expect(document.activeElement).toBe(cells()[0]);
+    await key(cells()[8], "Tab");
+    expect(table().table!.rows).toHaveLength(4);
+    expect(document.activeElement).toBe(cells()[9]);
+  });
+  it("Escape leaves cell editing", async () => {
+    await openTable();
+    await key(cells()[0], "Escape");
+    expect(cells()).toHaveLength(0);
+  });
+  it("the inspector adds and removes rows and columns and flips the header", async () => {
+    await openTable();
+    const dims = () => [table().table!.rows.length, table().table!.colW.length];
+    await click(button("Insert row below")); expect(dims()).toEqual([4, 3]);
+    await click(button("Insert row above")); expect(dims()).toEqual([5, 3]);
+    await click(button("Delete row")); expect(dims()).toEqual([4, 3]);
+    await click(button("Insert column right")); expect(dims()).toEqual([4, 4]);
+    await click(button("Insert column left")); expect(dims()).toEqual([4, 5]);
+    await click(button("Delete column")); expect(dims()).toEqual([4, 4]);
+    expect(button("Header row").getAttribute("aria-pressed")).toBe("true");
+    await click(button("Header row"));
+    expect(table().table!.header).toBe(false);
+  });
+  it("Delete row and Delete column do nothing on a one-by-one table", async () => {
+    await openTable();
+    for (let i = 0; i < 4; i++) { await click(button("Delete row")); await click(button("Delete column")); }
+    expect([table().table!.rows.length, table().table!.colW.length]).toEqual([1, 1]);
+  });
+  it("a peer deleting the row being edited does not break the editor", async () => {
+    await openTable();
+    await key(cells()[8], "Tab"); // now in row 4
+    expect(() => { act(() => { removeTableRow(box.doc, readDeck(box.doc)[0].id, table().id, 3); }); }).not.toThrow();
+    await settle();
+    expect(cells().length).toBe(9);
+  });
+  it("a peer deleting the whole table leaves edit mode and the stage usable", async () => {
+    await openTable();
+    await act(async () => { deleteElements(box.doc, readDeck(box.doc)[0].id, [table().id]); });
+    expect(cells()).toHaveLength(0);
+    await click(button("Add rectangle"));
+    expect(elements().some((e) => e.type === "rect")).toBe(true);
+  });
+  it("undo removes the cell text, then the table", async () => {
+    await click(button("Add table")); await new Promise((r) => setTimeout(r, 450));
+    const hit = document.querySelector(`[data-element="${table().id}"]`)!;
+    await act(async () => { hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    await setValue(cells()[0], "Hi"); await new Promise((r) => setTimeout(r, 450));
+    await click(button("Undo")); expect(table().table!.rows[0][0]).toBe("");
+    await click(button("Undo")); expect(elements().some((e) => e.type === "table")).toBe(false);
+  });
+  it("a viewer sees a table but cannot add or edit one", async () => {
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    addTable(box.doc, readDeck(box.doc)[0].id, 2, 2);
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    expect(button("Add table").disabled).toBe(true);
+    const hit = document.querySelector(`[data-element="${table().id}"]`)!;
+    await act(async () => { hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(cells()).toHaveLength(0);
+    expect(document.querySelectorAll('[data-testid="stage"] td, [data-testid="stage"] th').length).toBe(4);
+    box.readOnly = false;
+  });
+});

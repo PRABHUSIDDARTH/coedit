@@ -34,7 +34,8 @@ export function cleanCrop(raw: unknown): Crop {
   if (typeof raw !== "object" || raw === null) return { ...NO_CROP };
   const o = raw as Record<string, unknown>;
   const side = (v: unknown) => (fin(v) ? Math.min(CROP_MAX, Math.max(0, v)) : 0);
-  let l = side(o.l), r = side(o.r), t = side(o.t), b = side(o.b);
+  const l = side(o.l), t = side(o.t);
+  let r = side(o.r), b = side(o.b);
   if (l + r > CROP_MAX) r = CROP_MAX - l;
   if (t + b > CROP_MAX) b = CROP_MAX - t;
   return { l, t, r, b };
