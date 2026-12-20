@@ -5,6 +5,14 @@ const num = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 
 export const isNumeric = (t: ColumnType) => t === "number" || t === "currency" || t === "percent";
 
+const NUMBER_TEXT = /^[-+]?(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?(e[-+]?\d+)?%?$/i;
+
+/** Right-align like other spreadsheets: numeric columns always, and in an untyped (text) column any cell whose shown value is a number. */
+export function alignsRight(type: ColumnType, shown: string): boolean {
+  if (isNumeric(type)) return true;
+  return type === "text" && /\d/.test(shown) && NUMBER_TEXT.test(shown.trim());
+}
+
 /** Format a computed value (what SheetEngine.display returns) for a column type. Display only: the raw input is never changed. */
 export function formatCell(value: string, type: ColumnType): string {
   if (value === "" || value.startsWith("#")) return value; // empty or an error code

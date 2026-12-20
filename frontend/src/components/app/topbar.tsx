@@ -15,12 +15,13 @@ export function TopBar() {
       <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu /></Button>
       <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
         {KindIcon && <KindIcon className="size-4 shrink-0 text-ink-3" aria-hidden />}
-        <h1 className="truncate font-medium text-ink">{meta?.title ?? "Home"}</h1>
+        <h1 className="truncate font-medium text-ink" title={meta?.title ?? "Home"}>{meta?.title ?? "Home"}</h1>
       </div>
       {meta && meta.peers.length > 0 && <AvatarStack people={meta.peers} size={26} />}
-      <Button variant="outline" size="sm" onClick={() => setShareOpen(true)}><Share2 /> Share</Button>
+      {/* On phones the title gets the room: Share drops its label, and the theme switch lives in the command palette (Search). */}
+      <Button variant="outline" size="sm" aria-label="Share" onClick={() => setShareOpen(true)}><Share2 /><span className="hidden sm:inline">Share</span></Button>
       <Button variant="ghost" size="icon" className="sm:hidden" aria-label="Search" onClick={() => setPaletteOpen(true)}><Search /></Button>
-      <ThemeToggle />
+      <ThemeToggle className="hidden sm:inline-flex" />
     </header>
   );
 }

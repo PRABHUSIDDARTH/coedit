@@ -18,7 +18,7 @@ import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
 import { bindSheet, createSheetHistory, editSheet, writeCell } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
-import { formatCell, isNumeric, STATUS_TONE } from "./format";
+import { alignsRight, formatCell, STATUS_TONE } from "./format";
 
 const ICONS: Record<ColumnType, React.ElementType> = { text: Type, number: Hash, currency: DollarSign, percent: Percent, date: Calendar, status: Tag };
 const TONE = { success: "bg-success/15 text-success", info: "bg-info/15 text-info", warning: "bg-warning/20 text-warning", danger: "bg-danger/15 text-danger" } as const;
@@ -178,9 +178,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
                   return (
                     <td key={c} role="gridcell" aria-selected={selected} onMouseDown={() => { if (!editing) { if (edit) commit(); setSel({ row: r, col: c }); } }} onDoubleClick={() => startEdit({ row: r, col: c }, engine.raw(key))}
                       style={selected ? { outline: `2px solid ${seatColor(seatForUser(me.id))}`, outlineOffset: -2 } : peer ? { outline: `2px solid ${seatColor(peer.seat)}`, outlineOffset: -2 } : undefined}
-                      className={cn("relative h-8 max-w-0 truncate border-b border-r border-border bg-panel px-2", isNumeric(t) && "text-right font-mono text-[13px]", err && "text-danger")}>
+                      className={cn("relative h-8 max-w-0 truncate border-b border-r border-border bg-panel px-2", alignsRight(t, shown) && "text-right font-mono text-[13px]", err && "text-danger")}>
                       {editing ? (
-                        <input ref={cellInput} aria-label={`Edit ${key}`} className={cn("absolute inset-0 z-10 w-full bg-panel px-2 font-mono text-[13px] text-ink outline-none", isNumeric(t) && "text-right")}
+                        <input ref={cellInput} aria-label={`Edit ${key}`} className={cn("absolute inset-0 z-10 w-full bg-panel px-2 font-mono text-[13px] text-ink outline-none", alignsRight(t, shown) && "text-right")}
                           value={edit.value} onChange={(e) => setEdit({ pos: edit.pos, value: e.target.value })} onBlur={() => commit()}
                           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit([1, 0]); } else if (e.key === "Tab") { e.preventDefault(); commit([0, e.shiftKey ? -1 : 1]); } else if (e.key === "Escape") { setEdit(null); grid.current?.focus(); } }} />
                       ) : t === "status" && shown ? (
