@@ -3,16 +3,17 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { addSlide, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { addElement, addSlide, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import { getTheme } from "@/lib/slide-themes";
 
-const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false }));
+const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false, upload: vi.fn() }));
 vi.mock("@/lib/collab/session", () => ({
   useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: undefined, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
 }));
 vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => [] }));
 vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "Tester" } }) }));
-vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: vi.fn() }), downloadUrl: () => "" }));
+vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
 vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
 vi.mock("./fonts", () => ({ slideFontsClass: "" })); // next/font runs only in the Next build
@@ -167,6 +168,154 @@ describe("slides editor", () => {
     await click(button("Slide 2"));
     expect(document.querySelector('[data-testid="stage"]')!.textContent).not.toContain("Click to add");
     box.readOnly = false;
+  });
+
+  describe("selecting and arranging several elements", () => {
+    const SCALE = 800 / 1280; // the stage's width in jsdom, over the slide's
+    const sid = () => readDeck(box.doc)[0].id;
+    const stage = () => document.querySelector<HTMLElement>('[data-testid="stage"]')!;
+    const props = () => document.querySelector('aside[aria-label="Properties"]')!.textContent ?? "";
+    const hit = (id: string) => document.querySelector(`[data-element="${id}"]`)!;
+    const ptr = (el: Element, type: string, x: number, y: number, shiftKey = false, altKey = false) =>
+      act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x * SCALE, clientY: y * SCALE, shiftKey, altKey })); });
+    const clickEl = async (id: string, shift = false) => { await ptr(hit(id), "pointerdown", 0, 0, shift); await ptr(stage(), "pointerup", 0, 0, shift); };
+    const addTwo = async () => {
+      const a = addElement(box.doc, sid(), "rect", { x: 100, y: 100, w: 50, h: 50 })!;
+      const b = addElement(box.doc, sid(), "rect", { x: 300, y: 100, w: 50, h: 50 })!;
+      await act(async () => {}); return [a, b] as const;
+    };
+    const key = (k: string, mods: KeyboardEventInit = {}) => act(async () => { document.querySelector('[role="toolbar"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...mods })); });
+    const clip = (data: Record<string, string> = {}, files: File[] = []) => {
+      const store: Record<string, string> = { ...data };
+      return { store, dt: { setData: (k: string, v: string) => { store[k] = v; }, getData: (k: string) => store[k] ?? "", files } };
+    };
+    const fire = (type: "copy" | "cut" | "paste", dt: unknown) => act(async () => {
+      const ev = new Event(type, { bubbles: true, cancelable: true }); Object.assign(ev, { clipboardData: dt });
+      document.querySelector('[role="toolbar"]')!.dispatchEvent(ev);
+    });
+
+    it("shift-click adds to the selection", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); expect(props()).toContain("rect");
+      await clickEl(b, true); expect(props()).toContain("2 elements");
+    });
+
+    it("a marquee selects what it touches and a click on empty stage clears", async () => {
+      await addTwo();
+      await ptr(stage(), "pointerdown", 20, 20); await ptr(stage(), "pointermove", 500, 400); await ptr(stage(), "pointerup", 500, 400);
+      expect(props()).toContain("2 elements");
+      await ptr(stage(), "pointerdown", 900, 600); await ptr(stage(), "pointerup", 900, 600);
+      expect(props()).toContain("Slide background");
+    });
+
+    it("moves the selection together as one undo step", async () => {
+      const [a, b] = await addTwo();
+      await new Promise((r) => setTimeout(r, 450)); // past the undo manager's capture window, so adding the boxes is its own step
+      await clickEl(a); await clickEl(b, true);
+      await ptr(hit(a), "pointerdown", 0, 0); await ptr(stage(), "pointermove", 100, 20); await ptr(stage(), "pointerup", 100, 20);
+      expect(elements().map((e) => [e.x, e.y])).toEqual([[200, 120], [400, 120]]);
+      await click(button("Undo"));
+      expect(elements().map((e) => [e.x, e.y])).toEqual([[100, 100], [300, 100]]);
+    });
+
+    it("resizes the selection's bounding box, scaling each member", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true);
+      const se = document.querySelector('[data-handle="se"]')!; // bounds are x 100..350, y 100..150
+      await ptr(se, "pointerdown", 350, 150); await ptr(stage(), "pointermove", 600, 150); await ptr(stage(), "pointerup", 600, 150);
+      expect(elements().map((e) => [e.x, e.w])).toEqual([[100, 100], [500, 100]]);
+    });
+
+    it("groups, selects a group as one, and ungroups", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true);
+      await click(button("Group"));
+      expect(new Set(elements().map((e) => e.groupId)).size).toBe(1);
+      await ptr(stage(), "pointerdown", 900, 600); await ptr(stage(), "pointerup", 900, 600);
+      await clickEl(a); expect(props()).toContain("2 elements");
+      await click(button("Ungroup"));
+      expect(elements().map((e) => e.groupId)).toEqual(["", ""]);
+    });
+
+    it("deleting a grouped element deletes the group, and arrows nudge all", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true); await click(button("Group"));
+      await key("ArrowRight", { shiftKey: true });
+      expect(elements().map((e) => e.x)).toEqual([110, 310]);
+      await key("Delete");
+      expect(elements()).toHaveLength(0);
+    });
+
+    it("Ctrl+A selects everything and Escape clears", async () => {
+      await addTwo();
+      await key("a", { ctrlKey: true }); expect(props()).toContain("2 elements");
+      await key("Escape"); expect(props()).toContain("Slide background");
+    });
+
+    it("copy then paste adds an offset copy and leaves the original", async () => {
+      const [a] = await addTwo(); await clickEl(a);
+      const c = clip(); await fire("copy", c.dt);
+      expect(c.store[CLIPBOARD_MIME]).toContain('"version":1');
+      await fire("paste", c.dt);
+      expect(elements()).toHaveLength(3);
+      expect(elements().find((e) => e.x === 124 && e.y === 124)).toBeTruthy();
+      expect(elements().find((e) => e.id === a)!.x).toBe(100);
+    });
+
+    it("Ctrl+D duplicates; cut removes and paste restores", async () => {
+      const [a] = await addTwo(); await clickEl(a);
+      await key("d", { ctrlKey: true }); expect(elements()).toHaveLength(3);
+      const c = clip(); await fire("cut", c.dt); expect(elements()).toHaveLength(2);
+      await fire("paste", c.dt); expect(elements()).toHaveLength(3);
+    });
+
+    it("pastes nothing, and does not throw, for an oversized or foreign payload", async () => {
+      await addTwo();
+      const big = JSON.stringify({ version: 1, elements: Array.from({ length: 600 }, () => ({ type: "rect" })) });
+      await fire("paste", clip({ [CLIPBOARD_MIME]: big }).dt);
+      await fire("paste", clip({ "text/plain": "just words" }).dt);
+      expect(elements()).toHaveLength(2);
+    });
+
+    it("pasting an image uploads it once", async () => {
+      globalThis.createImageBitmap = (async () => ({ width: 10, height: 10, close() {} })) as never;
+      box.upload.mockReset(); box.upload.mockResolvedValue({ id: "blob1" });
+      await fire("paste", clip({}, [new File(["x"], "a.png", { type: "image/png" })]).dt);
+      expect(box.upload).toHaveBeenCalledTimes(1);
+      expect(elements().some((e) => e.type === "image" && e.blobId === "blob1")).toBe(true);
+    });
+
+    it("leaves a text box's own copy and paste alone while typing", async () => {
+      await click(button("Add text box"));
+      const c = clip(); const t = editor()!;
+      await act(async () => { const ev = new Event("paste", { bubbles: true, cancelable: true }); Object.assign(ev, { clipboardData: c.dt }); t.dispatchEvent(ev); });
+      expect(elements()).toHaveLength(1);
+    });
+
+    it("lets viewers select and copy but not paste, group or drag", async () => {
+      await act(async () => root.unmount());
+      box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+      const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+      await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true); expect(props()).toContain("2 elements");
+      expect(document.querySelector('button[aria-label="Group"]')).toBeNull();
+      const c = clip(); await fire("copy", c.dt); expect(c.store[CLIPBOARD_MIME]).toBeTruthy();
+      await fire("paste", c.dt); expect(elements()).toHaveLength(2);
+      await ptr(hit(a), "pointerdown", 0, 0); await ptr(stage(), "pointermove", 100, 0); await ptr(stage(), "pointerup", 100, 0);
+      expect(elements().map((e) => e.x)).toEqual([100, 300]);
+      box.readOnly = false;
+    });
+
+    it("survives a peer deleting a selected element mid-drag", async () => {
+      const [a, b] = await addTwo();
+      await clickEl(a); await clickEl(b, true);
+      await ptr(hit(a), "pointerdown", 0, 0); await ptr(stage(), "pointermove", 100, 0);
+      deleteElements(box.doc, sid(), [b]); await act(async () => {});
+      await ptr(stage(), "pointerup", 100, 0);
+      expect(elements().map((e) => e.x)).toEqual([200]);
+      expect(props()).toContain("rect");
+    });
   });
 });
 

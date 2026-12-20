@@ -2,7 +2,7 @@
 
 import { toast } from "sonner";
 import { exportPptx } from "@/lib/pptx";
-import { Palette, RotateCw, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { Group, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMe } from "@/api/auth";
 import { downloadUrl, useUpload, type FileEntry } from "@/api/workspaces";
@@ -14,9 +14,11 @@ import { useCollab, type CollabSession } from "@/lib/collab/session";
 import { downloadBlob, withExtension } from "@/lib/download";
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatForUser } from "@/lib/seats";
+import { boundsOf, expandGroups, scaleRects, type Rect } from "@/lib/slide-arrange";
+import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
-  addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, loadDeck, moveSlide, slideIds, readDeck, restack,
-  normaliseRotation, readTheme, setDeckTheme, setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, TEXT_PLACEHOLDER, updateElements, type ElementPatch, type ElementType, type SlideElement,
+  addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
+  setElementRects, ungroupElements, normaliseRotation, readTheme, setDeckTheme, setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, TEXT_PLACEHOLDER, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
 // Bigger grab handles on touch screens.
@@ -30,9 +32,14 @@ import { LAYOUTS } from "@/lib/slide-layouts";
 import { FONT_CHOICES, getTheme, resolveColor, THEME_TOKENS, THEMES, type SlideTheme } from "@/lib/slide-themes";
 import { slideFontsClass } from "./fonts";
 import { ElementView, SlideView, textStyle } from "./slide-view";
+import { elementsInRect, useSelection } from "./use-selection";
 
 type Handle = "nw" | "ne" | "sw" | "se";
-type Gesture = { kind: "move" | "rotate" | Handle; id: string; startX: number; startY: number; orig: SlideElement };
+/** A drag on the whole selection: `origs` are the elements as they were at pointer-down, `bounds` their union. */
+type Gesture = { kind: "move" | "rotate" | Handle; ids: string[]; startX: number; startY: number; origs: SlideElement[]; bounds: Rect };
+const NO_ELEMENTS: SlideElement[] = [];
+/** Keep receiving the pointer outside the element; a pointer that is already gone (touch cancel, synthetic events) just throws, so ignore that. */
+function capture(el: Element, pointerId: number) { try { el.setPointerCapture?.(pointerId); } catch { /* no active pointer */ } }
 
 function Surface({ session, file, synced, status, workspaceId }: { session: CollabSession; file: FileEntry; synced: boolean; status: string; workspaceId: string }) {
   const upload = useUpload(workspaceId);
@@ -74,16 +81,20 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
 
   const [rawIndex, setIndex] = useState(0);
   const index = Math.max(0, Math.min(rawIndex, deck.length - 1));
-  const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
-  const [gesture, setGesture] = useState<{ g: Gesture; rect: { x: number; y: number; w: number; h: number }; rot: number } | null>(null);
+  const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number } | null>(null);
+  const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number; shift: boolean } | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [stageBox, setStageBox] = useState<HTMLDivElement | null>(null); // state, not a ref: the box only exists once the first slide does
   const [stageW, setStageW] = useState(800);
   const slide = deck[index];
-  const sel = slide?.elements.find((e) => e.id === selected) ?? null;
+  const selection = useSelection(slide?.elements ?? NO_ELEMENTS, slide?.id);
+  const selIds = selection.ids;
+  const selEls = useMemo(() => (slide ? slide.elements.filter((e) => selIds.includes(e.id)) : NO_ELEMENTS), [slide, selIds]);
+  const sel = selEls[0] ?? null; // the inspector shows the first selected element's values
+  const selected = selEls.length === 1 ? selEls[0].id : null;
 
   useEffect(() => {
     const el = stageBox; if (!el) return;
@@ -104,12 +115,12 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     if (!el || !slideId || !editing || readOnly) return;
     return () => setElementText(doc, slideId, editing, el.value);
   }, [doc, slideId, editing, readOnly]);
-  const patch = useCallback((p: ElementPatch) => { if (slide && selected && !readOnly) updateElements(doc, slide.id, [selected], p); }, [doc, slide, selected, readOnly]);
+  const patch = useCallback((p: ElementPatch) => { if (slide && selIds.length && !readOnly) updateElements(doc, slide.id, selIds, p); }, [doc, slide, selIds, readOnly]);
 
   const add = (type: ElementType) => {
     if (!slide || readOnly) return;
     const id = addElement(doc, slide.id, type);
-    if (id) { setSelected(id); if (type === "text") setEditing(id); }
+    if (id) { selection.set([id]); if (type === "text") setEditing(id); }
   };
 
   const imageUrl = useCallback((blobId: string) => downloadUrl(blobId, 1), []);
@@ -123,43 +134,99 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
       bitmap.close();
       const stored = await upload.mutateAsync({ file: picked, folderId: null });
       const id = addElement(doc, slide.id, "image", { blobId: stored.id, w, h: Math.min(h, SLIDE_H), x: Math.round((SLIDE_W - w) / 2), y: Math.max(0, Math.round((SLIDE_H - h) / 2)) });
-      if (id) setSelected(id);
+      if (id) selection.set([id]);
     } catch (err) { toast.error(err instanceof Error ? err.message : "Could not add that image."); }
   };
 
   // Drag and resize happen on a local copy; one write on release keeps it a single undo step.
   const begin = (e: React.PointerEvent, el: SlideElement, kind: Gesture["kind"]) => {
-    if (readOnly || editing) return;
+    if (editing || !slide) return;
     e.stopPropagation(); e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setSelected(el.id);
-    setGesture({ g: { kind, id: el.id, startX: e.clientX, startY: e.clientY, orig: el }, rect: { x: el.x, y: el.y, w: el.w, h: el.h }, rot: el.rot });
+    if (kind === "move" && e.shiftKey) { selection.toggle(el.id); return; }
+    let ids = selIds;
+    if (kind === "move" && !selIds.includes(el.id)) { ids = expandGroups(slide.elements, [el.id]); selection.set(ids); }
+    if (readOnly) return; // viewers can select, not change
+    capture(e.currentTarget as HTMLElement, e.pointerId);
+    const origs = slide.elements.filter((x) => ids.includes(x.id));
+    if (origs.length === 0) return;
+    setGesture({
+      g: { kind, ids, startX: e.clientX, startY: e.clientY, origs, bounds: boundsOf(origs)! },
+      rects: Object.fromEntries(origs.map((o) => [o.id, { x: o.x, y: o.y, w: o.w, h: o.h }])), rot: origs[0].rot,
+    });
+  };
+  const toSlide = (e: React.PointerEvent) => {
+    const box = stageRef.current?.getBoundingClientRect();
+    return { x: (e.clientX - (box?.left ?? 0)) / scale, y: (e.clientY - (box?.top ?? 0)) / scale };
   };
   const moveGesture = (e: React.PointerEvent) => {
+    if (marquee) { const p = toSlide(e); setMarquee({ ...marquee, x1: p.x, y1: p.y }); return; }
     if (!gesture) return;
-    const { g } = gesture; const dx = (e.clientX - g.startX) / scale, dy = (e.clientY - g.startY) / scale; const o = g.orig;
+    const { g } = gesture; const dx = (e.clientX - g.startX) / scale, dy = (e.clientY - g.startY) / scale; const o = g.origs[0];
     if (g.kind === "rotate") {
       // angle of the pointer about the element's centre, in slide coordinates; 0° = handle straight up
-      const box = stageRef.current?.getBoundingClientRect(); if (!box) return;
-      const px = (e.clientX - box.left) / scale, py = (e.clientY - box.top) / scale;
-      let deg = (Math.atan2(py - (o.y + o.h / 2), px - (o.x + o.w / 2)) * 180) / Math.PI + 90;
+      const p = toSlide(e);
+      let deg = (Math.atan2(p.y - (o.y + o.h / 2), p.x - (o.x + o.w / 2)) * 180) / Math.PI + 90;
       if (e.shiftKey) deg = Math.round(deg / 15) * 15;
       setGesture({ ...gesture, rot: normaliseRotation(Math.round(deg * 10) / 10) });
       return;
     }
-    let r = { x: o.x, y: o.y, w: o.w, h: o.h };
-    if (g.kind === "move") r = { ...r, x: o.x + dx, y: o.y + dy };
+    const b = g.bounds;
+    const r = { ...b };
+    if (g.kind === "move") { r.x = b.x + dx; r.y = b.y + dy; }
     else {
-      if (g.kind.includes("e")) r.w = o.w + dx;
-      if (g.kind.includes("w")) { r.x = o.x + dx; r.w = o.w - dx; }
-      if (g.kind.includes("s")) r.h = o.h + dy;
-      if (g.kind.includes("n")) { r.y = o.y + dy; r.h = o.h - dy; }
+      if (g.kind.includes("e")) r.w = b.w + dx;
+      if (g.kind.includes("w")) { r.x = b.x + dx; r.w = b.w - dx; }
+      if (g.kind.includes("s")) r.h = b.h + dy;
+      if (g.kind.includes("n")) { r.y = b.y + dy; r.h = b.h - dy; }
     }
-    setGesture({ g, rect: clampRect({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) }), rot: o.rot });
+    const next = clampRect({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) });
+    const scaled = scaleRects(g.origs.map((x) => ({ x: x.x, y: x.y, w: x.w, h: x.h })), b, next);
+    setGesture({ g, rects: Object.fromEntries(g.origs.map((x, i) => [x.id, { x: Math.round(scaled[i].x), y: Math.round(scaled[i].y), w: Math.round(scaled[i].w), h: Math.round(scaled[i].h) }])), rot: o.rot });
   };
   const endGesture = () => {
-    if (gesture && slide) updateElements(doc, slide.id, [gesture.g.id], gesture.g.kind === "rotate" ? { rot: gesture.rot } : gesture.rect);
+    if (marquee && slide) {
+      const r = { x: Math.min(marquee.x0, marquee.x1), y: Math.min(marquee.y0, marquee.y1), w: Math.abs(marquee.x1 - marquee.x0), h: Math.abs(marquee.y1 - marquee.y0) };
+      const dragged = r.w * scale > 3 || r.h * scale > 3;
+      const hit = dragged ? elementsInRect(slide.elements, r) : [];
+      if (dragged || !marquee.shift) selection.set(marquee.shift ? [...selIds, ...hit] : hit);
+      setMarquee(null);
+      return;
+    }
+    if (gesture && slide) {
+      if (gesture.g.kind === "rotate") updateElements(doc, slide.id, [gesture.g.ids[0]], { rot: gesture.rot });
+      else setElementRects(doc, slide.id, gesture.rects); // skips elements a peer deleted meanwhile
+    }
     setGesture(null);
+  };
+
+  const pasteAndSelect = (payload: ClipboardPayload) => {
+    if (!slide || readOnly) return;
+    const r = pasteElements(doc, slide.id, payload);
+    selection.set(r.ids);
+    if (r.dropped > 0) toast.warning(`Pasted ${r.ids.length}, skipped ${r.dropped} (${MAX_ELEMENTS} element limit)`);
+  };
+  const inField = (t: EventTarget) => !!(t as HTMLElement).closest?.("input, textarea, [contenteditable]");
+  const writeClipboard = (e: React.ClipboardEvent) => {
+    const { json, text } = serializeElements(selEls);
+    e.clipboardData.setData(CLIPBOARD_MIME, json); e.clipboardData.setData("text/plain", text);
+    e.preventDefault();
+  };
+  const onCopy = (e: React.ClipboardEvent) => { if (!inField(e.target) && selEls.length) writeClipboard(e); };
+  const onCut = (e: React.ClipboardEvent) => {
+    if (inField(e.target) || readOnly || !slide || !selEls.length) return;
+    writeClipboard(e); deleteElements(doc, slide.id, selIds); selection.clear();
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (inField(e.target) || readOnly || !slide) return;
+    const raw = e.clipboardData.getData(CLIPBOARD_MIME);
+    const payload = raw ? parseClipboard(raw) : null;
+    if (payload) { e.preventDefault(); pasteAndSelect(payload); return; }
+    const image = [...(e.clipboardData.files ?? [])].find((f) => IMAGE_TYPES.includes(f.type));
+    if (image) { e.preventDefault(); void addImage(image); }
+  };
+  const duplicate = () => {
+    const payload = selEls.length ? parseClipboard(serializeElements(selEls).json) : null;
+    if (payload) pasteAndSelect(payload);
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -167,26 +234,33 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (!readOnly) { if (e.shiftKey) history.redo(); else history.undo(); } return; }
     if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); if (!readOnly) history.redo(); return; }
-    if (readOnly || !slide) return;
-    if (sel && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); deleteElements(doc, slide.id, [sel.id]); setSelected(null); }
-    else if (sel && e.key === "Enter" && sel.type === "text") { e.preventDefault(); setEditing(sel.id); }
-    else if (sel && e.key.startsWith("Arrow")) {
+    if (!slide) return;
+    if (mod && e.key.toLowerCase() === "a") { e.preventDefault(); selection.set(slide.elements.map((x) => x.id)); return; }
+    if (e.key === "Escape" && selIds.length) { selection.clear(); return; }
+    if (readOnly) return;
+    if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicate(); return; }
+    if (selIds.length && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); deleteElements(doc, slide.id, selIds); selection.clear(); }
+    else if (selected && sel && e.key === "Enter" && sel.type === "text") { e.preventDefault(); setEditing(sel.id); }
+    else if (selIds.length && e.key.startsWith("Arrow")) {
       e.preventDefault(); const s = e.shiftKey ? 10 : 1;
-      patch({ x: sel.x + (e.key === "ArrowRight" ? s : e.key === "ArrowLeft" ? -s : 0), y: sel.y + (e.key === "ArrowDown" ? s : e.key === "ArrowUp" ? -s : 0) });
-    } else if (!sel && e.key === "ArrowDown") setIndex((i) => Math.min(deck.length - 1, i + 1));
-    else if (!sel && e.key === "ArrowUp") setIndex((i) => Math.max(0, i - 1));
+      moveElements(doc, slide.id, selIds, e.key === "ArrowRight" ? s : e.key === "ArrowLeft" ? -s : 0, e.key === "ArrowDown" ? s : e.key === "ArrowUp" ? -s : 0);
+    } else if (!selIds.length && e.key === "ArrowDown") setIndex((i) => Math.min(deck.length - 1, i + 1));
+    else if (!selIds.length && e.key === "ArrowUp") setIndex((i) => Math.max(0, i - 1));
   };
 
   if (!slide) return <div className="p-6 text-sm text-ink-3" aria-busy="true">{synced ? "Preparing the deck…" : "Opening deck…"}</div>;
-  const shown = (e: SlideElement) => (gesture?.g.id === e.id ? { ...e, ...gesture.rect, rot: gesture.rot } : e);
+  const shown = (e: SlideElement) => (gesture?.rects[e.id] ? { ...e, ...gesture.rects[e.id], rot: gesture.g.kind === "rotate" ? gesture.rot : e.rot } : e);
+  const liveBounds = boundsOf(selEls.map(shown));
   const tool = (label: string, Icon: React.ElementType, onClick: () => void, disabled = false) => (
     <Button type="button" variant="ghost" size="sm" aria-label={label} title={label} disabled={disabled || readOnly} onClick={onClick}><Icon className="size-4" /></Button>
   );
 
+  const canGroup = selEls.length >= 2 && !selEls.every((e) => e.groupId && e.groupId === selEls[0].groupId);
+  const canUngroup = selEls.some((e) => e.groupId && slide.elements.filter((x) => x.groupId === e.groupId).length > 1);
   const inspector = (<>
           {sel ? (
             <>
-              <div className="font-medium capitalize">{sel.type}</div>
+              <div className="font-medium capitalize">{selEls.length > 1 ? `${selEls.length} elements` : sel.type}</div>
               {sel.type !== "line" && sel.type !== "image" && <Color label="Fill" theme={theme} value={sel.fill || "#ffffff"} disabled={readOnly} onChange={(v) => patch({ fill: v })} onClear={sel.type === "text" ? () => patch({ fill: "" }) : undefined} />}
               {sel.type !== "image" && <Color label={sel.type === "line" ? "Line colour" : "Outline"} theme={theme} value={sel.stroke || "#0f172a"} disabled={readOnly} onChange={(v) => patch({ stroke: v })} onClear={sel.type === "line" ? undefined : () => patch({ stroke: "" })} />}
               {sel.type === "text" && (
@@ -213,18 +287,22 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                 </>
               )}
               <div className="flex gap-2">
-                <label className="block w-20 text-xs text-ink-3">Rotation
-                  <RotationField key={sel.id} value={sel.rot} disabled={readOnly} onCommit={(rot) => patch({ rot })} />
-                </label>
+                {selected && (
+                  <label className="block w-20 text-xs text-ink-3">Rotation
+                    <RotationField key={sel.id} value={sel.rot} disabled={readOnly} onCommit={(rot) => patch({ rot })} />
+                  </label>
+                )}
                 <label className="block flex-1 text-xs text-ink-3">Opacity {Math.round(sel.opacity * 100)}%
                   <input type="range" aria-label="Opacity" min={0} max={100} value={Math.round(sel.opacity * 100)} disabled={readOnly} onChange={(e) => patch({ opacity: Math.min(1, Math.max(0, Number(e.target.value) / 100)) })} className="mt-2 w-full" />
                 </label>
               </div>
               {!readOnly && (
                 <div className="flex gap-1">
-                  <Button type="button" size="sm" variant="outline" aria-label="Bring to front" onClick={() => restack(doc, slide.id, sel.id, "front")}><BringToFront className="size-4" /></Button>
-                  <Button type="button" size="sm" variant="outline" aria-label="Send to back" onClick={() => restack(doc, slide.id, sel.id, "back")}><SendToBack className="size-4" /></Button>
-                  <Button type="button" size="sm" variant="outline" aria-label="Delete element" onClick={() => { deleteElements(doc, slide.id, [sel.id]); setSelected(null); }}><Trash2 className="size-4" /></Button>
+                  <Button type="button" size="sm" variant="outline" aria-label="Bring to front" onClick={() => selIds.forEach((id) => restack(doc, slide.id, id, "front"))}><BringToFront className="size-4" /></Button>
+                  <Button type="button" size="sm" variant="outline" aria-label="Send to back" onClick={() => [...selIds].reverse().forEach((id) => restack(doc, slide.id, id, "back"))}><SendToBack className="size-4" /></Button>
+                  {canGroup && <Button type="button" size="sm" variant="outline" aria-label="Group" title="Group" onClick={() => { groupElements(doc, slide.id, selIds); }}><Group className="size-4" /></Button>}
+                  {canUngroup && <Button type="button" size="sm" variant="outline" aria-label="Ungroup" title="Ungroup" onClick={() => ungroupElements(doc, slide.id, selIds)}><Ungroup className="size-4" /></Button>}
+                  <Button type="button" size="sm" variant="outline" aria-label="Delete element" onClick={() => { deleteElements(doc, slide.id, selIds); selection.clear(); }}><Trash2 className="size-4" /></Button>
                 </div>
               )}
             </>
@@ -234,7 +312,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </>);
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col", slideFontsClass)} onKeyDown={onKey} tabIndex={-1}>
+    <div className={cn("flex h-full min-h-0 flex-col", slideFontsClass)} onKeyDown={onKey} onCopy={onCopy} onCut={onCut} onPaste={onPaste} tabIndex={-1}>
       <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label="Slide tools">
         {tool("Undo", Undo2, () => history.undo(), history.undoStack.length === 0)}
         {tool("Redo", Redo2, () => history.redo(), history.redoStack.length === 0)}
@@ -282,7 +360,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="sm" aria-label="New slide" title="New slide"><Plus className="size-4" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
-                  {LAYOUTS.map((l) => <DropdownMenuItem key={l.id} onSelect={() => { if (addSlide(doc, index, l.id)) { setIndex(index + 1); setSelected(null); } }}>{l.name}</DropdownMenuItem>)}
+                  {LAYOUTS.map((l) => <DropdownMenuItem key={l.id} onSelect={() => { if (addSlide(doc, index, l.id)) setIndex(index + 1); }}>{l.name}</DropdownMenuItem>)}
                 </DropdownMenuContent>
               </DropdownMenu>
               <Button type="button" variant="outline" size="sm" aria-label="Duplicate slide" onClick={() => { if (duplicateSlide(doc, slide.id)) setIndex(index + 1); }}><Copy className="size-4" /></Button>
@@ -292,11 +370,12 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </nav>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={() => { setSelected(null); setEditing(null); }}>
-            <div ref={stageRef} className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => setGesture(null)}>
+          <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={(ev) => { if (!ev.shiftKey) selection.clear(); setEditing(null); }}>
+            <div ref={stageRef} className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => { setGesture(null); setMarquee(null); }}
+              onPointerDown={(ev) => { if (editing) return; capture(ev.currentTarget as HTMLElement, ev.pointerId); const p = toSlide(ev); setMarquee({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, shift: ev.shiftKey }); }}>
               <SlideView slide={{ ...slide, elements: [] }} theme={theme} scale={scale} imageUrl={imageUrl}>
                 {slide.elements.map((raw) => {
-                  const e = shown(raw); const isSel = e.id === selected; const isEditing = e.id === editing;
+                  const e = shown(raw); const isSel = selIds.includes(e.id); const isEditing = e.id === editing;
                   return (
                     <div key={e.id}>
                       {isEditing ? (
@@ -314,22 +393,30 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                           <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
                         </div>
                       )}
-                      {isSel && !isEditing && !readOnly && (
-                        <>
-                          <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, outline: "2px solid #3b82f6", pointerEvents: "none", transform: e.rot ? `rotate(${e.rot}deg)` : undefined }} />
-                          <div role="presentation" data-handle="rotate" title="Rotate (Shift: 15° steps)" onPointerDown={(ev) => begin(ev, raw, "rotate")}
-                            style={{ position: "absolute", touchAction: "none", left: e.x + e.w / 2 - HANDLE / 2 / scale, top: e.y - (HANDLE * 2.5) / scale, width: HANDLE / scale, height: HANDLE / scale, borderRadius: "50%", background: "#3b82f6", border: `${2 / scale}px solid #fff`, cursor: "grab", display: "grid", placeItems: "center" }}>
-                            <RotateCw style={{ width: (HANDLE * 0.7) / scale, height: (HANDLE * 0.7) / scale, color: "#fff" }} aria-hidden />
-                          </div>
-                          {(["nw", "ne", "sw", "se"] as Handle[]).map((h) => (
-                            <div key={h} role="presentation" data-handle={h} onPointerDown={(ev) => begin(ev, raw, h)}
-                              style={{ position: "absolute", touchAction: "none", width: HANDLE / scale, height: HANDLE / scale, background: "#fff", border: `${2 / scale}px solid #3b82f6`, left: (h.includes("w") ? e.x : e.x + e.w) - HANDLE / 2 / scale, top: (h.includes("n") ? e.y : e.y + e.h) - HANDLE / 2 / scale, cursor: `${h}-resize` }} />
-                          ))}
-                        </>
+                      {isSel && !isEditing && (
+                        <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, outline: "2px solid #3b82f6", pointerEvents: "none", transform: e.rot ? `rotate(${e.rot}deg)` : undefined }} />
                       )}
                     </div>
                   );
                 })}
+                {liveBounds && !editing && !readOnly && (
+                  <>
+                    {selEls.length > 1 && <div style={{ position: "absolute", left: liveBounds.x, top: liveBounds.y, width: liveBounds.w, height: liveBounds.h, outline: `${1 / scale}px dashed #3b82f6`, pointerEvents: "none" }} />}
+                    {selected && (
+                      <div role="presentation" data-handle="rotate" title="Rotate (Shift: 15° steps)" onPointerDown={(ev) => begin(ev, selEls[0], "rotate")}
+                        style={{ position: "absolute", touchAction: "none", left: liveBounds.x + liveBounds.w / 2 - HANDLE / 2 / scale, top: liveBounds.y - (HANDLE * 2.5) / scale, width: HANDLE / scale, height: HANDLE / scale, borderRadius: "50%", background: "#3b82f6", border: `${2 / scale}px solid #fff`, cursor: "grab", display: "grid", placeItems: "center" }}>
+                        <RotateCw style={{ width: (HANDLE * 0.7) / scale, height: (HANDLE * 0.7) / scale, color: "#fff" }} aria-hidden />
+                      </div>
+                    )}
+                    {(["nw", "ne", "sw", "se"] as Handle[]).map((h) => (
+                      <div key={h} role="presentation" data-handle={h} onPointerDown={(ev) => begin(ev, selEls[0], h)}
+                        style={{ position: "absolute", touchAction: "none", width: HANDLE / scale, height: HANDLE / scale, background: "#fff", border: `${2 / scale}px solid #3b82f6`, left: (h.includes("w") ? liveBounds.x : liveBounds.x + liveBounds.w) - HANDLE / 2 / scale, top: (h.includes("n") ? liveBounds.y : liveBounds.y + liveBounds.h) - HANDLE / 2 / scale, cursor: `${h}-resize` }} />
+                    ))}
+                  </>
+                )}
+                {marquee && (
+                  <div data-marquee style={{ position: "absolute", left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0), border: `${1 / scale}px dashed #3b82f6`, background: "rgba(59,130,246,0.08)", pointerEvents: "none" }} />
+                )}
               </SlideView>
             </div>
           </div>
@@ -341,7 +428,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               className="w-full resize-none rounded-md border border-border bg-panel px-2 py-1 text-sm" />
           </div>
           <details className="border-t border-border p-2 text-sm lg:hidden">
-            <summary className="cursor-pointer py-1 text-xs font-medium text-ink-2">{sel ? `Edit ${sel.type}` : "Slide background"}</summary>
+            <summary className="cursor-pointer py-1 text-xs font-medium text-ink-2">{selEls.length > 1 ? `Edit ${selEls.length} elements` : sel ? `Edit ${sel.type}` : "Slide background"}</summary>
             <div className="space-y-3 pt-2">{inspector}</div>
           </details>
         </div>
