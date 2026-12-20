@@ -17,6 +17,8 @@ vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "
 vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
 vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
+const toasts = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("./fonts", () => ({ slideFontsClass: "" })); // next/font runs only in the Next build
 
 import SlidesEditor from "./slides-editor";
@@ -815,6 +817,87 @@ describe("transitions and animations in the editor", () => {
     expect([...props().querySelectorAll("button")].find((b) => b.textContent === "Apply to all slides")!.disabled).toBe(true);
     expect(rows()).toHaveLength(1);
     expect([...rows()[0].querySelectorAll("button[aria-label^=Move]")].every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    box.readOnly = false;
+  });
+});
+
+describe("the Present menu", () => {
+  const live = new Map<string, Set<{ onmessage: ((e: { data: unknown }) => void) | null; name: string }>>();
+  class FakeChannel {
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    constructor(public name: string) { (live.get(name) ?? live.set(name, new Set()).get(name)!).add(this); }
+    postMessage(data: unknown) { sent.push(data); for (const c of live.get(this.name) ?? []) if (c !== this) c.onmessage?.({ data }); }
+    close() { live.get(this.name)?.delete(this); }
+  }
+  let sent: unknown[]; let open: ReturnType<typeof vi.fn>;
+  const item = (text: string) => [...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent?.trim() === text)!;
+  const openMenu = () => act(async () => { button("Present").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const choose = async (text: string) => { await openMenu(); await click(item(text)); await settle(); };
+  const peer = () => [...(live.get("coedit-present:f1") ?? [])][0];
+  beforeEach(() => {
+    live.clear(); sent = []; toasts.error.mockClear();
+    (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = FakeChannel;
+    open = vi.fn(() => ({ closed: false })); window.open = open as never;
+  });
+  afterEach(() => { delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel; });
+
+  it("offers Present, From current slide and Presenter view", async () => {
+    await openMenu();
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent?.trim())).toEqual(["Present", "From current slide", "Presenter view"]);
+  });
+  it("Present starts at the first slide and From current slide at the one you are on", async () => {
+    addSlide(box.doc); await act(async () => {});
+    await click(button("Slide 2"));
+    await choose("Present");
+    expect(document.querySelector('[aria-live="polite"]')!.textContent).toBe("1 / 2");
+    await act(async () => { document.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.querySelector('[aria-label="Presenting"]')).toBeNull();
+    await choose("From current slide");
+    expect(document.querySelector('[aria-live="polite"]')!.textContent).toBe("2 / 2");
+  });
+  it("Presenter view opens the audience window and shows the presenter's screen", async () => {
+    await choose("Presenter view");
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(String(open.mock.calls[0][0])).toMatch(/\/present\/f1\?from=0$/);
+    expect(document.querySelector('[role="dialog"][aria-label="Presenter view"]')).not.toBeNull();
+  });
+  it("falls back to the single-screen Present, with a toast, when the popup is blocked", async () => {
+    open.mockReturnValue(null);
+    await choose("Presenter view");
+    expect(toasts.error).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"][aria-label="Presenting"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"][aria-label="Presenter view"]')).toBeNull();
+  });
+  it("posts the presenter's moves, follows the audience window, and ends it on exit", async () => {
+    addSlide(box.doc); addSlide(box.doc); await act(async () => {});
+    await choose("Presenter view");
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Next")!);
+    expect(sent).toContainEqual({ t: "state", slide: 1, step: 0 });
+    await act(async () => { peer().onmessage?.({ data: { t: "state", slide: 2, step: 0 } }); });
+    expect(document.body.textContent).toContain("Slide 3 of 3");
+    await act(async () => { peer().onmessage?.({ data: { t: "hello" } }); });
+    expect(sent.at(-1)).toEqual({ t: "state", slide: 2, step: 0 });
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "End presentation")!);
+    expect(sent).toContainEqual({ t: "end" });
+    expect(document.querySelector('[aria-label="Presenter view"]')).toBeNull();
+  });
+  it("closes when the audience window ends the presentation", async () => {
+    await choose("Presenter view");
+    await act(async () => { peer().onmessage?.({ data: { t: "end" } }); });
+    expect(document.querySelector('[aria-label="Presenter view"]')).toBeNull();
+  });
+  it("ignores garbage on the channel", async () => {
+    await choose("Presenter view");
+    await act(async () => { for (const data of [{ t: "state", slide: Number.NaN, step: 0 }, "x", null, { t: "state", slide: 1e9, step: 0 }]) peer().onmessage?.({ data }); });
+    expect(document.body.textContent).toContain("Slide 1 of 1");
+  });
+  it("is available to viewers", async () => {
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    await choose("Presenter view");
+    expect(document.querySelector('[aria-label="Presenter view"]')).not.toBeNull();
     box.readOnly = false;
   });
 });
