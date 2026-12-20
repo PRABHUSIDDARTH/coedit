@@ -59,7 +59,8 @@ function CommandDialog({
         )}
         showCloseButton={showCloseButton}
       >
-        {children}
+        {/* cmdk's input and list read its store from this root; without it the palette crashes */}
+        <Command>{children}</Command>
       </DialogContent>
     </Dialog>
   )
