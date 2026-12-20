@@ -1,8 +1,11 @@
 "use client";
 
 import { toast } from "sonner";
+import { CommentsPanel } from "./comments-panel";
+import { useComments } from "./use-comments";
+import { addComment, addReply, deleteComment, deleteReply, openCounts, setResolved, visibleComments } from "@/lib/slide-comments";
 import { exportPptx } from "@/lib/pptx";
-import { ArrowDown, ArrowUp, ChevronDown, Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack, MessageSquare } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/api/auth";
 import { downloadUrl, useUpload, type FileEntry } from "@/api/workspaces";
@@ -17,7 +20,7 @@ import { seatForUser } from "@/lib/seats";
 import { alignRects, boundsOf, distributeRects, expandGroups, scaleRects, snapRect, type Guide, type Rect } from "@/lib/slide-arrange";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
-  addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, restack,
+  readSlide, addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, restack,
   moveAnim, setAnim, setTransition, setElementRects, ungroupElements, normaliseRotation, setDeckTheme, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
@@ -79,6 +82,9 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const [cropFor, setCropFor] = useState<string | null>(null); // the image in crop mode
   const [cropDrag, setCropDrag] = useState<{ id: string; edge: CropEdge; startX: number; startY: number; orig: CropBox; live: CropBox } | null>(null);
   const [cell, setCell] = useState({ r: 0, c: 0 }); // the active table cell, for the inspector and Tab
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const pendingSelect = useRef<string | null>(null);
+  const comments = useComments(doc);
   const [presentMode, setPresentMode] = useState<{ kind: "single" | "presenter"; start: number } | null>(null);
   const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number; guides: Guide[] } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number; shift: boolean } | null>(null);
@@ -302,6 +308,12 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     else if (!selIds.length && e.key === "ArrowUp") setIndex((i) => Math.max(0, i - 1));
   };
 
+  // A "Go to" that crosses slides selects its element once that slide is showing (the selection is keyed by slide).
+  useEffect(() => {
+    const id = pendingSelect.current;
+    if (id && slide?.elements.some((e) => e.id === id)) selection.set([id]);
+    pendingSelect.current = null;
+  }, [slide, selection]);
   if (!slide) return <div className="p-6 text-sm text-ink-3" aria-busy="true">{synced ? "Preparing the deck…" : "Opening deck…"}</div>;
   const shown = (e: SlideElement) => cropDrag?.id === e.id ? { ...e, ...cropDrag.live } : (gesture?.rects[e.id] ? { ...e, ...gesture.rects[e.id], rot: gesture.g.kind === "rotate" ? gesture.rot : e.rot } : e);
   const liveBounds = boundsOf(selEls.map(shown));
@@ -314,6 +326,25 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
 
   const canGroup = selEls.length >= 2 && !selEls.every((e) => e.groupId && e.groupId === selEls[0].groupId);
   const canUngroup = selEls.some((e) => e.groupId && slide.elements.filter((x) => x.groupId === e.groupId).length > 1);
+  const slideIdList = deck.map((d) => d.id);
+  const shownComments = visibleComments(comments, slideIdList);
+  const counts = openCounts(comments, slideIdList);
+  const openTotal = [...counts.values()].reduce((n, v) => n + v, 0);
+  const pick = selEls.length === 1 ? selEls[0] : null;
+  const pickLabel = pick ? (pick.type === "text" && pick.text.trim() ? `“${pick.text.trim().slice(0, 24)}”` : pick.type) : `slide ${index + 1}`;
+  const who = { id: me.id, name: me.display_name };
+  const commentsPane = (
+    <CommentsPanel comments={comments} slideIds={slideIdList} currentSlideId={slide.id} canWrite={!readOnly}
+      target={{ slideId: slide.id, elementId: pick?.id, label: pickLabel }}
+      onAdd={(text) => {
+        // Re-checked now: a peer may have deleted the element since the label was drawn.
+        const live = readSlide(doc, slide.id)?.elements.some((e) => e.id === pick?.id);
+        addComment(doc, who, { slideId: slide.id, elementId: live ? pick?.id : undefined }, text);
+      }}
+      onReply={(id, text) => addReply(doc, who, id, text)} onResolve={(id, r) => setResolved(doc, id, r)}
+      onDelete={(id) => deleteComment(doc, id)} onDeleteReply={(id, rid) => deleteReply(doc, id, rid)}
+      onJump={(sid, eid) => { const i = deck.findIndex((d) => d.id === sid); if (i < 0) return; setIndex(i); if (eid) { if (i === index) selection.set([eid]); else pendingSelect.current = eid; } }} />
+  );
   const inspector = (<>
           {sel ? (
             <>
@@ -486,6 +517,10 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </DropdownMenu>
         <ArrangeMenu selected={selEls.length} disabled={readOnly} onAlign={onAlign} onDistribute={onDistribute} />
         <input ref={imageInput} type="file" hidden accept={IMAGE_TYPES.join(",")} aria-label="Choose an image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addImage(f); }} />
+        <Button type="button" variant={commentsOpen ? "secondary" : "ghost"} size="sm" aria-label="Comments" aria-pressed={commentsOpen} title="Comments" onClick={() => setCommentsOpen((v) => !v)} className="relative">
+          <MessageSquare className="size-4" />
+          {openTotal > 0 && <span aria-label={`${openTotal} open comments`} className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">{openTotal}</span>}
+        </Button>
         <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => { downloadBlob(b, withExtension(file.name, ".pptx")); const left = leftOutOfPptx(deck); if (left.length) toast.info(`Left out of the .pptx: ${left.join(", ")}`); }).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
         <DropdownMenu>
@@ -507,8 +542,9 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               <li key={s.id} className="shrink-0 md:shrink" draggable={!readOnly} onDragStart={() => setDragFrom(i)} onDragOver={(e) => { if (dragFrom !== null) e.preventDefault(); }}
                 onDrop={() => { if (dragFrom !== null) moveSlide(doc, dragFrom, i); setDragFrom(null); setIndex(i); }}>
                 <button type="button" onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} aria-current={i === index}
-                  className={cn("flex w-full items-start gap-1.5 rounded-md p-1 text-left", i === index ? "bg-raised ring-2 ring-ring/60" : "hover:bg-raised/60")}>
+                  className={cn("relative flex w-full items-start gap-1.5 rounded-md p-1 text-left", i === index ? "bg-raised ring-2 ring-ring/60" : "hover:bg-raised/60")}>
                   <span className="w-4 shrink-0 pt-1 text-right text-[11px] text-ink-3">{i + 1}</span>
+                  {(counts.get(s.id) ?? 0) > 0 && <span aria-label={`${counts.get(s.id)} open comments`} className="absolute right-1 top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground">{counts.get(s.id)}</span>}
                   <span className="pointer-events-none block overflow-hidden rounded border border-border"><SlideView slide={s} theme={theme} scale={0.11} imageUrl={imageUrl} /></span>
                 </button>
               </li>
@@ -614,12 +650,12 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               className="w-full resize-none rounded-md border border-border bg-panel px-2 py-1 text-sm" />
           </div>
           <details className="border-t border-border p-2 text-sm lg:hidden">
-            <summary className="cursor-pointer py-1 text-xs font-medium text-ink-2">{selEls.length > 1 ? `Edit ${selEls.length} elements` : sel ? `Edit ${sel.type}` : "Slide background"}</summary>
-            <div className="space-y-3 pt-2">{inspector}</div>
+            <summary className="cursor-pointer py-1 text-xs font-medium text-ink-2">{commentsOpen ? `Comments (${shownComments.length})` : selEls.length > 1 ? `Edit ${selEls.length} elements` : sel ? `Edit ${sel.type}` : "Slide background"}</summary>
+            <div className="space-y-3 pt-2">{commentsOpen ? commentsPane : inspector}</div>
           </details>
         </div>
 
-        <aside aria-label="Properties" className="hidden w-56 shrink-0 space-y-3 overflow-y-auto border-l border-border p-3 text-sm lg:block">{inspector}</aside>
+        <aside aria-label="Properties" className="hidden w-56 shrink-0 space-y-3 overflow-y-auto border-l border-border p-3 text-sm lg:block">{commentsOpen ? commentsPane : inspector}</aside>
       </div>
       {presentMode?.kind === "single" && <Present slides={deck} theme={theme} start={presentMode.start} onExit={() => setPresentMode(null)} imageUrl={imageUrl} />}
       {presentMode?.kind === "presenter" && <PresenterSession fileId={file.id} slides={deck} theme={theme} start={presentMode.start} onExit={() => setPresentMode(null)} imageUrl={imageUrl} />}
