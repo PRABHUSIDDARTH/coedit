@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { placeholders } from "./slide-layouts";
 import { DEFAULT_THEME } from "./slide-themes";
+import { isShapeKind, type ShapeKind } from "./slide-shapes";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
 export const SLIDE_W = 1280;
@@ -8,7 +9,7 @@ export const SLIDE_H = 720;
 export const MAX_SLIDES = 200;
 export const MAX_ELEMENTS = 500;
 
-export type ElementType = "text" | "rect" | "ellipse" | "line" | "image";
+export type ElementType = "text" | "rect" | "ellipse" | "line" | "image" | "shape";
 export type Align = "left" | "center" | "right";
 /** Placeholder role: drives the theme font and the "Click to add …" prompt when the box is empty. */
 export type ElementRole = "" | "title" | "subtitle" | "body";
@@ -35,6 +36,15 @@ export interface SlideElement {
   role: ElementRole;
   /** "" (follow the role), "theme:title", "theme:body" or a font family. */
   font: string;
+  /** Elements with the same non-empty id move, select and delete together (one level). */
+  groupId: string;
+  /** For `type: "shape"`; "" otherwise. */
+  shape: ShapeKind | "";
+  arrowStart: boolean;
+  arrowEnd: boolean;
+  dash: boolean;
+  /** Outline or line width in px; 0 = the v1 default (4 for lines, 3 for shape outlines). */
+  strokeWidth: number;
 }
 
 export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; elements: SlideElement[] }
@@ -53,6 +63,7 @@ export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
   x: 160, y: 120, w: 400, h: 120, z: 0,
   fill: "#e2e8f0", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "",
   rot: 0, opacity: 1, role: "", font: "",
+  groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0,
 };
 
 /** What a new element gets from the toolbar: theme references, so a theme switch restyles it. */
@@ -60,6 +71,7 @@ const THEMED: Partial<Record<ElementType, Partial<SlideElement>>> = {
   text: { color: "theme:text" },
   rect: { fill: "theme:accent1" },
   ellipse: { fill: "theme:accent1" },
+  shape: { fill: "theme:accent1" },
   line: { stroke: "theme:text" },
 };
 
@@ -313,6 +325,10 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
       opacity: Math.min(1, Math.max(0, num(e.get("opacity"), 1))),
       role: (["title", "subtitle", "body"].includes(e.get("role") as string) ? e.get("role") : "") as ElementRole,
       font: str(e.get("font"), ""),
+      groupId: str(e.get("groupId"), ""),
+      shape: isShapeKind(e.get("shape")) ? (e.get("shape") as ShapeKind) : "",
+      arrowStart: e.get("arrowStart") === true, arrowEnd: e.get("arrowEnd") === true, dash: e.get("dash") === true,
+      strokeWidth: Math.min(40, Math.max(0, num(e.get("strokeWidth"), 0))),
     });
   });
   elements.sort((a, b) => a.z - b.z || a.id.localeCompare(b.id));

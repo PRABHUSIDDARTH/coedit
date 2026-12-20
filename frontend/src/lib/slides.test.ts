@@ -189,3 +189,36 @@ describe("addSlide with a layout", () => {
     expect(slideIds(d)).toHaveLength(1);
   });
 });
+
+describe("phase 2 fields", () => {
+  const v1 = (d: Y.Doc, s: string, fields: Record<string, unknown>) => {
+    const els = d.getMap<Y.Map<Y.Map<unknown>>>("slides").get(s)!.get("elements") as unknown as Y.Map<Y.Map<unknown>>;
+    const e = new Y.Map<unknown>(); for (const [k, v] of Object.entries(fields)) e.set(k, v);
+    e.set("text", new Y.Text()); els.set("e1", e);
+  };
+  it("reads a v1 element with the new defaults", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    v1(d, s, { type: "line", x: 1, y: 2, w: 3, h: 0 });
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ groupId: "", shape: "", arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0 });
+  });
+  it("adds a themed shape", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    addElement(d, s, "shape", { shape: "star" });
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ type: "shape", shape: "star", fill: "theme:accent1" });
+  });
+  it("reads an unknown shape as empty and clamps the stroke width to 0..40", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    v1(d, s, { type: "shape", shape: "blob", strokeWidth: -3 });
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ shape: "", strokeWidth: 0 });
+    const els = d.getMap<Y.Map<Y.Map<unknown>>>("slides").get(s)!.get("elements") as unknown as Y.Map<Y.Map<unknown>>;
+    els.get("e1")!.set("strokeWidth", 999);
+    expect(readSlide(d, s)!.elements[0].strokeWidth).toBe(40);
+  });
+  it("keeps groupId and shape when a slide is duplicated", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    const id = addElement(d, s, "shape", { shape: "diamond", groupId: "g1" })!;
+    const copy = duplicateSlide(d, s)!;
+    expect(readSlide(d, copy)!.elements[0]).toMatchObject({ shape: "diamond", groupId: "g1" });
+    expect(id).toBeTruthy();
+  });
+});
