@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { SlideTheme } from "@/lib/slide-themes";
 import { SLIDE_H, SLIDE_W, type SlideSnapshot } from "@/lib/slides";
 import { SlideView } from "./slide-view";
 
 /** Full-screen presenting. Arrow keys, space or a click advance; Escape leaves. Works for viewers too. */
-export function Present({ slides, start, onExit, imageUrl }: { slides: SlideSnapshot[]; start: number; onExit: () => void; imageUrl?: (id: string) => string }) {
+export function Present({ slides, theme, start, onExit, imageUrl }: { slides: SlideSnapshot[]; theme: SlideTheme; start: number; onExit: () => void; imageUrl?: (id: string) => string }) {
   const [i, setI] = useState(Math.min(start, slides.length - 1));
   const [size, setSize] = useState({ w: 0, h: 0 });
   const root = useRef<HTMLDivElement>(null);
@@ -41,7 +42,7 @@ export function Present({ slides, start, onExit, imageUrl }: { slides: SlideSnap
         else if (e.key === "Home") setI(0);
         else if (e.key === "End") setI(last);
       }}>
-      {slide && <SlideView slide={slide} scale={scale} imageUrl={imageUrl} />}
+      {slide && <SlideView slide={slide} theme={theme} scale={scale} imageUrl={imageUrl} />}
       <div className="pointer-events-none absolute bottom-3 right-4 rounded bg-black/50 px-2 py-0.5 text-xs text-white/80" aria-live="polite">{i + 1} / {slides.length}</div>
     </div>
   );

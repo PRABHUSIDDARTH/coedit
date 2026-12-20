@@ -16,7 +16,7 @@ import { takePendingImport } from "@/lib/pendingImport";
 import { seatForUser } from "@/lib/seats";
 import {
   addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, loadDeck, moveSlide, slideIds, readDeck, restack,
-  setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, TEXT_PLACEHOLDER, updateElements, type ElementPatch, type ElementType, type SlideElement,
+  readTheme, setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, TEXT_PLACEHOLDER, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
 // Bigger grab handles on touch screens.
@@ -25,7 +25,9 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 import { cn } from "@/lib/utils";
 import { Present } from "./present";
-import { ElementView, SlideView } from "./slide-view";
+import { getTheme } from "@/lib/slide-themes";
+import { slideFontsClass } from "./fonts";
+import { ElementView, SlideView, textStyle } from "./slide-view";
 
 type Handle = "nw" | "ne" | "sw" | "se";
 type Gesture = { kind: "move" | Handle; id: string; startX: number; startY: number; orig: SlideElement };
@@ -57,6 +59,8 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const version = useSyncExternalStore(store.subscribe, store.get, () => 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const deck = useMemo(() => readDeck(doc), [doc, version]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const theme = useMemo(() => getTheme(readTheme(doc)), [doc, version]);
 
   // A brand-new deck gets its first slide from whoever opens it first, once the stored state has arrived.
   useEffect(() => {
@@ -194,7 +198,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </>);
 
   return (
-    <div className="flex h-full min-h-0 flex-col" onKeyDown={onKey} tabIndex={-1}>
+    <div className={cn("flex h-full min-h-0 flex-col", slideFontsClass)} onKeyDown={onKey} tabIndex={-1}>
       <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-1.5" role="toolbar" aria-label="Slide tools">
         {tool("Undo", Undo2, () => history.undo(), history.undoStack.length === 0)}
         {tool("Redo", Redo2, () => history.redo(), history.redoStack.length === 0)}
@@ -219,7 +223,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                 <button type="button" onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} aria-current={i === index}
                   className={cn("flex w-full items-start gap-1.5 rounded-md p-1 text-left", i === index ? "bg-raised ring-2 ring-ring/60" : "hover:bg-raised/60")}>
                   <span className="w-4 shrink-0 pt-1 text-right text-[11px] text-ink-3">{i + 1}</span>
-                  <span className="pointer-events-none block overflow-hidden rounded border border-border"><SlideView slide={s} scale={0.11} imageUrl={imageUrl} /></span>
+                  <span className="pointer-events-none block overflow-hidden rounded border border-border"><SlideView slide={s} theme={theme} scale={0.11} imageUrl={imageUrl} /></span>
                 </button>
               </li>
             ))}
@@ -236,7 +240,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         <div className="flex min-w-0 flex-1 flex-col">
           <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={() => { setSelected(null); setEditing(null); }}>
             <div className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => setGesture(null)}>
-              <SlideView slide={{ ...slide, elements: [] }} scale={scale} imageUrl={imageUrl}>
+              <SlideView slide={{ ...slide, elements: [] }} theme={theme} scale={scale} imageUrl={imageUrl}>
                 {slide.elements.map((raw) => {
                   const e = shown(raw); const isSel = e.id === selected; const isEditing = e.id === editing;
                   return (
@@ -248,10 +252,10 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                           onBlur={(ev) => { setElementText(doc, slide.id, e.id, ev.target.value); setEditing(null); }}
                           onKeyDown={(ev) => { if (ev.key === "Escape") (ev.target as HTMLTextAreaElement).blur(); }}
                           onPointerDown={(ev) => ev.stopPropagation()}
-                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: Math.max(e.h, 40), fontSize: e.fontSize, fontWeight: e.bold ? 700 : 400, fontStyle: e.italic ? "italic" : "normal", textAlign: e.align, color: e.color, lineHeight: 1.2, fontFamily: "Arial, Helvetica, sans-serif", background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", resize: "none" }} />
+                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: Math.max(e.h, 40), ...textStyle(e, theme), background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", resize: "none" }} />
                       ) : (
                         <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (!readOnly && e.type === "text") setEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
-                          <ElementView e={e} imageUrl={imageUrl} />
+                          <ElementView e={e} theme={theme} imageUrl={imageUrl} prompts />
                           {/* A wider hit area so thin lines can be picked up. */}
                           <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
                         </div>
@@ -286,7 +290,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
 
         <aside aria-label="Properties" className="hidden w-56 shrink-0 space-y-3 overflow-y-auto border-l border-border p-3 text-sm lg:block">{inspector}</aside>
       </div>
-      {presenting && <Present slides={deck} start={index} onExit={() => setPresenting(false)} imageUrl={imageUrl} />}
+      {presenting && <Present slides={deck} theme={theme} start={index} onExit={() => setPresenting(false)} imageUrl={imageUrl} />}
     </div>
   );
 }

@@ -14,6 +14,7 @@ vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "
 vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: vi.fn() }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
 vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
+vi.mock("./fonts", () => ({ slideFontsClass: "" })); // next/font runs only in the Next build
 
 import SlidesEditor from "./slides-editor";
 
