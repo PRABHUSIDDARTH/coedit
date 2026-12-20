@@ -78,6 +78,7 @@ export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
 /** What a new element gets from the toolbar: theme references, so a theme switch restyles it. */
 const THEMED: Partial<Record<ElementType, Partial<SlideElement>>> = {
   text: { color: "theme:text" },
+  table: { color: "theme:text" },
   rect: { fill: "theme:accent1" },
   ellipse: { fill: "theme:accent1" },
   shape: { fill: "theme:accent1" },

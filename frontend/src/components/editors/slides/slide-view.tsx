@@ -4,6 +4,7 @@ import { resolveColor, resolveFont, type SlideTheme } from "@/lib/slide-themes";
 import { SLIDE_H, SLIDE_W, type SlideElement, type SlideSnapshot } from "@/lib/slides";
 
 import { RichText } from "./rich-text";
+import { TableView } from "./table-view";
 
 const JUSTIFY = { left: "flex-start", center: "center", right: "flex-end" } as const;
 
@@ -49,9 +50,25 @@ export function ElementView({ e, theme, imageUrl, prompts = false }: { e: SlideE
       </div>
     );
   }
+  if (e.type === "table") {
+    if (!e.table) return <div style={style} />;
+    return <TableView table={e.table} theme={theme} w={e.w} h={e.h} color={e.color} fontSize={e.fontSize} style={style} />;
+  }
   if (e.type === "image") {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img alt="" src={e.blobId && imageUrl ? imageUrl(e.blobId) : undefined} draggable={false} style={{ ...style, objectFit: "contain" }} />;
+    const src = e.blobId && imageUrl ? imageUrl(e.blobId) : undefined;
+    const { l, t, r, b } = e.crop;
+    if (!(l || t || r || b)) {
+      // eslint-disable-next-line @next/next/no-img-element
+      return <img alt="" src={src} draggable={false} style={{ ...style, objectFit: "contain" }} />;
+    }
+    // The box is the visible part: draw the whole picture larger and shift it so only the cropped region shows.
+    const fullW = e.w / Math.max(0.05, 1 - l - r), fullH = e.h / Math.max(0.05, 1 - t - b);
+    return (
+      <div style={{ ...style, overflow: "hidden" }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img alt="" src={src} draggable={false} style={{ position: "absolute", width: fullW, height: fullH, left: -l * fullW, top: -t * fullH, objectFit: "fill", maxWidth: "none" }} />
+      </div>
+    );
   }
   if (e.type === "shape" && e.shape && e.shape !== "roundRect") {
     const stroke = resolveColor(e.stroke, theme);
