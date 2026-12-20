@@ -15,11 +15,34 @@ export type RichDoc = { type: "doc"; content: RichNode[] };
 export const RICH_LIMITS = { listDepth: 4, nodes: 5000, chars: 100_000, sizeMin: 8, sizeMax: 400, indentMax: 6 } as const;
 export const INDENT_PX = 40;
 
-/** Paragraph indent (plain paragraphs; lists nest instead). */
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    indent: { indent: () => ReturnType; outdent: () => ReturnType };
+  }
+}
+
+/** Paragraph indent for plain paragraphs; inside a list the same commands (and Tab, Shift+Tab) nest and lift the item. */
 const Indent = Extension.create({
   name: "indent",
   addGlobalAttributes() {
     return [{ types: ["paragraph"], attributes: { indent: { default: 0, parseHTML: (el) => Number(el.getAttribute("data-indent")) || 0, renderHTML: (a) => (a.indent ? { "data-indent": a.indent, style: `margin-left:${a.indent * INDENT_PX}px` } : {}) } } }];
+  },
+  addCommands() {
+    const step = (delta: 1 | -1) => () => ({ editor, tr, state, commands }: { editor: { isActive: (n: string) => boolean }; tr: import("@tiptap/pm/state").Transaction; state: import("@tiptap/pm/state").EditorState; commands: { sinkListItem: (t: string) => boolean; liftListItem: (t: string) => boolean } }) => {
+      if (editor.isActive("listItem")) return delta > 0 ? commands.sinkListItem("listItem") : commands.liftListItem("listItem");
+      let changed = false;
+      state.doc.nodesBetween(state.selection.from, state.selection.to, (n, pos) => {
+        if (n.type.name !== "paragraph") return true;
+        const cur = Number(n.attrs.indent) || 0, next = Math.min(RICH_LIMITS.indentMax, Math.max(0, cur + delta));
+        if (next !== cur) { tr.setNodeMarkup(pos, undefined, { ...n.attrs, indent: next }); changed = true; }
+        return false;
+      });
+      return changed;
+    };
+    return { indent: step(1), outdent: step(-1) };
+  },
+  addKeyboardShortcuts() {
+    return { Tab: () => { this.editor.commands.indent(); return true; }, "Shift-Tab": () => { this.editor.commands.outdent(); return true; } };
   },
 });
 
@@ -51,7 +74,7 @@ const RunHighlight = Highlight.extend({
 
 export const RICH_EXTENSIONS: Extensions = [
   // History comes from Yjs (Collaboration). Slides have no headings, quotes or code.
-  StarterKit.configure({ undoRedo: false, heading: false, blockquote: false, codeBlock: false, code: false, horizontalRule: false, link: { openOnClick: false, autolink: false, linkOnPaste: false, protocols: ["mailto"] } }),
+  StarterKit.configure({ undoRedo: false, heading: false, blockquote: false, codeBlock: false, code: false, horizontalRule: false, trailingNode: false, link: { openOnClick: false, autolink: false, linkOnPaste: false, protocols: ["mailto"] } }),
   TextStyle, RunColor, FontSize, RunHighlight.configure({ multicolor: true }),
   TextAlign.configure({ types: ["paragraph"], defaultAlignment: null }),
   Indent,

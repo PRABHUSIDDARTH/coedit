@@ -99,6 +99,16 @@ describe("slides editor", () => {
     expect((raw.get(elements()[0].id)!.get("text") as Y.Text).toString()).toBe("Fresh words");
   });
 
+  it("shows the text formatting bar only while a box is being edited", async () => {
+    expect(document.querySelector("[data-rich-toolbar]")).toBeNull();
+    await click(button("Add text box")); await settle();
+    expect(document.querySelector('[role="toolbar"][data-rich-toolbar]')).not.toBeNull();
+    await click(document.querySelector('[data-rich-toolbar] button[aria-label="Bold"]')!);
+    expect(editor()).not.toBeNull(); // the bar does not take the editor away
+    await act(async () => { editor()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.querySelector("[data-rich-toolbar]")).toBeNull();
+  });
+
   it("a viewer double-clicking a text box does not start editing", async () => {
     await act(async () => root.unmount());
     box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;

@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
+import { Editor } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { flattenRich, plainOf, readRich, richFromText, RICH_LIMITS, sanitiseRich, writeRich, type RichDoc } from "./slide-rich";
+import { flattenRich, RICH_EXTENSIONS, plainOf, readRich, richFromText, RICH_LIMITS, sanitiseRich, writeRich, type RichDoc } from "./slide-rich";
 
 const para = (text: string, marks?: { type: string; attrs?: Record<string, unknown> }[], attrs?: Record<string, unknown>) =>
   ({ type: "paragraph", ...(attrs ? { attrs } : {}), content: text ? [{ type: "text", text, ...(marks ? { marks } : {}) }] : [] });
@@ -78,5 +80,14 @@ describe("flattenRich", () => {
     expect(f.slice(0, 3).map((p) => [p.list, p.n])).toEqual([["number", 1], ["number", 2], ["number", 3]]);
     expect(f[4]).toMatchObject({ list: "bullet", level: 1 });
     expect(f[0].runs[0]).toMatchObject({ text: "a", bold: false, size: 0, href: "" });
+  });
+});
+
+describe("the editor schema", () => {
+  it("adds no trailing empty paragraph of its own (it would be saved into the box)", () => {
+    const ed = new Editor({ element: document.createElement("div"), extensions: RICH_EXTENSIONS, content: richFromText("one\ntwo") });
+    ed.commands.selectAll(); ed.commands.toggleOrderedList();
+    expect(plainOf(ed.getJSON() as never)).toBe("one\ntwo");
+    ed.destroy();
   });
 });

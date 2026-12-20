@@ -27,6 +27,8 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 import { cn } from "@/lib/utils";
 import { Present } from "./present";
+import type { Editor as TipTapEditor } from "@tiptap/core";
+import { FormatBar } from "./format-bar";
 import { RichEditor } from "./rich-editor";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LAYOUTS } from "@/lib/slide-layouts";
@@ -86,6 +88,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const [rawIndex, setIndex] = useState(0);
   const index = Math.max(0, Math.min(rawIndex, deck.length - 1));
   const [editing, setEditing] = useState<string | null>(null);
+  const [richEd, setRichEd] = useState<TipTapEditor | null>(null);
   const [presenting, setPresenting] = useState(false);
   const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number; guides: Guide[] } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number; shift: boolean } | null>(null);
@@ -395,6 +398,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
         <Button type="button" size="sm" onClick={() => setPresenting(true)}><Play className="size-4" /> Present</Button>
       </div>
+      {editing && richEd && !readOnly && <FormatBar editor={richEd} theme={theme} baseSize={slide?.elements.find((x) => x.id === editing)?.fontSize} />}
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <nav aria-label="Slides" className="shrink-0 overflow-x-auto border-b border-border p-2 md:w-48 md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r">
@@ -436,7 +440,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                       {isEditing && richFragment(doc, slide.id, e.id) ? (
                         <RichEditor fragment={richFragment(doc, slide.id, e.id)!} provider={session.provider} editable={!readOnly}
                           user={{ id: me.id, name: me.display_name, color: `var(--seat-${seatForUser(me.id)})` }}
-                          onExit={() => setEditing(null)} onClose={() => mirrorRichText(doc, slide.id, e.id)}
+                          onReady={setRichEd} onExit={() => setEditing(null)} onClose={() => mirrorRichText(doc, slide.id, e.id)}
                           style={{ position: "absolute", left: e.x, top: e.y, width: e.w, minHeight: Math.max(e.h, 40), boxSizing: "border-box", ...textStyle(e, theme), ...themeVars(theme), background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} />
                       ) : (
                         <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (e.type === "text") startEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
