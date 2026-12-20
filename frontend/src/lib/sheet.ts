@@ -1,6 +1,8 @@
 import * as Y from "yjs";
 import { parseRange, type ChartKind } from "./chart";
 import type { SheetEngine } from "./formula";
+import { COLS, ROWS } from "./grid";
+import type { StructureInput, StructurePlan } from "./sheet-structure";
 
 /** Transaction origin of this client's own edits. Only this origin is undoable. */
 export const LOCAL_EDIT = Symbol("sheet-local-edit");
@@ -11,8 +13,9 @@ export function editSheet(doc: Y.Doc, fn: () => void): void {
 }
 
 /** Undo and redo for this client's edits to the cells and column types; collaborators' changes are never touched. */
-export function createSheetHistory(cells: Y.Map<string>, types: Y.Map<string>, charts?: Y.Array<unknown>): Y.UndoManager {
-  return new Y.UndoManager(charts ? [cells, types, charts] : [cells, types], { trackedOrigins: new Set([LOCAL_EDIT]), captureTimeout: 0 });
+export function createSheetHistory(cells: Y.Map<string>, types: Y.Map<string>, charts?: Y.Array<unknown>, sizes: Y.Map<number>[] = []): Y.UndoManager {
+  const scope = (charts ? [cells, types, charts, ...sizes] : [cells, types, ...sizes]) as Y.AbstractType<unknown>[];
+  return new Y.UndoManager(scope, { trackedOrigins: new Set([LOCAL_EDIT]), captureTimeout: 0 });
 }
 
 /** Write one cell's raw input to the shared map; empty input removes the key. */
@@ -54,6 +57,74 @@ export function bindSheet(cells: Y.Map<string>, engine: SheetEngine, onChange: (
   };
   cells.observe(observer);
   return () => cells.unobserve(observer);
+}
+
+// ---- sizes and structure ----
+
+export const DEFAULT_COL_WIDTH = 120;
+export const DEFAULT_ROW_HEIGHT = 32;
+const WIDTH = [40, 600] as const;
+const HEIGHT = [24, 400] as const;
+
+/** A stored column width or row height as pixels: a finite number inside the limits, else the default (the shared map is not trusted). */
+export function readSize(value: unknown, kind: "col" | "row"): number {
+  const [lo, hi] = kind === "col" ? WIDTH : HEIGHT;
+  return typeof value === "number" && Number.isFinite(value) && value >= lo && value <= hi ? value : kind === "col" ? DEFAULT_COL_WIDTH : DEFAULT_ROW_HEIGHT;
+}
+
+const clampPx = (px: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, Math.round(px)));
+const widthsOf = (doc: Y.Doc) => doc.getMap<number>("colWidths");
+const heightsOf = (doc: Y.Doc) => doc.getMap<number>("rowHeights");
+
+/** Set a column's width in pixels as one undoable edit (clamped to 40-600); null puts it back to the default. */
+export function setColumnWidth(doc: Y.Doc, letter: string, px: number | null): void {
+  if (!/^[A-Z]$/.test(letter) || letter.charCodeAt(0) - 65 >= COLS) return;
+  if (px !== null && !Number.isFinite(px)) return;
+  editSheet(doc, () => (px === null ? widthsOf(doc).delete(letter) : widthsOf(doc).set(letter, clampPx(px, WIDTH))));
+}
+
+/** Set a row's height (0-based row) as one undoable edit (clamped to 24-400); null puts it back to the default. */
+export function setRowHeight(doc: Y.Doc, row: number, px: number | null): void {
+  if (!Number.isInteger(row) || row < 0 || row >= ROWS) return;
+  if (px !== null && !Number.isFinite(px)) return;
+  const key = String(row + 1);
+  editSheet(doc, () => (px === null ? heightsOf(doc).delete(key) : heightsOf(doc).set(key, clampPx(px, HEIGHT))));
+}
+
+/** Everything a structural change reads, copied out of the shared maps (sizes that are not numbers are left out). */
+export function readStructureInput(doc: Y.Doc): StructureInput {
+  const nums = (m: Y.Map<number>) => new Map([...m].filter(([, v]) => typeof v === "number" && Number.isFinite(v)));
+  return {
+    cells: new Map(doc.getMap<string>("cells")),
+    types: new Map(doc.getMap<string>("columnTypes")),
+    widths: nums(widthsOf(doc)),
+    heights: nums(heightsOf(doc)),
+    charts: readCharts(doc).map((c) => ({ id: c.id, range: c.range })),
+  };
+}
+
+/** Apply a plan from `planStructure` as one undoable edit: cells, column types, widths, heights, and chart ranges. */
+export function applyStructure(doc: Y.Doc, plan: StructurePlan): void {
+  editSheet(doc, () => {
+    const put = <V>(m: Y.Map<V>, e: { writes: [string, V][]; deletes: string[] }) => {
+      for (const k of e.deletes) m.delete(k);
+      for (const [k, v] of e.writes) m.set(k, v);
+    };
+    put(doc.getMap<string>("cells"), plan.cells);
+    put(doc.getMap<string>("columnTypes"), plan.types);
+    put(widthsOf(doc), plan.widths);
+    put(heightsOf(doc), plan.heights);
+    const arr = chartsOf(doc);
+    const byId = (id: string) => arr.toArray().findIndex((x) => x instanceof Y.Map && x.get("id") === id);
+    for (const u of plan.charts.updates) {
+      const m = arr.get(byId(u.id));
+      if (m instanceof Y.Map && parseRange(u.range)) m.set("range", u.range);
+    }
+    for (const id of plan.charts.removed) {
+      const i = byId(id);
+      if (i >= 0) arr.delete(i, 1);
+    }
+  });
 }
 
 // ---- charts ----

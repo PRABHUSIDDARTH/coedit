@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 import { cellKey, SheetEngine } from "./formula";
-import { addSheetChart, applyCells, bindSheet, createSheetHistory, deleteSheetChart, editSheet, readCharts, updateSheetChart, writeCell, type SheetChart } from "./sheet";
+import { addSheetChart, applyCells, applyStructure, bindSheet, createSheetHistory, deleteSheetChart, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, editSheet, readSize, readStructureInput, setColumnWidth, setRowHeight, readCharts, updateSheetChart, writeCell, type SheetChart } from "./sheet";
 
 /** A simulated client: its own Y.Doc and formula engine, wired like the real grid. */
 function client() {
@@ -244,4 +244,125 @@ test("two peers applying blocks at once converge", () => {
   expect([...a.cells.entries()].sort()).toEqual([...b.cells.entries()].sort());
   expect(a.cells.get("B1")).toBe("a2");
   expect(a.cells.get("C1")).toBe("b3");
+});
+
+// ---- rows and columns ----
+
+import { planStructure, type StructureOp } from "./sheet-structure";
+
+const maps = (d: Y.Doc) => ({ cells: d.getMap<string>("cells"), types: d.getMap<string>("columnTypes"), widths: d.getMap<number>("colWidths"), heights: d.getMap<number>("rowHeights"), charts: d.getArray<unknown>("charts") });
+const history = (d: Y.Doc) => { const m = maps(d); return createSheetHistory(m.cells, m.types, m.charts, [m.widths, m.heights]); };
+const snapshot = (d: Y.Doc) => { const m = maps(d); return JSON.stringify({ c: [...m.cells].sort(), t: [...m.types].sort(), w: [...m.widths].sort(), h: [...m.heights].sort(), ch: readCharts(d).map((x) => [x.id, x.range]) }); };
+const op = (axis: "row" | "col", kind: "insert" | "delete", at: number, count = 1): StructureOp => ({ axis, kind, at, count });
+const seeded = () => {
+  const d = new Y.Doc();
+  const m = maps(d);
+  m.cells.set("A1", "1"); m.cells.set("A2", "2"); m.cells.set("A3", "=A1+A2"); m.cells.set("B3", "=SUM(A1:A2)");
+  m.types.set("A", "number"); m.types.set("C", "date");
+  m.widths.set("B", 200); m.widths.set("C", 90);
+  m.heights.set("2", 60); m.heights.set("5", 80);
+  const c1 = addSheetChart(d, { kind: "bar", stacked: false, title: "t", legend: true, range: "A1:B2", header: false, seriesIn: "cols" });
+  const c2 = addSheetChart(d, { kind: "line", stacked: false, title: "u", legend: true, range: "A3:B3", header: false, seriesIn: "cols" });
+  return { d, m, c1: c1!, c2: c2! };
+};
+const apply = (d: Y.Doc, o: StructureOp) => {
+  const p = planStructure(readStructureInput(d), o);
+  if ("refused" in p) throw new Error(p.refused);
+  applyStructure(d, p);
+  return p;
+};
+
+test("readSize accepts only finite numbers in range, else the default", () => {
+  expect(readSize(150, "col")).toBe(150);
+  expect(readSize(40, "col")).toBe(40);
+  expect(readSize(600, "col")).toBe(600);
+  expect(readSize(24, "row")).toBe(24);
+  expect(readSize(400, "row")).toBe(400);
+  for (const bad of [NaN, Infinity, -Infinity, -5, 0, 5, 10_000, "150", null, undefined, {}, [], true]) {
+    expect(readSize(bad, "col")).toBe(DEFAULT_COL_WIDTH);
+    expect(readSize(bad, "row")).toBe(DEFAULT_ROW_HEIGHT);
+  }
+  expect(DEFAULT_COL_WIDTH).toBe(120);
+  expect(DEFAULT_ROW_HEIGHT).toBe(32);
+});
+
+test("setColumnWidth and setRowHeight clamp, clear on null, and are one undo step each", () => {
+  const { d, m } = seeded();
+  const h = history(d);
+  setColumnWidth(d, "D", 5); expect(m.widths.get("D")).toBe(40);
+  setColumnWidth(d, "D", 9000); expect(m.widths.get("D")).toBe(600);
+  setColumnWidth(d, "D", 150.4); expect(m.widths.get("D")).toBe(150);
+  setColumnWidth(d, "D", null); expect(m.widths.has("D")).toBe(false);
+  setRowHeight(d, 0, 10); expect(m.heights.get("1")).toBe(24);
+  setRowHeight(d, 0, 9000); expect(m.heights.get("1")).toBe(400);
+  setRowHeight(d, 0, null); expect(m.heights.has("1")).toBe(false);
+  setColumnWidth(d, "AA", 100); setColumnWidth(d, "a", 100); setRowHeight(d, 200, 100); setRowHeight(d, -1, 100); setRowHeight(d, 1.5, 100);
+  expect([...m.widths.keys()].sort()).toEqual(["B", "C"]);
+  expect([...m.heights.keys()].sort()).toEqual(["2", "5"]);
+  setColumnWidth(d, "B", 300);
+  h.undo();
+  expect(m.widths.get("B")).toBe(200);
+});
+
+test("applyStructure moves everything in one step, and one undo restores it all; redo repeats it", () => {
+  const { d, m, c1, c2 } = seeded();
+  const h = history(d);
+  const before = snapshot(d);
+  const p = apply(d, op("row", "insert", 1));
+  expect(m.cells.get("A1")).toBe("1");
+  expect(m.cells.get("A2")).toBeUndefined();
+  expect(m.cells.get("A3")).toBe("2");
+  expect(m.cells.get("A4")).toBe("=A1+A3");
+  expect(m.cells.get("B4")).toBe("=SUM(A1:A3)");
+  expect([...m.heights].sort()).toEqual([["3", 60], ["6", 80]]);
+  expect(readCharts(d).find((c) => c.id === c1)!.range).toBe("A1:B3");
+  expect(readCharts(d).find((c) => c.id === c2)!.range).toBe("A4:B4");
+  expect(p.offGrid).toBe(0);
+  const after = snapshot(d);
+  h.undo();
+  expect(snapshot(d)).toBe(before);
+  h.redo();
+  expect(snapshot(d)).toBe(after);
+});
+
+test("a column delete moves types and widths, removes a chart wholly inside the band, and undo brings it back", () => {
+  const { d, m, c1 } = seeded();
+  const h = history(d);
+  const before = snapshot(d);
+  const p = apply(d, op("col", "delete", 0, 2));
+  expect(p.charts.removed).toContain(c1);
+  expect(readCharts(d).map((c) => c.id)).not.toContain(c1);
+  expect([...m.types]).toEqual([["A", "date"]]);
+  expect([...m.widths]).toEqual([["A", 90]]);
+  expect(m.cells.get("A3")).toBeUndefined();
+  h.undo();
+  expect(snapshot(d)).toBe(before);
+  expect(readCharts(d).map((c) => c.id)).toContain(c1);
+});
+
+test("two clients applying different plans from the same base converge, and neither throws", () => {
+  const base = seeded().d;
+  const a = new Y.Doc(); Y.applyUpdate(a, Y.encodeStateAsUpdate(base));
+  const b = new Y.Doc(); Y.applyUpdate(b, Y.encodeStateAsUpdate(base));
+  apply(a, op("row", "insert", 0, 2));
+  apply(b, op("col", "delete", 1));
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b)));
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b, Y.encodeStateVector(a)));
+  expect(snapshot(a)).toBe(snapshot(b));
+});
+
+test("the engine follows a structure change that rewrites thousands of keys, quickly", () => {
+  const c = client();
+  const cells = c.cells;
+  c.doc.transact(() => { for (let r = 1; r <= 190; r++) for (let col = 0; col < 26; col++) cells.set(`${String.fromCharCode(65 + col)}${r}`, col === 0 ? String(r) : `=A${r}*${col + 1}`); });
+  expect(c.engine.display("B7")).toBe("14");
+  const t = performance.now();
+  const p = planStructure(readStructureInput(c.doc), op("row", "insert", 0, 3));
+  if ("refused" in p) throw new Error(p.refused);
+  applyStructure(c.doc, p);
+  expect(performance.now() - t).toBeLessThan(3000);
+  expect(c.engine.display("A10")).toBe("7");
+  expect(c.engine.display("B10")).toBe("14");
+  expect(c.engine.raw("B10")).toBe("=A10*2");
+  expect(c.engine.display("B1")).toBe("");
 });
