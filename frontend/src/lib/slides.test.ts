@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { DEFAULT_CHART, type ChartSource, type ChartSpec } from "./chart";
 import { animSteps, NO_TRANSITION } from "./slide-motion";
 import { expandGroups } from "./slide-arrange";
 import { plainOf, readRich, richFromText, writeRich, type RichDoc } from "./slide-rich";
 import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, richFragment, addTable, setTransition, setAnim, moveAnim, setCellText, insertTableRow, removeTableRow, insertTableCol, removeTableCol, setTableHeader, setColWidths, setCrop, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
+
+import { addChart as addChart, setChart, setChartData } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -562,5 +565,64 @@ describe("motion", () => {
     expect(s1.transition).toEqual({ kind: "fade", ms: 250 });
     expect(s1.elements.map((e) => e.anim)).toEqual([{ kind: "zoom", order: 2 }, null]);
     expect(s2.transition).toEqual(NO_TRANSITION);
+  });
+});
+
+describe("chart elements", () => {
+  const spec = (over: Partial<ChartSpec> = {}): ChartSpec => ({ ...DEFAULT_CHART, ...over });
+  const src: ChartSource = { fileId: "f1", range: "A1:C4", header: true, seriesIn: "cols", at: "2026-12-20T10:00:00.000Z" };
+  const setup = () => { const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0]; return { d, s }; };
+  const chartOf = (d: Y.Doc, s: string, id: string) => readSlide(d, s)!.elements.find((e) => e.id === id)!;
+
+  it("adds a chart with the sample data, or a given spec and source", () => {
+    const { d, s } = setup();
+    const a = addChart(d, s)!; const b = addChart(d, s, spec({ kind: "pie", title: "Share" }), src)!;
+    expect(chartOf(d, s, a)).toMatchObject({ type: "chart", w: 640, h: 400, chart: DEFAULT_CHART, source: null });
+    expect(chartOf(d, s, b)).toMatchObject({ chart: { kind: "pie", title: "Share" }, source: src });
+  });
+  it("setChart patches only the given keys; setChartData replaces data and source only", () => {
+    const { d, s } = setup(); const id = addChart(d, s, spec({ title: "Keep" }))!;
+    setChart(d, s, id, { kind: "line", legend: false });
+    expect(chartOf(d, s, id).chart).toMatchObject({ kind: "line", legend: false, title: "Keep", stacked: false, data: DEFAULT_CHART.data });
+    setChartData(d, s, id, { categories: ["x"], series: [{ name: "n", values: [9] }] }, src);
+    expect(chartOf(d, s, id)).toMatchObject({ chart: { kind: "line", title: "Keep", data: { categories: ["x"], series: [{ name: "n", values: [9] }] } }, source: src });
+    setChart(d, s, id, { kind: "radar" as never, title: 5 as never });
+    expect(chartOf(d, s, id).chart).toMatchObject({ kind: "line", title: "Keep" });
+  });
+  it("reads a hostile chart as a bounded spec or as no chart, never throwing", () => {
+    const { d, s } = setup(); const id = addChart(d, s)!;
+    const els = (d.getMap("slides").get(s) as Y.Map<unknown>).get("elements") as Y.Map<Y.Map<unknown>>;
+    const e = els.get(id)!; const c = e.get("chart") as Y.Map<unknown>;
+    c.set("data", { categories: ["a"], series: [{ name: "s", values: [NaN, 1e308, "x"] }] });
+    expect(chartOf(d, s, id).chart!.data.series[0].values).toEqual([null]);
+    c.set("data", new Y.Map()); expect(chartOf(d, s, id).chart).toBeNull();
+    e.set("chart", "junk"); expect(chartOf(d, s, id).chart).toBeNull();
+    e.set("source", { fileId: 4 }); expect(chartOf(d, s, id).source).toBeNull();
+  });
+  it("two peers, one renaming and one refreshing the data, keep both", () => {
+    const { d: a, s } = setup(); const id = addChart(a, s)!; const b = new Y.Doc(); sync(a, b);
+    setChart(a, s, id, { title: "Renamed" }); setChartData(b, s, id, { categories: ["z"], series: [{ name: "q", values: [1] }] });
+    sync(a, b);
+    for (const d of [a, b]) expect(chartOf(d, s, id).chart).toMatchObject({ title: "Renamed", data: { categories: ["z"] } });
+  });
+  it("each operation is one undo step", () => {
+    const { d, s } = setup(); const h = createDeckHistory(d); const id = addChart(d, s)!; h.stopCapturing();
+    setChart(d, s, id, { title: "T" }); h.stopCapturing();
+    setChartData(d, s, id, { categories: ["z"], series: [] }, src); h.stopCapturing();
+    h.undo(); expect(chartOf(d, s, id)).toMatchObject({ chart: { data: DEFAULT_CHART.data, title: "T" }, source: null });
+    h.undo(); expect(chartOf(d, s, id).chart!.title).toBe("");
+    h.undo(); expect(readSlide(d, s)!.elements).toHaveLength(0);
+  });
+  it("loadDeck and duplicateSlide carry a chart; other elements read chart null", () => {
+    const { d, s } = setup(); const id = addChart(d, s, spec({ kind: "area" }), src)!; addElement(d, s, "rect");
+    const copy = duplicateSlide(d, s)!;
+    const dup = readSlide(d, copy)!.elements.find((e) => e.type === "chart")!;
+    expect(dup).toMatchObject({ chart: { kind: "area" }, source: src });
+    const rect = readSlide(d, s)!.elements.find((e) => e.type === "rect")!; expect(rect.chart).toBeNull(); expect(rect.source).toBeNull();
+    const e2 = new Y.Doc(); loadDeck(e2, { slides: [{ bg: "#fff", notes: "", elements: [{ type: "chart", chart: spec({ kind: "pie" }), source: src }, { type: "chart", chart: { kind: "bogus" } as never }] }] });
+    const els = readDeck(e2)[0].elements;
+    expect(els[0]).toMatchObject({ chart: { kind: "pie" }, source: src });
+    expect(els[1].chart).toEqual(DEFAULT_CHART); // an unreadable spec falls back to the sample, not to a broken element
+    void id;
   });
 });

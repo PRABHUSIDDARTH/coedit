@@ -7,9 +7,10 @@ import { exportPptx, parsePptx } from "./pptx";
 import { getTheme } from "./slide-themes";
 import { flattenRich, plainOf, sanitiseRich, type RichDoc, type RichNode } from "./slide-rich";
 import { DEFAULTS, type SlideSnapshot } from "./slides";
+import { DEFAULT_CHART, type ChartSpec } from "./chart";
 
 const el = (o: Partial<SlideSnapshot["elements"][number]> & { id: string; type: SlideSnapshot["elements"][number]["type"] }) =>
-  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: { l: 0, t: 0, r: 0, b: 0 }, anim: null, ...o });
+  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: { l: 0, t: 0, r: 0, b: 0 }, anim: null, chart: null, source: null, ...o });
 
 const deck: SlideSnapshot[] = [
   { id: "a", bg: "#ffeedd", notes: "Say hello", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: [el({ id: "1", type: "text", text: "Title\nSecond line", fontSize: 40, bold: true, align: "center", color: "#ff0000", x: 100, y: 50, w: 800, h: 100 }), el({ id: "2", type: "rect", fill: "#00ff00", x: 640, y: 360, w: 320, h: 180 })] },
@@ -324,5 +325,62 @@ describe("tables and crop in .pptx", () => {
     const r = await roundTrip(tableEl(T), (xml) => xml.replace("<a:tbl>", "<a:other>").replace("</a:tbl>", "</a:other>"));
     expect(tableOf(r)).toBeUndefined();
     expect(r.dropped.join("|")).toContain("a chart or diagram");
+  });
+});
+
+describe("chart export", () => {
+  const snap = (...els: ReturnType<typeof el>[]): SlideSnapshot[] => [{ id: "c", bg: "#ffffff", notes: "", layout: "blank", transition: { kind: "none" as const, ms: 400 }, elements: els }];
+  const data = { categories: ["North", "South"], series: [{ name: "Revenue", values: [10, null] as (number | null)[] }, { name: "Cost", values: [4, 7] as (number | null)[] }] };
+  const chartEl = (id: string, over: Partial<ChartSpec> = {}, box = {}) =>
+    el({ id, type: "chart", x: 96, y: 48, w: 640, h: 400, chart: { ...DEFAULT_CHART, data, title: "", legend: false, ...over }, ...box });
+  const parts = async (blob: Blob) => {
+    const zip = await JSZip.loadAsync(blob);
+    const names = Object.keys(zip.files).filter((n) => /^ppt\/charts\/chart\d+\.xml$/.test(n)).sort();
+    return { zip, names, xml: await Promise.all(names.map((n) => zip.file(n)!.async("string"))) };
+  };
+
+  it("writes one native chart part per chart, with names, categories and values (null as 0)", async () => {
+    const blob = await exportPptx(snap(chartEl("a", { kind: "bar" }), chartEl("b", { kind: "line" }), chartEl("c", { kind: "area" }), chartEl("d", { kind: "pie" })), "Deck");
+    const { names, xml } = await parts(blob);
+    expect(names).toHaveLength(4);
+    expect(xml[0]).toContain("<c:barChart>"); expect(xml[1]).toContain("<c:lineChart>"); expect(xml[2]).toContain("<c:areaChart>"); expect(xml[3]).toContain("<c:pieChart>");
+    for (const x of xml) { expect(x).toContain("North"); expect(x).toContain("South"); expect(x).toContain("Revenue"); }
+    expect(xml[0]).toContain("Cost");
+    expect(xml[3]).not.toContain("Cost"); // a pie draws the first series only
+    expect(xml[1]).toContain("<c:dispBlanksAs val=\"gap\"/>"); // a blank cell is a gap, not a zero
+  });
+  it("writes a blank cell as blank and drops negative pie values", async () => {
+    const d = { categories: ["a", "b", "c"], series: [{ name: "s", values: [5, null, -3] as (number | null)[] }] };
+    const { xml } = await parts(await exportPptx(snap(chartEl("l", { kind: "line", data: d }), chartEl("p", { kind: "pie", data: d })), "Deck"));
+    expect(xml[0]).not.toMatch(/<c:v>0<\/c:v>/); expect(xml[0]).not.toContain("<c:v>-3</c:v>".replace("-3", "NaN"));
+    expect(xml[1]).not.toContain("<c:v>-3</c:v>");
+  });
+  it("stacks only when asked, and shows the title and legend only when set", async () => {
+    const { xml } = await parts(await exportPptx(snap(chartEl("a", { stacked: true, title: "Sales", legend: true }), chartEl("b", { stacked: false })), "Deck"));
+    expect(xml[0]).toContain('<c:grouping val="stacked"/>'); expect(xml[1]).not.toContain('val="stacked"');
+    expect(xml[0]).toContain("Sales"); expect(xml[0]).toContain("<c:legend>");
+    expect(xml[1]).not.toContain("<c:legend>"); expect(xml[1]).not.toContain("<c:title>");
+  });
+  it("places the chart in the element's box on the slide", async () => {
+    const { zip } = await parts(await exportPptx(snap(chartEl("a", {}, { x: 96, y: 48, w: 640, h: 400 })), "Deck"));
+    const slide = await zip.file("ppt/slides/slide1.xml")!.async("string");
+    expect(slide).toContain("graphicFrame");
+    const frame = slide.slice(slide.indexOf("<p:xfrm>"));
+    const n = (re: RegExp) => Number(re.exec(frame)![1]);
+    const near = (got: number, want: number) => expect(Math.abs(got - want)).toBeLessThan(500); // EMU (1 px is 9525): the slide is 1280 px for 13.333 in, so inches round a little
+    near(n(/<a:off x="(\d+)"/), 914400); near(n(/<a:off x="\d+" y="(\d+)"/), 457200); near(n(/<a:ext cx="(\d+)"/), 6096000); near(n(/<a:ext cx="\d+" cy="(\d+)"/), 3810000);
+  });
+  it("exports degenerate charts without throwing", async () => {
+    const empty = { categories: [], series: [] };
+    const nulls = { categories: ["a", "b"], series: [{ name: "s", values: [null, null] as (number | null)[] }] };
+    const big = { categories: Array.from({ length: 50 }, (_, i) => `c${i}`), series: Array.from({ length: 10 }, (_, i) => ({ name: `s${i}`, values: Array<number | null>(50).fill(i) })) };
+    for (const kind of ["bar", "line", "area", "pie"] as const) {
+      for (const d of [empty, nulls, big]) await expect(exportPptx(snap(chartEl("x", { kind, data: d })), "Deck")).resolves.toBeInstanceOf(Blob);
+    }
+  });
+  it("leaves a deck without charts with no chart parts, and import still drops a chart", async () => {
+    const plain = await parts(await exportPptx(deck, "Deck")); expect(plain.names).toEqual([]);
+    const { content } = await parsePptx(new File([await exportPptx(snap(chartEl("a")), "Deck")], "d.pptx"));
+    expect(content.slides[0].elements.filter((e) => e.type === "chart")).toEqual([]);
   });
 });

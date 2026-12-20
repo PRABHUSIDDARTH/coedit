@@ -3,6 +3,7 @@ import { shapePoints } from "@/lib/slide-shapes";
 import { resolveColor, resolveFont, type SlideTheme } from "@/lib/slide-themes";
 import { SLIDE_H, SLIDE_W, type SlideElement, type SlideSnapshot } from "@/lib/slides";
 
+import { ChartView } from "@/components/chart/chart-view";
 import { RichText } from "./rich-text";
 import { TableView } from "./table-view";
 
@@ -49,6 +50,11 @@ export function ElementView({ e, theme, imageUrl, prompts = false }: { e: SlideE
         {prompt ? <span style={{ width: "100%", color: theme.colors.muted }}>{prompt}</span> : <span style={{ width: "100%" }}>{e.text}</span>}
       </div>
     );
+  }
+  if (e.type === "chart") {
+    if (!e.chart) return <div style={style} />;
+    const { text, muted } = theme.colors;
+    return <div style={style}><ChartView spec={e.chart} width={e.w} height={e.h} colors={{ text, muted, grid: /^#[0-9a-f]{6}$/i.test(muted) ? `${muted}55` : muted }} /></div>;
   }
   if (e.type === "table") {
     if (!e.table) return <div style={style} />;

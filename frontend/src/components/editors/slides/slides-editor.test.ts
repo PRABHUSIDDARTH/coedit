@@ -6,7 +6,9 @@ import * as Y from "yjs";
 import { deleteSlide, addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import { exportPptx } from "@/lib/pptx";
-import { setTransition } from "@/lib/slides";
+import { addChart, setChartData, setTransition } from "@/lib/slides";
+import { DEFAULT_CHART } from "@/lib/chart";
+import { SnapshotError } from "@/lib/sheet-snapshot";
 import { addComment, readComments, setResolved } from "@/lib/slide-comments";
 import { createDeckHistory } from "@/lib/slides";
 import type { Editor } from "@tiptap/core";
@@ -18,8 +20,10 @@ vi.mock("@/lib/collab/session", () => ({
 }));
 vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => box.peers }));
 vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "Tester" } }) }));
-vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
+vi.mock("@/api/workspaces", () => ({ useTree: () => ({ data: { files: [{ id: "sheet1", name: "Budget" }] } }), useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
+const snap = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock("@/lib/sheet-snapshot", async (orig) => ({ ...(await orig<typeof import("@/lib/sheet-snapshot")>()), readSheetRange: snap.read }));
 vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
 vi.mock("@/lib/download", async (orig) => ({ ...(await orig<typeof import("@/lib/download")>()), downloadBlob: vi.fn() }));
 const toasts = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }));
@@ -1053,5 +1057,89 @@ describe("comments in the editor", () => {
     addComment(peer, { id: "u2", name: "Bob" }, { slideId: sid() }, "from Bob");
     await act(async () => { Y.applyUpdate(box.doc, Y.encodeStateAsUpdate(peer)); });
     expect(document.body.textContent).toContain("from Bob");
+  });
+});
+
+describe("the chart element in the editor", () => {
+  it("Add chart adds a selected chart with the sample data; viewers do not get the button", async () => {
+    await click(button("Add chart"));
+    const [c] = elements();
+    expect(c).toMatchObject({ type: "chart" });
+    expect(c.chart!.data.categories).toEqual(["Q1", "Q2", "Q3"]);
+    expect(document.querySelector("[data-handles]")).not.toBeNull();
+    expect(document.querySelector('svg[role="img"]')).not.toBeNull();
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    box.readOnly = false;
+    expect(button("Add chart").disabled).toBe(true);
+  });
+
+  it("the inspector edits the selected chart's kind, title and data, and names its source sheet", async () => {
+    await click(button("Add chart"));
+    const id = elements()[0].id;
+    const input = (l: string) => document.querySelector<HTMLInputElement>(`[aria-label="${l}"]`)!;
+    const set = (el: HTMLInputElement | HTMLSelectElement, v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+    });
+    await set(input("Chart kind") as never, "pie"); await set(input("Chart title"), "Mix"); await set(input("Series 1, Category 2"), "9");
+    const c = elements().find((e) => e.id === id)!.chart!;
+    expect(c).toMatchObject({ kind: "pie", title: "Mix" }); expect(c.data.series[0].values[1]).toBe(9);
+    expect(document.body.textContent).not.toContain("Data copied");
+    const src = { fileId: "sheet1", range: "A1:B3", header: true, seriesIn: "cols" as const, at: "2026-12-20T10:00:00.000Z" };
+    act(() => { setChartData(box.doc, readDeck(box.doc)[0].id, id, c.data, src); });
+    await settle();
+    expect(document.body.textContent).toContain("Data copied from Budget A1:B3");
+  });
+
+  describe("Update from sheet", () => {
+    const SCALE = 800 / 1280;
+    const src = { fileId: "sheet1", range: "A1:B3", header: true, seriesIn: "cols" as const, at: "2026-01-01T00:00:00.000Z" };
+    const fresh = { categories: ["N", "S"], series: [{ name: "Sales", values: [1, 2] as (number | null)[] }] };
+    const ptr = (el: Element, type: string) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 0, clientY: 0 })); });
+    const addAndSelect = async () => {
+      const id = addChart(box.doc, readDeck(box.doc)[0].id, { ...DEFAULT_CHART, kind: "line", title: "Keep", legend: false }, src)!;
+      await settle();
+      void SCALE;
+      await ptr(document.querySelector(`[data-element="${id}"]`)!, "pointerdown"); await ptr(document.querySelector('[data-testid="stage"]')!, "pointerup");
+      return id;
+    };
+    const chartNow = () => elements().find((e) => e.type === "chart")!;
+    beforeEach(() => { snap.read.mockReset(); toasts.error.mockClear(); });
+
+    it("replaces the data and the time in one undo step and keeps kind, title and legend", async () => {
+      await addAndSelect(); snap.read.mockResolvedValue(fresh);
+      const h = createDeckHistory(box.doc);
+      await click(button("Update from sheet")); await settle();
+      expect(snap.read).toHaveBeenCalledWith(expect.objectContaining({ fileId: "sheet1", range: "A1:B3" }));
+      expect(chartNow().chart).toMatchObject({ kind: "line", title: "Keep", legend: false, data: fresh });
+      expect(chartNow().source!.at).not.toBe(src.at);
+      act(() => { h.undo(); });
+      expect(chartNow().chart!.data).toEqual(DEFAULT_CHART.data); expect(chartNow().source!.at).toBe(src.at);
+    });
+    it.each([
+      ["no-access", /no longer/i], ["gone", /deleted/i], ["timeout", /too long/i], ["empty", /no numbers/i], ["range", /not valid/i],
+    ] as const)("a %s failure toasts and leaves the chart alone", async (reason, text) => {
+      await addAndSelect(); snap.read.mockRejectedValue(new SnapshotError(reason));
+      await click(button("Update from sheet")); await settle();
+      expect(toasts.error).toHaveBeenCalledWith(expect.stringMatching(text));
+      expect(chartNow().chart!.data).toEqual(DEFAULT_CHART.data); expect(chartNow().source!.at).toBe(src.at);
+    });
+    it("a double click reads once", async () => {
+      await addAndSelect(); let finish!: (v: unknown) => void; snap.read.mockReturnValue(new Promise((r) => { finish = r; }));
+      const b = button("Update from sheet"); await click(b); await click(b);
+      expect(snap.read).toHaveBeenCalledTimes(1); expect(button("Update from sheet").disabled).toBe(true);
+      await act(async () => finish(fresh)); await settle();
+    });
+    it("a viewer gets no button", async () => {
+      await act(async () => root.unmount());
+      box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+      const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+      await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+      await addAndSelect(); box.readOnly = false;
+      expect(document.querySelector('[aria-label="Update from sheet"]')).toBeNull();
+    });
   });
 });

@@ -32,7 +32,7 @@ export interface Collab {
   error: string | null;
 }
 
-const fetchTicket = (fileId: string) => api<Ticket>(`/files/${fileId}/ws-ticket`, { method: "POST" });
+export const fetchTicket = (fileId: string) => api<Ticket>(`/files/${encodeURIComponent(fileId)}/ws-ticket`, { method: "POST" });
 
 /**
  * Where to open the WebSocket. The API returns a path ("/sync") or an absolute URL. Next cannot

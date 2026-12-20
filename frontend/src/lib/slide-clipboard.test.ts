@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements } from "./slide-clipboard";
+import { chartClipboardPayload, CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements } from "./slide-clipboard";
+import { DEFAULT_CHART } from "./chart";
 import { animSteps } from "./slide-motion";
 import { plainOf } from "./slide-rich";
 import { addElement, setAnim, addTable, setCellText, CASCADE_STEP, createDeckHistory, ensureDeck, groupElements, MAX_ELEMENTS, readSlide, slideIds } from "./slides";
@@ -166,5 +167,21 @@ describe("tables and crops on the clipboard", () => {
   it("cleans a hostile animation in a payload", () => {
     const raw = JSON.stringify({ version: 1, elements: [{ type: "rect", anim: { kind: "spin", order: 1 } }, { type: "rect", anim: { kind: "fade", order: 1e12 } }] });
     expect(parseClipboard(raw)!.elements.map((e) => e.anim)).toEqual([null, { kind: "fade", order: 1000 }]);
+  });
+});
+
+describe("chart payload from a sheet", () => {
+  const source = { fileId: "sheet1", range: "A1:C4", header: true, seriesIn: "cols" as const, at: "2026-12-20T10:00:00.000Z" };
+  it("parses and pastes as one chart element carrying its source", () => {
+    const raw = chartClipboardPayload({ ...DEFAULT_CHART, kind: "area", title: "Sales" }, source);
+    const payload = parseClipboard(raw)!; expect(payload.elements).toHaveLength(1);
+    const { d, s } = deck();
+    expect(pasteElements(d, s, payload).ids).toHaveLength(1);
+    expect(readSlide(d, s)!.elements[0]).toMatchObject({ type: "chart", chart: { kind: "area", title: "Sales", data: DEFAULT_CHART.data }, source, w: 640, h: 400 });
+  });
+  it("is plain bounded JSON even for a hostile spec", () => {
+    const raw = chartClipboardPayload({ ...DEFAULT_CHART, title: "x".repeat(5000), data: { categories: ["a"], series: [{ name: "s", values: [NaN] }] } }, source);
+    expect(JSON.parse(raw).elements[0].chart.title).toHaveLength(100);
+    expect(parseClipboard(raw)!.elements[0].chart!.data.series[0].values).toEqual([null]);
   });
 });

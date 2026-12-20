@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import * as Y from "yjs";
 import { cellKey, SheetEngine } from "./formula";
-import { bindSheet, createSheetHistory, editSheet, writeCell } from "./sheet";
+import { addSheetChart, bindSheet, createSheetHistory, deleteSheetChart, editSheet, readCharts, updateSheetChart, writeCell, type SheetChart } from "./sheet";
 
 /** A simulated client: its own Y.Doc and formula engine, wired like the real grid. */
 function client() {
@@ -178,4 +178,45 @@ test("writes outside editSheet, such as the import, are not undoable", () => {
   const a = undoClient();
   a.doc.transact(() => writeCell(a.cells, "A1", "imported"), "import");
   expect(a.history.canUndo()).toBe(false);
+});
+
+const chart = (over: Partial<Omit<SheetChart, "id">> = {}): Omit<SheetChart, "id"> => ({ kind: "bar", stacked: false, title: "T", legend: true, range: "A1:C4", header: true, seriesIn: "cols", ...over });
+const sheetDoc = () => { const d = new Y.Doc(); return { d, cells: d.getMap<string>("cells"), types: d.getMap<string>("columnTypes"), charts: d.getArray<unknown>("charts") }; };
+
+test("adds, reads, updates and deletes sheet charts", () => {
+  const { d } = sheetDoc();
+  const a = addSheetChart(d, chart())!; const b = addSheetChart(d, chart({ kind: "pie", range: "B2:C5" }))!;
+  expect(readCharts(d)).toEqual([{ id: a, ...chart() }, { id: b, ...chart({ kind: "pie", range: "B2:C5" }) }]);
+  updateSheetChart(d, a, { title: "New", stacked: true, range: "a1:d6" });
+  expect(readCharts(d)[0]).toMatchObject({ title: "New", stacked: true, range: "A1:D6", kind: "bar" });
+  updateSheetChart(d, a, { range: "nonsense", kind: "radar" as never, title: 5 as never });
+  expect(readCharts(d)[0]).toMatchObject({ range: "A1:D6", kind: "bar", title: "New" });
+  deleteSheetChart(d, a); expect(readCharts(d).map((c) => c.id)).toEqual([b]);
+});
+
+test("a hostile chart entry is dropped and the list is capped at 20", () => {
+  const { d, charts } = sheetDoc();
+  charts.push(["junk", 4, null, new Y.Map([["id", 7]]), new Y.Map<unknown>([["id", "x"], ["kind", "bar"], ["range", "ZZ99"]])]);
+  expect(readCharts(d)).toEqual([]);
+  for (let i = 0; i < 25; i++) addSheetChart(d, chart());
+  expect(readCharts(d)).toHaveLength(20);
+  expect(addSheetChart(d, chart())).toBeNull();
+  expect(addSheetChart(d, chart({ range: "bad" }))).toBeNull();
+});
+
+test("two peers adding charts at once keep both", () => {
+  const a = sheetDoc(), b = sheetDoc();
+  addSheetChart(a.d, chart({ title: "A" })); addSheetChart(b.d, chart({ title: "B" }));
+  Y.applyUpdate(b.d, Y.encodeStateAsUpdate(a.d)); Y.applyUpdate(a.d, Y.encodeStateAsUpdate(b.d));
+  for (const x of [a, b]) expect(readCharts(x.d).map((c) => c.title).sort()).toEqual(["A", "B"]);
+});
+
+test("chart edits undo and redo with this client's cell edits, in order", () => {
+  const { d, cells, types, charts } = sheetDoc(); const h = createSheetHistory(cells, types, charts);
+  const id = addSheetChart(d, chart())!; writeCell(cells, "A1", "x"); updateSheetChart(d, id, { title: "Two" });
+  h.undo(); expect(readCharts(d)[0].title).toBe("T"); expect(cells.get("A1")).toBe("x");
+  h.undo(); expect(cells.has("A1")).toBe(false); expect(readCharts(d)).toHaveLength(1);
+  h.undo(); expect(readCharts(d)).toHaveLength(0);
+  h.redo(); expect(readCharts(d)).toHaveLength(1);
+  h.redo(); h.redo(); expect(readCharts(d)[0].title).toBe("Two");
 });
