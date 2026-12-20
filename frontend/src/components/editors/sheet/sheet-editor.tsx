@@ -3,6 +3,7 @@
 import { BarChart3, Calendar, ChevronDown, DollarSign, Download, Eye, Hash, Percent, Redo2, Tag, Type, Undo2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
+import type { YMapEvent } from "yjs";
 import { useMe } from "@/api/auth";
 import { COLUMN_TYPES, type ColumnType } from "@/api/sheetTypes";
 import type { FileEntry } from "@/api/workspaces";
@@ -199,10 +200,11 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     const rows = parsed ? [] : parseTsv(e.clipboardData.getData("text/plain"));
     if (!parsed && rows.length === 0) return;
     e.preventDefault();
-    const plan = planPaste(parsed?.block ?? null, rows, { row: range.r0, col: range.c0 }, range);
-    const clears: string[] = [];
     const cut = pendingCut.current;
-    if (cut && raw && raw === cut.payload) {
+    const moving = cut !== null && raw !== "" && raw === cut.payload;
+    const plan = planPaste(parsed?.block ?? null, rows, { row: range.r0, col: range.c0 }, range, moving ? cut.range : undefined);
+    const clears: string[] = [];
+    if (cut && moving) {
       const written = new Set(plan.writes.map(([k]) => k));
       for (let r = cut.range.r0; r <= cut.range.r1; r++) for (let c = cut.range.c0; c <= cut.range.c1; c++) if (!written.has(cellKey(c, r))) clears.push(cellKey(c, r));
       dropCut();
@@ -272,6 +274,19 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     else if (e.key === "Escape") { if (pendingCut.current) dropCut(); else if (isBlock) setHead(anchor); }
     else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { e.preventDefault(); setHead(anchor); startEdit(sel, e.key); }
   };
+  // A cut is only good while its source is as it was: any write into it, ours or a peer's, cancels the cut.
+  useEffect(() => {
+    const onChange = (event: YMapEvent<string>) => {
+      const cut = pendingCut.current;
+      if (!cut) return;
+      for (const key of event.keysChanged) {
+        const at = parseKey(key);
+        if (at && inRange(cut.range, at.row, at.col)) { pendingCut.current = null; setCutRange(null); return; }
+      }
+    };
+    cells.observe(onChange);
+    return () => cells.unobserve(onChange);
+  }, [cells]);
   const api = useRef<CellApi | null>(null);
   useEffect(() => {
     api.current = {

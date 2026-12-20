@@ -62,13 +62,16 @@ export function parseTsv(text: string): string[][] {
 /**
  * What a paste writes: `[cell key, raw input]` pairs (an empty input clears the cell). A block copied
  * inside Coedit has its formulas shifted by how far it moved; a block that exactly divides the
- * selection repeats to fill it. Cells past column Z or row 100 are dropped and counted.
+ * selection repeats to fill it. Cells past column Z or row 100 are dropped and counted. With `move`
+ * (the range a cut came from) formulas keep their targets instead of shifting (see `shiftFormula`)
+ * and the block is not tiled.
  */
 export function planPaste(
   block: Block | null,
   rows: string[][],
   at: { row: number; col: number },
   selection: Range,
+  move?: Range,
 ): { writes: [string, string][]; dropped: number; offGrid: number } {
   const src = block ? block.rows : rows;
   const h = src.length;
@@ -77,8 +80,8 @@ export function planPaste(
   if (h === 0 || w === 0) return out;
   const selH = selection.r1 - selection.r0 + 1;
   const selW = selection.c1 - selection.c0 + 1;
-  const tilesR = selH > h && selH % h === 0 ? selH / h : 1;
-  const tilesC = selW > w && selW % w === 0 ? selW / w : 1;
+  const tilesR = !move && selH > h && selH % h === 0 ? selH / h : 1;
+  const tilesC = !move && selW > w && selW % w === 0 ? selW / w : 1;
   for (let i = 0; i < h * tilesR; i++) {
     for (let j = 0; j < w * tilesC; j++) {
       const row = at.row + i;
@@ -88,7 +91,7 @@ export function planPaste(
       const sc = j % w;
       let text = (src[sr][sc] ?? "").slice(0, MAX_CELL_TEXT);
       if (block) {
-        const s = shiftFormula(text, row - (block.origin.r0 + sr), col - (block.origin.c0 + sc));
+        const s = shiftFormula(text, row - (block.origin.r0 + sr), col - (block.origin.c0 + sc), move);
         text = s.text;
         out.offGrid += s.offGrid;
       }

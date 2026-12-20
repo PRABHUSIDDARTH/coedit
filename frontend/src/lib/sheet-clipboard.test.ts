@@ -78,6 +78,15 @@ describe("planPaste", () => {
     expect(writes(p)).toEqual({ Y100: "a", Z100: "b" });
     expect(p.dropped).toBe(4);
   });
+  it("moves a cut block: references to cells that moved with it follow, others stay", () => {
+    const block: Block = { origin: { c0: 0, r0: 0 }, rows: [["1", "=A1*2"], ["2", "=B1+C9"]] }; // cut from A1:B2
+    const p = planPaste(block, [], { row: 3, col: 3 }, sel(3, 3), sel(0, 0, 1, 1));
+    expect(writes(p)).toEqual({ D4: "1", E4: "=D4*2", D5: "2", E5: "=E4+C9" });
+  });
+  it("does not tile a moved block over a larger selection", () => {
+    const block: Block = { origin: { c0: 0, r0: 0 }, rows: [["1"]] };
+    expect(Object.keys(writes(planPaste(block, [], { row: 0, col: 2 }, sel(2, 0, 3, 3), sel(0, 0)))).length).toBe(1);
+  });
   it("counts references pushed off the grid", () => {
     const block: Block = { origin: { c0: 0, r0: 5 }, rows: [["=A5"]] };
     const p = planPaste(block, [], { row: 0, col: 0 }, sel(0, 0));

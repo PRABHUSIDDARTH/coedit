@@ -6,11 +6,12 @@ export type FillDirection = "down" | "up" | "right" | "left";
 const isNumber = (v: string) => NUMBER.test(v.trim());
 const round = (x: number) => String(Number(x.toPrecision(10)));
 
-/** "Q01" -> {prefix "Q", n 1, width 2}; null for plain text, decimals ("v1.5") and huge numbers. */
+/** "Q01" -> {prefix "Q", n 1, width 2}; null for plain text, decimals ("v1.5"), dates ("2026-01-30"), times ("10:30") and huge numbers. */
 function textNumber(v: string): { prefix: string; n: number; width: number } | null {
   const m = /^([\s\S]*?)(\d+)$/.exec(v);
   if (!m || m[2].length > 15) return null;
-  if (m[1].endsWith(".") && /\d$/.test(m[1].slice(0, -1))) return null;
+  // The number is the tail of a longer numeric token (a decimal, a date, a time): stepping it makes nonsense.
+  if (/\d[-/:.]$/.test(m[1])) return null;
   return { prefix: m[1], n: Number(m[2]), width: m[2].length > 1 && m[2].startsWith("0") ? m[2].length : 0 };
 }
 

@@ -101,3 +101,9 @@ File and component names beyond those above, exact styling of the selection and 
 - **Performance.** During a drag only the selection state changes; cell rendering is memoised per cell so a mouse move does not re-run `formatCell` for all 2600 cells.
 - **Writes.** The operations call `cells.set`/`delete` directly inside one `editSheet` (the CSV import's bare `doc.transact` is an existing exception). Concurrent writes to a cell are resolved by Yjs (client order), not "last write wins"; a cut can overwrite a value a peer typed, as any edit can.
 - **Browsers.** Copy/paste events are handled on the grid element (focusable, `tabIndex=0`). The slides clipboard pattern was only driven in Chromium; the plan must say Firefox and Safari were not checked unless they are.
+
+## Changes after the final review (owner approved: "fix all three")
+
+- **A cut moves, it does not copy.** Pasting a cut block keeps each formula pointing where it pointed; a reference to a cell inside the cut block follows the block (`$` included); a range follows only when both ends are inside; whole-column and whole-row ranges stay. Formulas elsewhere that point at the cut cells are still not rewritten. A moved block is not tiled over a larger selection. This replaces "references shifted like a copy" for cut.
+- **A pending cut is cancelled by any write into its source**, local or from a peer, so the old value can never overwrite a later edit.
+- **Fill repeats dates and times** (`2026-01-30`, `10:30`, `12/05/2026`) instead of stepping their last part; a number that ends a longer numeric token is not a series. Real date series are still out of scope.
