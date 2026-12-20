@@ -72,6 +72,9 @@ export function readSize(value: unknown, kind: "col" | "row"): number {
   return typeof value === "number" && Number.isFinite(value) && value >= lo && value <= hi ? value : kind === "col" ? DEFAULT_COL_WIDTH : DEFAULT_ROW_HEIGHT;
 }
 
+/** The pixel limits of a column width and a row height. */
+export const SIZE_LIMITS = { col: WIDTH, row: HEIGHT } as const;
+
 const clampPx = (px: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, Math.round(px)));
 const widthsOf = (doc: Y.Doc) => doc.getMap<number>("colWidths");
 const heightsOf = (doc: Y.Doc) => doc.getMap<number>("rowHeights");

@@ -18,7 +18,7 @@ import { downloadText, withExtension } from "@/lib/download";
 import { cellKey, columnName, COLS, parseKey, ROWS, SheetEngine } from "@/lib/formula";
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
-import { applyCells, bindSheet, createSheetHistory, editSheet, readCharts, writeCell } from "@/lib/sheet";
+import { applyCells, bindSheet, createSheetHistory, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, editSheet, readCharts, readSize, setColumnWidth, setRowHeight, writeCell } from "@/lib/sheet";
 import { fillRange, type FillDirection } from "@/lib/sheet-fill";
 import { copyPayload, parseSheetPayload, parseTsv, planPaste, SHEET_MIME, toTsv } from "@/lib/sheet-clipboard";
 import { inRange, rangeLabel, rangeOf, type Range } from "@/lib/sheet-range";
@@ -26,6 +26,7 @@ import { shiftFormula } from "@/lib/sheet-refs";
 import { cn } from "@/lib/utils";
 import { ChartPanel } from "./chart-panel";
 import { alignsRight, formatCell, STATUS_TONE } from "./format";
+import { ResizeHandle } from "./resize-handle";
 
 const ICONS: Record<ColumnType, React.ElementType> = { text: Type, number: Hash, currency: DollarSign, percent: Percent, date: Calendar, status: Tag };
 const TONE = { success: "bg-success/15 text-success", info: "bg-info/15 text-info", warning: "bg-warning/20 text-warning", danger: "bg-danger/15 text-danger" } as const;
@@ -56,7 +57,7 @@ const Cell = memo(function Cell({ r, c, display, t, inBlock, active, cut, handle
   return (
     <td role="gridcell" aria-selected={inBlock} data-cut={cut || undefined} onMouseDown={(e) => api.current?.down(r, c, e)} onMouseOver={() => api.current?.over(r, c)} onDoubleClick={() => api.current?.dbl(r, c)}
       style={active ? { outline: `2px solid ${ownColor}`, outlineOffset: -2 } : cut ? { outline: `2px dashed ${ownColor}`, outlineOffset: -2 } : peer ? { outline: `2px solid ${seatColor(peer.seat)}`, outlineOffset: -2 } : undefined}
-      className={cn("relative h-8 max-w-0 truncate border-b border-r border-border bg-panel px-2", inBlock && !active && "bg-azure/10", alignsRight(t, shown) && "text-right font-mono text-[13px]", err && "text-danger")}>
+      className={cn("relative max-w-0 truncate border-b border-r border-border bg-panel px-2", inBlock && !active && "bg-azure/10", alignsRight(t, shown) && "text-right font-mono text-[13px]", err && "text-danger")}>
       {editValue !== null ? (
         <input autoFocus aria-label={`Edit ${key}`} className={cn("absolute inset-0 z-10 w-full select-text bg-panel px-2 font-mono text-[13px] text-ink outline-none", alignsRight(t, shown) && "text-right")}
           value={editValue} onChange={(e) => api.current?.editChange(e.target.value)} onBlur={() => api.current?.editBlur()} onKeyDown={(e) => api.current?.editKey(e)} />
@@ -72,6 +73,9 @@ const Cell = memo(function Cell({ r, c, display, t, inBlock, active, cut, handle
   );
 });
 
+/** The table is as wide as its columns: 48 px of row numbers, then each column's width (a CSS variable set from the stored sizes, else the default). */
+const TABLE_WIDTH = `calc(48px + ${Array.from({ length: COLS }, (_, c) => `var(--col-${columnName(c)}, ${DEFAULT_COL_WIDTH}px)`).join(" + ")})`;
+
 /** `src` extended by `count` cells in `dir`. */
 const grow = (src: Range, dir: FillDirection, count: number): Range => ({
   c0: dir === "left" ? src.c0 - count : src.c0, c1: dir === "right" ? src.c1 + count : src.c1,
@@ -85,7 +89,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const typeMap = useMemo(() => session.doc.getMap<string>("columnTypes"), [session]);
   // No destroy(): React's dev double-mount would leave a destroyed manager that tracks nothing (Undo stayed disabled). It listens only to this doc's maps, which go away with the session.
   const chartList = useMemo(() => session.doc.getArray<unknown>("charts"), [session]);
-  const history = useMemo(() => createSheetHistory(cells, typeMap, chartList), [cells, typeMap, chartList]);
+  const widthMap = useMemo(() => session.doc.getMap<number>("colWidths"), [session]);
+  const heightMap = useMemo(() => session.doc.getMap<number>("rowHeights"), [session]);
+  const history = useMemo(() => createSheetHistory(cells, typeMap, chartList, [widthMap, heightMap]), [cells, typeMap, chartList, widthMap, heightMap]);
   const [chartsPref, setChartsPref] = useState<boolean | null>(null); // null: follow whether the sheet has charts
   // A sheet's charts are shown as soon as it has any: they are part of what the sheet says, not a tool to go looking for.
   const chartsOpen = chartsPref ?? (synced && readCharts(session.doc).length > 0);
@@ -98,13 +104,13 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
       subscribe(cb: () => void) {
         const unbind = bindSheet(cells, engine, () => { version++; cb(); });
         const onType = () => { version++; cb(); };
-        typeMap.observe(onType);
+        typeMap.observe(onType); widthMap.observe(onType); heightMap.observe(onType);
         version++; // the initial load happened inside bindSheet
-        return () => { unbind(); typeMap.unobserve(onType); };
+        return () => { unbind(); typeMap.unobserve(onType); widthMap.unobserve(onType); heightMap.unobserve(onType); };
       },
       get: () => version,
     };
-  }, [cells, typeMap, engine]);
+  }, [cells, typeMap, widthMap, heightMap, engine]);
   useSyncExternalStore(store.subscribe, store.get, () => 0);
   // Re-render when the undo stacks change so the toolbar buttons enable and disable.
   const historyVersion = useRef(0);
@@ -136,6 +142,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const [fillPreview, setFillPreview] = useState<Range | null>(null);
   const [edit, setEdit] = useState<{ pos: Pos; value: string } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const tableEl = useRef<HTMLTableElement>(null);
   const readOnly = session.readOnly;
   const selKey = cellKey(sel.col, sel.row);
 
@@ -168,6 +175,12 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     requestAnimationFrame(() => grid.current?.focus());
   };
   const startEdit = (pos: Pos, value: string) => { if (!readOnly) setEdit({ pos, value }); };
+
+  // Sizes: a drag only touches the DOM; the size is written once, on release.
+  const previewCol = (letter: string, px: number) => tableEl.current?.style.setProperty(`--col-${letter}`, `${px}px`);
+  const previewRow = (row: number, px: number) => { const tr = tableEl.current?.tBodies[0]?.rows[row]; if (tr) tr.style.height = `${px}px`; };
+  const sizeVars: Record<string, string> = {};
+  for (const [k, v] of widthMap) if (/^[A-Z]$/.test(k)) sizeVars[`--col-${k}`] = `${readSize(v, "col")}px`;
 
   const dropCut = () => { pendingCut.current = null; setCutRange(null); };
   const warn = (dropped: number, offGrid: number) => {
@@ -365,14 +378,18 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
       <div className="flex min-h-0 flex-1">
       <div ref={grid} tabIndex={0} onKeyDown={onGridKey} onCopy={(e) => copyOut(e, false)} onCut={(e) => copyOut(e, true)} onPaste={onPaste} role="grid" aria-label={`${file.name} spreadsheet`} aria-rowcount={ROWS + 1} aria-colcount={COLS}
         className="min-h-0 min-w-0 flex-1 select-none overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
-        <table className="w-full border-separate border-spacing-0 text-sm" style={{ minWidth: COLS * 120 + 48 }}>
+        <table ref={tableEl} className="table-fixed border-separate border-spacing-0 text-sm" style={{ ...sizeVars, width: TABLE_WIDTH } as React.CSSProperties}>
+          <colgroup>
+            <col style={{ width: 48 }} />
+            {colIdx.map((c) => <col key={c} style={{ width: `var(--col-${columnName(c)}, ${DEFAULT_COL_WIDTH}px)` }} />)}
+          </colgroup>
           <thead className="sticky top-0 z-20">
             <tr role="row">
               <th className="sticky left-0 z-30 h-8 w-12 border-b border-r border-border bg-raised" />
               {colIdx.map((c) => {
                 const t = typeOf(c); const Icon = ICONS[t];
                 return (
-                  <th key={c} role="columnheader" className="h-8 min-w-[7.5rem] border-b border-r border-border bg-raised px-2 text-left text-xs font-normal">
+                  <th key={c} role="columnheader" className="relative h-8 overflow-hidden border-b border-r border-border bg-raised px-2 text-left text-xs font-normal">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild disabled={readOnly}>
                         <button type="button" className="flex w-full items-center gap-1.5 text-left disabled:cursor-default" aria-label={`Column ${columnName(c)}, ${t}${readOnly ? "" : ". Change type"}`}>
@@ -387,6 +404,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
                         </DropdownMenuRadioGroup>
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    {!readOnly && <ResizeHandle kind="col" id={`col-${columnName(c)}`} label={`Resize column ${columnName(c)}`} value={readSize(widthMap.get(columnName(c)), "col")} tabbable={c === anchor.col}
+                      onPreview={(px) => previewCol(columnName(c), px)} onCommit={(px) => { if (px !== null) previewCol(columnName(c), px); setColumnWidth(session.doc, columnName(c), px); }} />}
                   </th>
                 );
               })}
@@ -394,8 +413,11 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r} role="row" aria-rowindex={r + 2}>
-                <th scope="row" className="sticky left-0 z-10 h-8 w-12 border-b border-r border-border bg-raised text-center font-mono text-[11px] font-normal text-ink-3">{r + 1}</th>
+              <tr key={r} role="row" aria-rowindex={r + 2} style={{ height: readSize(heightMap.get(String(r + 1)), "row") }}>
+                <th scope="row" className="sticky left-0 z-10 w-12 border-b border-r border-border bg-raised text-center font-mono text-[11px] font-normal text-ink-3">{r + 1}
+                  {!readOnly && <ResizeHandle kind="row" id={`row-${r + 1}`} label={`Resize row ${r + 1}`} value={readSize(heightMap.get(String(r + 1)), "row")} tabbable={r === anchor.row}
+                    onPreview={(px) => previewRow(r, px)} onCommit={(px) => { if (px !== null) previewRow(r, px); setRowHeight(session.doc, r, px); }} />}
+                </th>
                 {colIdx.map((c) => {
                   const key = cellKey(c, r);
                   const active = anchor.row === r && anchor.col === c;

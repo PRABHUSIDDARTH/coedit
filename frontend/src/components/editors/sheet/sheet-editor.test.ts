@@ -383,3 +383,98 @@ it("shows 200 rows", async () => {
   await mount();
   expect(document.querySelectorAll("tbody tr")).toHaveLength(200);
 });
+
+// ---- sizes ----
+const table = () => document.querySelector("table") as HTMLTableElement;
+const sep = (id: string) => document.querySelector(`[role="separator"][data-resize="${id}"]`) as HTMLElement;
+const widths = () => box.doc.getMap<number>("colWidths");
+const heights = () => box.doc.getMap<number>("rowHeights");
+const mouseAt = (el: Element | Window, type: string, clientX: number, clientY = 0) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 })); });
+
+it("lays the table out with a column per letter and takes stored widths and heights", async () => {
+  widths().set("B", 200); heights().set("3", 60);
+  await mount();
+  expect(table().className).toMatch(/table-fixed/);
+  expect(table().querySelectorAll("colgroup col")).toHaveLength(27);
+  expect(table().style.getPropertyValue("--col-B")).toBe("200px");
+  expect(table().style.getPropertyValue("--col-A")).toBe("");
+  const rowEl = (i: number) => document.querySelectorAll("tbody tr")[i] as HTMLElement;
+  expect(rowEl(2).style.height).toBe("60px");
+  expect(rowEl(0).style.height).toBe("32px");
+});
+it("re-renders when a peer changes a width", async () => {
+  await mount();
+  await act(async () => { widths().set("C", 333); });
+  expect(table().style.getPropertyValue("--col-C")).toBe("333px");
+  await act(async () => { widths().delete("C"); });
+  expect(table().style.getPropertyValue("--col-C")).toBe("");
+});
+it("ignores widths and heights in the shared maps that are not sane numbers", async () => {
+  const w = widths(); w.set("A", NaN); w.set("B", -5); w.set("C", 1e9); w.set("D", "wide" as unknown as number); w.set("E", Infinity);
+  heights().set("1", 0); heights().set("2", "tall" as unknown as number); heights().set("3", 99999);
+  await mount();
+  for (const k of ["--col-A", "--col-B", "--col-C", "--col-D", "--col-E"]) expect(["", "120px"]).toContain(table().style.getPropertyValue(k));
+  for (let i = 0; i < 3; i++) expect((document.querySelectorAll("tbody tr")[i] as HTMLElement).style.height).toBe("32px");
+});
+it("drags a column's width without re-rendering the cells, and writes once on release", async () => {
+  await mount();
+  const h = sep("col-B");
+  const before = fmt.calls;
+  await mouseAt(h, "mousedown", 100);
+  await mouseAt(window, "mousemove", 130);
+  await mouseAt(window, "mousemove", 160);
+  expect(table().style.getPropertyValue("--col-B")).toBe("180px");
+  expect(fmt.calls).toBe(before);
+  expect(widths().has("B")).toBe(false);
+  await mouseAt(window, "mouseup", 160);
+  expect(widths().get("B")).toBe(180);
+  await press("z", { ctrlKey: true });
+  expect(widths().has("B")).toBe(false);
+});
+it("clamps a dragged size, and drags a row's height too", async () => {
+  await mount();
+  await mouseAt(sep("col-A"), "mousedown", 500); await mouseAt(window, "mousemove", 0); await mouseAt(window, "mouseup", 0);
+  expect(widths().get("A")).toBe(40);
+  await mouseAt(sep("row-2"), "mousedown", 0, 100); await mouseAt(window, "mousemove", 0, 150); await mouseAt(window, "mouseup", 0, 150);
+  expect(heights().get("2")).toBe(82);
+  await mouseAt(sep("row-4"), "mousedown", 0, 0); await mouseAt(window, "mousemove", 0, 5000); await mouseAt(window, "mouseup", 0, 5000);
+  expect(heights().get("4")).toBe(400);
+});
+it("double-click puts a size back to the default", async () => {
+  widths().set("B", 300); heights().set("2", 90);
+  await mount();
+  await act(async () => { sep("col-B").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  await act(async () => { sep("row-2").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(widths().has("B")).toBe(false);
+  expect(heights().has("2")).toBe(false);
+});
+it("arrow keys on a focused handle resize by 10, clamp, and do not move the selection", async () => {
+  widths().set("B", 595);
+  await mount();
+  const key = (el: Element, k: string) => act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
+  await key(sep("col-A"), "ArrowRight");
+  expect(widths().get("A")).toBe(130);
+  await key(sep("col-A"), "ArrowLeft"); await key(sep("col-A"), "ArrowLeft");
+  expect(widths().get("A")).toBe(110);
+  await key(sep("col-B"), "ArrowRight");
+  expect(widths().get("B")).toBe(600);
+  await key(sep("row-1"), "ArrowDown");
+  expect(heights().get("1")).toBe(42);
+  expect(label()).toBe("A1");
+  expect(sep("col-A").getAttribute("aria-valuenow")).toBe("110");
+  expect(sep("col-A").getAttribute("aria-orientation")).toBe("vertical");
+  expect(sep("row-1").getAttribute("aria-orientation")).toBe("horizontal");
+});
+it("a viewer sees sizes but has no handles", async () => {
+  widths().set("B", 200);
+  box.readOnly = true;
+  await mount();
+  expect(document.querySelectorAll('[role="separator"]')).toHaveLength(0);
+  expect(table().style.getPropertyValue("--col-B")).toBe("200px");
+});
+it("the handle sits beside the column's type button, not inside it", async () => {
+  await mount();
+  const btn = document.querySelector('button[aria-label^="Column B"]')!;
+  expect(btn.contains(sep("col-B"))).toBe(false);
+  expect(btn.closest("th")!.contains(sep("col-B"))).toBe(true);
+});
