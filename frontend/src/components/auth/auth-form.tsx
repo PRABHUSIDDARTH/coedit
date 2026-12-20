@@ -73,6 +73,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
         {mode === "signup" && field("name", "Name", { autoComplete: "name", placeholder: "Your name" })}
         {field("email", "Work email", { type: "email", autoComplete: "email", placeholder: "name@company.com" })}
         {field("password", "Password", { type: "password", autoComplete: mode === "login" ? "current-password" : "new-password" })}
+        {mode === "login" && <p className="-mt-2 text-right text-xs"><Link href="/forgot-password" className="text-azure underline-offset-4 hover:underline">Forgot password?</Link></p>}
         {invite.field && field("invite", "Invite code", { autoComplete: "off", spellCheck: false })}
         {invite.note && <p className="text-xs text-ink-2">{invite.note}</p>}
         {errors.form && <p role="alert" className="text-sm text-danger">{errors.form}</p>}
