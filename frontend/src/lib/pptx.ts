@@ -1,3 +1,4 @@
+import { flattenRich, type RichDoc } from "./slide-rich";
 import { DEFAULT_THEME, getTheme, resolveColor, resolveFont } from "./slide-themes";
 import { DEFAULTS, normaliseRotation, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
 
@@ -7,6 +8,29 @@ const inch = (px: number) => px / PX_PER_INCH;
 const PRESET: Record<string, string> = { roundRect: "roundRect", triangle: "triangle", diamond: "diamond", rightArrow: "rightArrow", chevron: "chevron", star: "star5", speech: "wedgeRoundRectCallout" };
 const SHAPE_OF_PRESET = Object.fromEntries(Object.entries(PRESET).map(([k, v]) => [v, k])) as Record<string, string>;
 const hex = (c: string) => c.replace("#", "").toUpperCase();
+
+/** Rich text as pptxgenjs text runs: character marks on each run, paragraph settings repeated on the runs of that paragraph. */
+function richRuns(doc: RichDoc, col: (v: string) => string) {
+  const paras = flattenRich(doc);
+  return paras.flatMap((p, i) => {
+    const para = {
+      ...(p.align ? { align: p.align } : {}),
+      ...(p.list ? { bullet: p.list === "number" ? { type: "number" as const } : true, indentLevel: p.level } : p.indent ? { indentLevel: p.indent } : {}),
+    };
+    const runs = p.runs.length ? p.runs : [{ text: "", bold: false, italic: false, underline: false, strike: false, color: "", highlight: "", size: 0, href: "" }];
+    return runs.map((r, j) => ({
+      text: r.text,
+      options: {
+        ...para,
+        ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}),
+        ...(r.underline ? { underline: { style: "sng" as const } } : {}), ...(r.strike ? { strike: "sngStrike" as const } : {}),
+        ...(r.color ? { color: col(r.color) } : {}), ...(r.highlight ? { highlight: col(r.highlight) } : {}),
+        ...(r.size ? { fontSize: r.size * 0.75 } : {}), ...(r.href ? { hyperlink: { url: r.href } } : {}),
+        ...(j === runs.length - 1 && i < paras.length - 1 ? { breakLine: true } : {}),
+      },
+    }));
+  });
+}
 
 /** Build a .pptx from a deck snapshot. `imageData` returns a data URL for a stored image, or null to leave it out. */
 /** Theme references are written as the theme's literal colours and font names; PowerPoint has no link back to the theme. */
@@ -29,7 +53,7 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
       const transparency = e.opacity < 1 ? Math.round((1 - e.opacity) * 100) : undefined;
       if (e.type === "text") {
         if (e.role && !e.text.trim()) continue; // an empty placeholder: only a prompt on the editing stage
-        slide.addText(e.text, {
+        slide.addText(e.rich ? richRuns(e.rich, col) : e.text, {
           ...pos, ...look, fontSize: e.fontSize * 0.75, bold: e.bold, italic: e.italic, align: e.align, color: col(e.color), transparency,
           fontFace: resolveFont(e.font, theme, e.role).pptx, valign: "top", margin: 0, fill: e.fill ? { color: col(e.fill), transparency } : undefined,
         });
