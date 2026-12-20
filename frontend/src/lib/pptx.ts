@@ -1,4 +1,5 @@
 import { flattenRich, RICH_LIMITS, sanitiseRich, type RichDoc, type RichNode } from "./slide-rich";
+import { cleanTable, TABLE_LIMITS, type TableData } from "./slide-table";
 import { DEFAULT_THEME, getTheme, resolveColor, resolveFont } from "./slide-themes";
 import { DEFAULTS, normaliseRotation, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
 
@@ -46,8 +47,10 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
   pptx.defineLayout({ name: "COEDIT", width: 13.333, height: 7.5 });
   pptx.layout = "COEDIT";
   pptx.title = title;
+  const headers: boolean[][] = []; // per slide, in order: does each table have a header row (pptxgenjs cannot write the flag)
   for (const s of deck) {
     const slide = pptx.addSlide();
+    const mine: boolean[] = []; headers.push(mine);
     slide.background = { color: col(s.bg) || "FFFFFF" };
     if (s.notes) slide.addNotes(s.notes);
     for (const e of s.elements) {
@@ -62,7 +65,20 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
         });
       } else if (e.type === "image") {
         const data = e.blobId && imageData ? await imageData(e.blobId) : null;
-        if (data) slide.addImage({ data, ...pos, ...look, transparency, sizing: { type: "contain", w: pos.w, h: pos.h } });
+        const { l, t, r, b } = e.crop;
+        if (data && (l || t || r || b)) {
+          // pptxgenjs takes the whole picture's size as w and h and the visible region as `sizing`, and writes the source rectangle from the two.
+          const fw = pos.w / Math.max(0.05, 1 - l - r), fh = pos.h / Math.max(0.05, 1 - t - b);
+          slide.addImage({ data, x: pos.x, y: pos.y, w: fw, h: fh, ...look, transparency, sizing: { type: "crop", x: l * fw, y: t * fh, w: pos.w, h: pos.h } });
+        } else if (data) slide.addImage({ data, ...pos, ...look, transparency, sizing: { type: "contain", w: pos.w, h: pos.h } });
+      } else if (e.type === "table" && e.table) {
+        const tb = e.table; mine.push(tb.header);
+        const rows = tb.rows.map((cells, ri) => cells.map((text) => ({ text, options: tb.header && ri === 0 ? { bold: true, fill: { color: col("theme:accent1") } } : {} })));
+        slide.addTable(rows, {
+          x: pos.x, y: pos.y, w: pos.w, colW: tb.colW.map((f) => f * pos.w), rowH: pos.h / tb.rows.length,
+          fontSize: e.fontSize * 0.75, color: col(e.color), fontFace: resolveFont(e.font, theme, "body").pptx, valign: "top", margin: 0.05,
+          border: { type: "solid", pt: 1, color: col("theme:muted") },
+        });
       } else if (e.type === "line") {
         slide.addShape("line", {
           ...pos, ...look, h: 0,
@@ -74,7 +90,18 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
       }
     }
   }
-  return (await pptx.write({ outputType: "blob" })) as Blob;
+  const blob = (await pptx.write({ outputType: "blob" })) as Blob;
+  if (!headers.some((h) => h.includes(true))) return blob;
+  // Mark each header-row table (`firstRow`) in the slide XML, matching tables by their order on the slide.
+  const { default: JSZip } = await import("jszip");
+  const zip = await JSZip.loadAsync(blob);
+  for (let i = 0; i < headers.length; i++) {
+    if (!headers[i].includes(true)) continue;
+    const name = `ppt/slides/slide${i + 1}.xml`;
+    let n = 0;
+    zip.file(name, (await zip.file(name)!.async("string")).replace(/<a:tblPr\/>/g, (m) => (headers[i][n++] ? '<a:tblPr firstRow="1" bandRow="1"/>' : m)));
+  }
+  return zip.generateAsync({ type: "blob", mimeType: blob.type });
 }
 
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -95,6 +122,27 @@ const solid = (el: Element | null | undefined): string => {
   const v = c?.getAttribute("val");
   return v && /^[0-9a-f]{6}$/i.test(v) ? `#${v.toLowerCase()}` : "";
 };
+
+/** An `a:tbl` as plain cells: text only, merged cells kept as separate cells (and reported), cut to the table limits (and reported). */
+function readTable(tbl: Element, drop: (what: string) => void): { table: TableData; fontSize: number; emuW: number; emuH: number } | null {
+  const trs = kids(tbl, A, "tr");
+  const grid = first(tbl, A, "tblGrid");
+  const widths = grid ? kids(grid, A, "gridCol").map((c) => Number(c.getAttribute("w")) || 0) : [];
+  let merged = false, size = 0;
+  const rows = trs.map((tr) => kids(tr, A, "tc").map((tc) => {
+    if (Number(tc.getAttribute("gridSpan")) > 1 || Number(tc.getAttribute("rowSpan")) > 1 || ["1", "true"].includes(tc.getAttribute("hMerge") ?? "") || ["1", "true"].includes(tc.getAttribute("vMerge") ?? "")) merged = true;
+    const body = first(tc, A, "txBody");
+    if (!size) size = Number(first(first(first(body, A, "p"), A, "r"), A, "rPr")?.getAttribute("sz")) / 100 || 0;
+    return (body ? kids(body, A, "p") : []).map((p) => kids(p, A, "r").concat(kids(p, A, "fld")).map((r) => first(r, A, "t")?.textContent ?? "").join("")).join("\n");
+  }));
+  const cols = Math.max(0, ...rows.map((r) => r.length));
+  if (merged) drop("a table with merged cells (cells kept separate)");
+  if (rows.length > TABLE_LIMITS.rows || cols > TABLE_LIMITS.cols) drop(`a table cut to ${TABLE_LIMITS.rows} rows × ${TABLE_LIMITS.cols} columns`);
+  const header = tbl.querySelector("tblPr")?.getAttribute("firstRow") === "1";
+  const table = cleanTable({ rows, colW: widths.slice(0, TABLE_LIMITS.cols), header });
+  const emuH = trs.reduce((a, tr) => a + (Number(tr.getAttribute("h")) || 0), 0);
+  return table ? { table, fontSize: size ? Math.round(size * (4 / 3)) : 24, emuW: widths.reduce((a, b) => a + b, 0), emuH } : null;
+}
 
 /** The paragraphs and runs of an imported text shape as a rich doc: marks, alignment, bullets and numbers (nested by `lvl`), indent. Links keep their text only. */
 function readRichText(paras: Element[], sx: number, drop: (what: string) => void): RichDoc | null {
@@ -236,7 +284,13 @@ export async function parsePptx(file: File): Promise<PptxResult> {
           elements.push({ type: "rect", ...placed, fill: fill || "", stroke: lnColor, strokeWidth: lnPx });
         }
       } else if (name === "pic") drop("a picture");
-      else if (name === "graphicFrame") drop("a table, chart or diagram");
+      else if (name === "graphicFrame") {
+        const tbl = node.getElementsByTagNameNS(A, "tbl")[0];
+        const t = tbl ? readTable(tbl, drop) : null;
+        const xf = first(node, P, "xfrm"), off = first(xf, A, "off"), ext = first(xf, A, "ext");
+        if (t && off && ext) elements.push({ type: "table", table: t.table, fontSize: t.fontSize, x: Number(off.getAttribute("x")) * sx, y: Number(off.getAttribute("y")) * sy, w: (t.emuW || Number(ext.getAttribute("cx"))) * sx, h: (t.emuH || Number(ext.getAttribute("cy"))) * sy });
+        else drop(tbl ? "a table without a position" : "a chart or diagram");
+      }
       else if (name === "grpSp") drop("a group of shapes");
     }
 
