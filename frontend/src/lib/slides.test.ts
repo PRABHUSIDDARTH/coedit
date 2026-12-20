@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { expandGroups } from "./slide-arrange";
-import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, slideIds, updateElements } from "./slides";
+import { plainOf, readRich, richFromText, type RichDoc } from "./slide-rich";
+import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -262,5 +263,69 @@ describe("phase 2 operations", () => {
     sync(a, b);
     expect(pos(a, s)).toEqual(pos(b, s));
     expect(pos(a, s)[y]).toEqual([45, 45]);
+  });
+});
+
+describe("rich text in a box", () => {
+  const first = (d: Y.Doc) => { const sid = slideIds(d)[0]; return { sid, el: () => readSlide(d, sid)!.elements[0] }; };
+  const withText = (text: string) => { const d = new Y.Doc(); ensureDeck(d); const { sid, el } = first(d); const id = addElement(d, sid, "text", { text })!; return { d, sid, id, el }; };
+
+  it("upgrades a v1 box once, keeping its text, and undoes in one step", async () => {
+    const { d, sid, id, el } = withText("Hello\nWorld");
+    expect(el().rich).toBeNull();
+    const h = createDeckHistory(d);
+    await new Promise((r) => setTimeout(r, 450));
+    const frag = ensureRich(d, sid, id)!;
+    expect(plainOf(readRich(frag))).toBe("Hello\nWorld");
+    expect(ensureRich(d, sid, id)).toBe(frag);
+    expect(el().rich).not.toBeNull();
+    expect(el().text).toBe("Hello\nWorld");
+    h.undo();
+    expect(el().rich).toBeNull();
+    expect(el().text).toBe("Hello\nWorld");
+  });
+  it("converges when two clients upgrade the same box at once", () => {
+    const a = withText("Same"); const b = new Y.Doc();
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a.d));
+    ensureRich(a.d, a.sid, a.id); ensureRich(b, a.sid, a.id);
+    sync(a.d, b); sync(a.d, b);
+    const read = (d: Y.Doc) => readSlide(d, a.sid)!.elements[0];
+    expect(read(a.d).text).toBe("Same");
+    expect(read(b).text).toBe("Same");
+    expect(plainOf(read(a.d).rich!)).toBe("Same");
+  });
+  it("ensureRich is null for a missing or non-text element", () => {
+    const { d, sid } = withText("x");
+    const r = addElement(d, sid, "rect")!;
+    expect(ensureRich(d, sid, r)).toBeNull();
+    expect(ensureRich(d, sid, "nope")).toBeNull();
+  });
+  it("duplicating a slide copies rich text into a separate fragment", () => {
+    const { d, sid, id } = withText("Copy me");
+    ensureRich(d, sid, id);
+    const copy = duplicateSlide(d, sid)!;
+    const src = readSlide(d, sid)!.elements[0]; const dup = readSlide(d, copy)!.elements[0];
+    expect(dup.rich).toEqual(src.rich);
+    const dupFrag = ensureRich(d, copy, dup.id)!;
+    dupFrag.delete(0, dupFrag.length);
+    expect(readSlide(d, sid)!.elements[0].text).toBe("Copy me");
+    expect(readSlide(d, copy)!.elements[0].text).not.toBe("Copy me");
+    expect(plainOf(dup.rich!)).toBe("Copy me");
+  });
+  it("loadDeck writes a rich box from imported content", () => {
+    const d = new Y.Doc(); ensureDeck(d);
+    const rich: RichDoc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Bold", marks: [{ type: "bold" }] }] }] };
+    loadDeck(d, { slides: [{ bg: "#fff", notes: "", elements: [{ type: "text", rich, text: "Bold" }] }] });
+    const e = readDeck(d)[0].elements[0];
+    expect(e.rich?.content[0].content?.[0].marks).toEqual([{ type: "bold" }]);
+    expect(e.text).toBe("Bold");
+  });
+  it("addElement with rich keeps it and a v1 element reads null", () => {
+    const d = new Y.Doc(); ensureDeck(d); const sid = slideIds(d)[0];
+    addElement(d, sid, "text", { rich: richFromText("a\nb") });
+    addElement(d, sid, "rect");
+    const els = readSlide(d, sid)!.elements;
+    expect(els[0].text).toBe("a\nb");
+    expect(els[1].rich).toBeNull();
   });
 });

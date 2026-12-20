@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { sanitiseRich } from "./slide-rich";
 import { isShapeKind } from "./slide-shapes";
 import { safeColour as colour, safeFont as font } from "./slide-themes";
 import {
@@ -41,6 +42,7 @@ function cleanElement(raw: unknown): ImportedElement | null {
     role: o.role === "title" || o.role === "subtitle" || o.role === "body" ? o.role : "",
     shape: isShapeKind(o.shape) ? o.shape : "",
     strokeWidth: Math.min(40, Math.max(0, fin(o.strokeWidth, 0))),
+    ...(o.type === "text" && o.rich != null ? { rich: sanitiseRich(o.rich) } : {}),
   };
 }
 

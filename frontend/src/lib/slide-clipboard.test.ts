@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements } from "./slide-clipboard";
+import { plainOf } from "./slide-rich";
 import { addElement, CASCADE_STEP, createDeckHistory, ensureDeck, groupElements, MAX_ELEMENTS, readSlide, slideIds } from "./slides";
 
 const deck = () => { const d = new Y.Doc(); ensureDeck(d); return { d, s: slideIds(d)[0] }; };
@@ -85,5 +86,21 @@ describe("slide clipboard", () => {
     expect(p.elements[0]).toMatchObject({ fill: "", stroke: "#ABC", color: "theme:accent2", font: "Inter" });
     expect(p.elements[1]).toMatchObject({ fill: "", stroke: "", font: "" });
     expect(p.elements[1].color).toBe("#0f172a"); // an invalid text colour falls back to the default
+  });
+
+  it("carries rich text between decks, sanitised", () => {
+    const a = deck(); const b = deck();
+    const id = addElement(a.d, a.s, "text", { rich: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Hi", marks: [{ type: "bold" }] }] }] } })!;
+    const { json, text } = serializeElements(readSlide(a.d, a.s)!.elements.filter((e) => e.id === id));
+    expect(text).toBe("Hi");
+    const payload = parseClipboard(json)!;
+    const { ids } = pasteElements(b.d, b.s, payload);
+    const pasted = readSlide(b.d, b.s)!.elements.find((e) => e.id === ids[0])!;
+    expect(plainOf(pasted.rich!)).toBe("Hi");
+    expect(pasted.rich!.content[0].content![0].marks).toEqual([{ type: "bold" }]);
+  });
+  it("strips a javascript: link from pasted rich text", () => {
+    const raw = JSON.stringify({ version: 1, elements: [{ type: "text", text: "x", rich: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x", marks: [{ type: "link", attrs: { href: "javascript:alert(1)" } }] }] }] } }] });
+    expect(parseClipboard(raw)!.elements[0].rich!.content[0].content![0].marks).toBeUndefined();
   });
 });
