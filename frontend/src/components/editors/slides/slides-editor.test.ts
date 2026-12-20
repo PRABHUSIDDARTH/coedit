@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { addElement, addSlide, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
+import type { Editor } from "@tiptap/core";
 import { getTheme } from "@/lib/slide-themes";
 
 const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false, upload: vi.fn(), peers: [] as unknown[], awareness: { setLocalStateField: vi.fn() } }));
@@ -24,6 +25,9 @@ import SlidesEditor from "./slides-editor";
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 window.matchMedia ??= (() => ({ matches: true, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
 Element.prototype.setPointerCapture ??= () => {};
+// ProseMirror measures text ranges when it scrolls the caret into view; jsdom has no layout.
+Range.prototype.getClientRects ??= (() => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} })) as unknown as typeof Range.prototype.getClientRects;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 
 let root: Root;
 beforeEach(async () => {
@@ -35,17 +39,22 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; });
 
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit text"]');
+const editor = () => document.querySelector<HTMLElement>('[contenteditable="true"][aria-label="Edit text"]');
+/** The TipTap editor behind the in-box editor (TipTap keeps it on its element). */
+const tiptap = () => (editor() as unknown as { editor: Editor }).editor;
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+const typeInBox = (text: string) => act(async () => { tiptap().commands.insertContent(text); });
 const elements = () => readDeck(box.doc)[0].elements;
 const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
 
 describe("slides editor", () => {
   it("a new text box opens for editing with its placeholder selected, so typing replaces it", async () => {
     await click(button("Add text box"));
+    await settle();
     const t = editor()!;
     expect(document.activeElement).toBe(t);
-    expect(t.value).toBe(TEXT_PLACEHOLDER);
-    expect([t.selectionStart, t.selectionEnd]).toEqual([0, TEXT_PLACEHOLDER.length]);
+    expect(tiptap().getText()).toBe(TEXT_PLACEHOLDER);
+    expect([tiptap().state.selection.from, tiptap().state.selection.to]).toEqual([1, 1 + TEXT_PLACEHOLDER.length]);
   });
 
   it("toolbar shapes don't land on top of each other", async () => {
@@ -58,18 +67,89 @@ describe("slides editor", () => {
 
   it("double-clicking a text box edits it, with the caret after the existing text", async () => {
     await click(button("Add text box"));
+    await settle();
     const first = editor()!;
-    first.value = "Agenda";
+    await typeInBox("Agenda");
     await act(async () => { first.blur(); });
     expect(editor()).toBeNull();
     expect(elements()[0].text).toBe("Agenda");
 
     const hit = document.querySelector(`[data-element="${elements()[0].id}"]`)!;
     await act(async () => { hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    await settle();
     const t = editor()!;
     expect(t).not.toBeNull();
     expect(document.activeElement).toBe(t);
-    expect([t.selectionStart, t.selectionEnd]).toEqual([6, 6]);
+    expect([tiptap().state.selection.from, tiptap().state.selection.to]).toEqual([7, 7]);
+  });
+
+  it("entering edit mode gives a v1 box its rich fragment, and typing lands in it", async () => {
+    await click(button("Add text box")); await settle();
+    await typeInBox("Hi there");
+    expect(elements()[0].rich).not.toBeNull();
+    expect(elements()[0].text).toBe("Hi there");
+  });
+
+  it("Escape leaves edit mode and keeps the plain-text copy current for older clients", async () => {
+    await click(button("Add text box")); await settle();
+    await typeInBox("Fresh words");
+    await act(async () => { editor()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(editor()).toBeNull();
+    const raw = (box.doc.getMap("slides").get(readDeck(box.doc)[0].id) as Y.Map<unknown>).get("elements") as Y.Map<Y.Map<unknown>>;
+    expect((raw.get(elements()[0].id)!.get("text") as Y.Text).toString()).toBe("Fresh words");
+  });
+
+  it("shows the text formatting bar only while a box is being edited", async () => {
+    expect(document.querySelector("[data-rich-toolbar]")).toBeNull();
+    await click(button("Add text box")); await settle();
+    expect(document.querySelector('[role="toolbar"][data-rich-toolbar]')).not.toBeNull();
+    await click(document.querySelector('[data-rich-toolbar] button[aria-label="Bold"]')!);
+    expect(editor()).not.toBeNull(); // the bar does not take the editor away
+    await act(async () => { editor()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.querySelector("[data-rich-toolbar]")).toBeNull();
+  });
+
+  it("a viewer double-clicking a text box does not start editing", async () => {
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    addElement(box.doc, readDeck(box.doc)[0].id, "text", { text: "Look" });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    const hit = document.querySelector(`[data-element="${elements()[0].id}"]`)!;
+    await act(async () => { hit.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(editor()).toBeNull();
+    expect(elements()[0].rich).toBeNull();
+    box.readOnly = false;
+  });
+
+  it("keys typed in the box do not move, delete or duplicate the selected element", async () => {
+    await click(button("Add text box")); await settle();
+    const before = elements().map((e) => [e.id, e.x, e.y]);
+    for (const init of [{ key: "ArrowDown" }, { key: "Delete" }, { key: "d", ctrlKey: true }]) {
+      await act(async () => { editor()!.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true })); });
+    }
+    expect(elements().map((e) => [e.id, e.x, e.y])).toEqual(before);
+  });
+
+  it("shares the author's name and seat colour for carets when the provider has awareness", async () => {
+    await act(async () => root.unmount());
+    const calls: unknown[][] = [];
+    const spy = box.awareness.setLocalStateField;
+    Object.assign(box.awareness, { states: new Map(), getStates: () => new Map(), on() {}, off() {}, setLocalState() {}, getLocalState: () => null, clientID: 1, setLocalStateField: (...a: unknown[]) => calls.push(a) });
+    box.doc = new Y.Doc();
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    try {
+    await click(button("Add text box")); await settle();
+    const user = calls.find((c) => c[0] === "user")?.[1] as { name: string; color: string } | undefined;
+    expect(user?.name).toBe("Tester");
+    expect(user?.color).toMatch(/^var\(--seat-/);
+    } finally {
+      await act(async () => root.unmount());
+      root = createRoot(document.createElement("div")); // afterEach unmounts this one
+      for (const k of ["states", "getStates", "on", "off", "setLocalState", "getLocalState", "clientID"]) delete (box.awareness as Record<string, unknown>)[k];
+      box.awareness.setLocalStateField = spy;
+    }
   });
 
   it("New slide offers the six layouts and adds the chosen one, selected", async () => {
@@ -85,8 +165,8 @@ describe("slides editor", () => {
   });
 
   it("keeps typed text when editing ends by clicking the empty stage, not only on blur", async () => {
-    await click(button("Add text box"));
-    editor()!.value = "Hello";
+    await click(button("Add text box")); await settle();
+    await typeInBox("Hello");
     const stageBox = document.querySelector('[data-testid="stage"]')!.parentElement!;
     await act(async () => { stageBox.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
     expect(editor()).toBeNull();
@@ -97,8 +177,8 @@ describe("slides editor", () => {
     await act(async () => { button("New slide").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     await click([...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent === "Blank")!);
     await click(button("Slide 1"));
-    await click(button("Add text box"));
-    editor()!.value = "On slide one";
+    await click(button("Add text box")); await settle();
+    await typeInBox("On slide one");
     await click(button("Slide 2"));
     expect(editor()).toBeNull();
     expect(readDeck(box.doc)[0].elements[0].text).toBe("On slide one");

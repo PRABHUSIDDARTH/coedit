@@ -1,3 +1,4 @@
+import { flattenRich, RICH_LIMITS, sanitiseRich, type RichDoc, type RichNode } from "./slide-rich";
 import { DEFAULT_THEME, getTheme, resolveColor, resolveFont } from "./slide-themes";
 import { DEFAULTS, normaliseRotation, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
 
@@ -6,7 +7,33 @@ const inch = (px: number) => px / PX_PER_INCH;
 /** Our shape ids and PowerPoint's preset geometry names. */
 const PRESET: Record<string, string> = { roundRect: "roundRect", triangle: "triangle", diamond: "diamond", rightArrow: "rightArrow", chevron: "chevron", star: "star5", speech: "wedgeRoundRectCallout" };
 const SHAPE_OF_PRESET = Object.fromEntries(Object.entries(PRESET).map(([k, v]) => [v, k])) as Record<string, string>;
-const hex = (c: string) => c.replace("#", "").toUpperCase();
+const hex = (c: string) => { const h = c.replace("#", "").toUpperCase(); return h.length === 3 ? [...h].map((d) => d + d).join("") : h; };
+
+/** True when there is no rich doc, or every run of it carries the mark: only then may the whole box be bold or italic. */
+const allRuns = (rich: RichDoc | null | undefined, k: "bold" | "italic") => !rich || flattenRich(rich).every((p) => p.runs.every((r) => r[k]));
+
+/** Rich text as pptxgenjs text runs: character marks on each run, paragraph settings repeated on the runs of that paragraph. */
+function richRuns(doc: RichDoc, col: (v: string) => string) {
+  const paras = flattenRich(doc);
+  return paras.flatMap((p, i) => {
+    const para = {
+      ...(p.align ? { align: p.align } : {}),
+      ...(p.list ? { bullet: p.list === "number" ? { type: "number" as const } : true, indentLevel: p.level } : p.indent ? { indentLevel: p.indent } : {}),
+    };
+    const runs = p.runs.length ? p.runs : [{ text: "", bold: false, italic: false, underline: false, strike: false, color: "", highlight: "", size: 0, href: "" }];
+    return runs.map((r, j) => ({
+      text: r.text,
+      options: {
+        ...para,
+        ...(r.bold ? { bold: true } : {}), ...(r.italic ? { italic: true } : {}),
+        ...(r.underline ? { underline: { style: "sng" as const } } : {}), ...(r.strike ? { strike: "sngStrike" as const } : {}),
+        ...(r.color ? { color: col(r.color) } : {}), ...(r.highlight ? { highlight: col(r.highlight) } : {}),
+        ...(r.size ? { fontSize: r.size * 0.75 } : {}), ...(r.href ? { hyperlink: { url: r.href } } : {}),
+        ...(j === runs.length - 1 && i < paras.length - 1 ? { breakLine: true } : {}),
+      },
+    }));
+  });
+}
 
 /** Build a .pptx from a deck snapshot. `imageData` returns a data URL for a stored image, or null to leave it out. */
 /** Theme references are written as the theme's literal colours and font names; PowerPoint has no link back to the theme. */
@@ -29,7 +56,7 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
       const transparency = e.opacity < 1 ? Math.round((1 - e.opacity) * 100) : undefined;
       if (e.type === "text") {
         if (e.role && !e.text.trim()) continue; // an empty placeholder: only a prompt on the editing stage
-        slide.addText(e.text, {
+        slide.addText(e.rich ? richRuns(e.rich, col) : e.text, {
           ...pos, ...look, fontSize: e.fontSize * 0.75, bold: e.bold, italic: e.italic, align: e.align, color: col(e.color), transparency,
           fontFace: resolveFont(e.font, theme, e.role).pptx, valign: "top", margin: 0, fill: e.fill ? { color: col(e.fill), transparency } : undefined,
         });
@@ -68,6 +95,54 @@ const solid = (el: Element | null | undefined): string => {
   const v = c?.getAttribute("val");
   return v && /^[0-9a-f]{6}$/i.test(v) ? `#${v.toLowerCase()}` : "";
 };
+
+/** The paragraphs and runs of an imported text shape as a rich doc: marks, alignment, bullets and numbers (nested by `lvl`), indent. Links keep their text only. */
+function readRichText(paras: Element[], sx: number, drop: (what: string) => void): RichDoc | null {
+  const blocks: RichNode[] = [];
+  const stack: { node: RichNode; level: number }[] = [];
+  for (const pEl of paras.slice(0, RICH_LIMITS.nodes)) {
+    const pPr = first(pEl, A, "pPr");
+    const lvl = Math.max(0, Math.min(8, Number(pPr?.getAttribute("lvl")) || 0));
+    const list = first(pPr, A, "buAutoNum") ? "orderedList" : first(pPr, A, "buChar") ? "bulletList" : "";
+    const algn = ({ l: "left", ctr: "center", r: "right" } as Record<string, string>)[pPr?.getAttribute("algn") ?? ""];
+    const content: RichNode[] = [];
+    for (const k of pEl.children) {
+      if (k.localName === "br") { content.push({ type: "hardBreak" }); continue; }
+      if (k.localName !== "r" && k.localName !== "fld") continue;
+      const text = first(k, A, "t")?.textContent ?? "";
+      if (!text) continue;
+      const rPr = first(k, A, "rPr");
+      const marks: NonNullable<RichNode["marks"]> = [];
+      if (rPr?.getAttribute("b") === "1") marks.push({ type: "bold" });
+      if (rPr?.getAttribute("i") === "1") marks.push({ type: "italic" });
+      const u = rPr?.getAttribute("u"); if (u && u !== "none") marks.push({ type: "underline" });
+      const st = rPr?.getAttribute("strike"); if (st && st !== "noStrike") marks.push({ type: "strike" });
+      const color = solid(rPr), sz = Number(rPr?.getAttribute("sz")) / 100;
+      const style: Record<string, unknown> = {};
+      if (color) style.color = color;
+      if (sz > 0) style.fontSize = `${Math.round(sz * 12700 * sx)}px`;
+      if (Object.keys(style).length) marks.push({ type: "textStyle", attrs: style });
+      const hl = first(first(rPr, A, "highlight"), A, "srgbClr")?.getAttribute("val");
+      if (hl && /^[0-9a-f]{6}$/i.test(hl)) marks.push({ type: "highlight", attrs: { color: `#${hl.toLowerCase()}` } });
+      if (first(rPr, A, "hlinkClick")) drop("hyperlink (kept as plain text)");
+      content.push({ type: "text", text, ...(marks.length ? { marks } : {}) });
+    }
+    const attrs: Record<string, unknown> = {};
+    if (algn) attrs.textAlign = algn;
+    if (!list && lvl) attrs.indent = lvl;
+    const para: RichNode = { type: "paragraph", ...(Object.keys(attrs).length ? { attrs } : {}), ...(content.length ? { content } : {}) };
+    if (!list) { stack.length = 0; blocks.push(para); continue; }
+    while (stack.length && (stack[stack.length - 1].level > lvl || (stack[stack.length - 1].level === lvl && stack[stack.length - 1].node.type !== list))) stack.pop();
+    if (!stack.length || stack[stack.length - 1].level < lvl) {
+      const node: RichNode = { type: list, content: [] };
+      const parent = stack[stack.length - 1]?.node.content?.at(-1);
+      if (parent) parent.content!.push(node); else blocks.push(node);
+      stack.push({ node, level: lvl });
+    }
+    stack[stack.length - 1].node.content!.push({ type: "listItem", content: [para] });
+  }
+  return sanitiseRich({ type: "doc", content: blocks });
+}
 
 /** Read a .pptx in the browser. Anything it cannot place (charts, SmartArt, pictures, tables, theme colours) is dropped and reported. */
 export async function parsePptx(file: File): Promise<PptxResult> {
@@ -144,10 +219,12 @@ export async function parsePptx(file: File): Promise<PptxResult> {
           const rPr = run ? first(run, A, "rPr") : null;
           const ptSize = Number(rPr?.getAttribute("sz")) / 100 || 18;
           const algn = first(firstPara, A, "pPr")?.getAttribute("algn");
+          const rich = readRichText(paras, sx, drop);
           const el: ImportedElement = {
             type: "text", ...placed, text, fill, stroke: lnColor,
-            fontSize: Math.max(8, Math.round((ptSize * 12700 * sx) )), bold: rPr?.getAttribute("b") === "1", italic: rPr?.getAttribute("i") === "1",
+            fontSize: Math.max(8, Math.round((ptSize * 12700 * sx) )), bold: rPr?.getAttribute("b") === "1" && allRuns(rich, "bold"), italic: rPr?.getAttribute("i") === "1" && allRuns(rich, "italic"),
             color: solid(rPr) || DEFAULTS.color, align: algn === "ctr" ? "center" : algn === "r" ? "right" : "left",
+            rich: rich ?? undefined,
           };
           elements.push(el);
         } else if (name === "cxnSp" || geom === "line" || geom === "straightConnector1") {

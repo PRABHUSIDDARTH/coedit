@@ -1,6 +1,7 @@
 import * as Y from "yjs";
+import { sanitiseRich } from "./slide-rich";
 import { isShapeKind } from "./slide-shapes";
-import { FONT_CHOICES, THEME_TOKENS } from "./slide-themes";
+import { safeColour as colour, safeFont as font } from "./slide-themes";
 import {
   addElement, CASCADE_STEP, clampRect, DEFAULTS, editDeck, MAX_ELEMENTS, normaliseRotation, type ElementType, type ImportedElement, type SlideElement,
 } from "./slides";
@@ -22,10 +23,6 @@ export function serializeElements(elements: SlideElement[]): { json: string; tex
   return { json: JSON.stringify(payload), text: sorted.filter((e) => e.type === "text").map((e) => e.text).join("\n") };
 }
 
-/** Only values the inspector can produce: nothing a browser would fetch or interpret (`url(...)`) ends up in the shared deck. */
-const colour = (v: unknown, d = "") =>
-  typeof v === "string" && (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) || (v.startsWith("theme:") && (THEME_TOKENS as string[]).includes(v.slice(6)))) ? v : d;
-const font = (v: unknown) => (v === "theme:title" || v === "theme:body" || (typeof v === "string" && FONT_CHOICES.includes(v)) ? (v as string) : "");
 const fin = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const s = (v: unknown, d = "") => (typeof v === "string" ? v.slice(0, MAX_STRING) : d);
 
@@ -45,6 +42,7 @@ function cleanElement(raw: unknown): ImportedElement | null {
     role: o.role === "title" || o.role === "subtitle" || o.role === "body" ? o.role : "",
     shape: isShapeKind(o.shape) ? o.shape : "",
     strokeWidth: Math.min(40, Math.max(0, fin(o.strokeWidth, 0))),
+    ...(o.type === "text" && o.rich != null ? { rich: sanitiseRich(o.rich) } : {}),
   };
 }
 

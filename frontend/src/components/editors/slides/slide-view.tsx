@@ -3,6 +3,8 @@ import { shapePoints } from "@/lib/slide-shapes";
 import { resolveColor, resolveFont, type SlideTheme } from "@/lib/slide-themes";
 import { SLIDE_H, SLIDE_W, type SlideElement, type SlideSnapshot } from "@/lib/slides";
 
+import { RichText } from "./rich-text";
+
 const JUSTIFY = { left: "flex-start", center: "center", right: "flex-end" } as const;
 
 /** What an empty placeholder says on the editing stage (never in thumbnails, Present or exports). */
@@ -38,6 +40,9 @@ export function ElementView({ e, theme, imageUrl, prompts = false }: { e: SlideE
   const style = elementStyle(e, theme);
   if (e.type === "text") {
     const prompt = prompts && e.role && !e.text ? PROMPT[e.role] : null;
+    if (e.rich && !prompt) {
+      return <div style={{ ...style, ...textStyle(e, theme), whiteSpace: "pre-wrap", overflowWrap: "anywhere", overflow: "hidden" }}><RichText doc={e.rich} theme={theme} /></div>;
+    }
     return (
       <div style={{ ...style, display: "flex", alignItems: "flex-start", justifyContent: JUSTIFY[e.align], ...textStyle(e, theme), whiteSpace: "pre-wrap", overflowWrap: "anywhere", overflow: "hidden" }}>
         {prompt ? <span style={{ width: "100%", color: theme.colors.muted }}>{prompt}</span> : <span style={{ width: "100%" }}>{e.text}</span>}

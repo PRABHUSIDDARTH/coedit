@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { plainOf, readRich, richFromText, sanitiseRich, writeRich, type RichDoc } from "./slide-rich";
 import { placeholders } from "./slide-layouts";
 import { DEFAULT_THEME } from "./slide-themes";
 import type { Rect } from "./slide-arrange";
@@ -46,6 +47,8 @@ export interface SlideElement {
   dash: boolean;
   /** Outline or line width in px; 0 = the v1 default (4 for lines, 3 for shape outlines). */
   strokeWidth: number;
+  /** Rich text (text boxes): a snapshot of the element's `rich` fragment, or null for a v1 box. When set, `text` is its plain text. */
+  rich?: RichDoc | null;
 }
 
 export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; elements: SlideElement[] }
@@ -155,9 +158,11 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
   const copy = uid();
   editDeck(doc, () => {
     const els: [string, Y.Map<unknown>][] = [];
+    const richs: [Y.Map<unknown>, RichDoc][] = [];
     (src.get("elements") as Y.Map<Y.Map<unknown>>).forEach((el) => {
       const e = new Y.Map<unknown>();
-      el.forEach((v, k) => { if (!(v instanceof Y.Text)) e.set(k, v); });
+      el.forEach((v, k) => { if (!(v instanceof Y.Text) && !(v instanceof Y.XmlFragment)) e.set(k, v); });
+      const r = richOf(el); if (r) richs.push([e, r]);
       const t = new Y.Text();
       const text = (el.get("text") as Y.Text | undefined)?.toString() ?? "";
       if (text) t.insert(0, text);
@@ -166,6 +171,7 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
     });
     const m = newSlideMap(src.get("bg") as string, (src.get("notes") as Y.Text).toString(), els);
     slides(doc).set(copy, m);
+    richs.forEach(([e, r]) => attachRich(e, r));
     order(doc).insert(order(doc).toArray().indexOf(id) + 1, [copy]);
   });
   return copy;
@@ -215,6 +221,43 @@ export function freeSpot(taken: { x: number; y: number }[], x: number, y: number
   return { x, y };
 }
 
+/** Give an element (already inside a doc) a new `rich` fragment holding `rich`. Never reuses a Yjs type from another place. */
+function attachRich(e: Y.Map<unknown>, rich: RichDoc): Y.XmlFragment {
+  const frag = new Y.XmlFragment();
+  e.set("rich", frag);
+  writeRich(e.get("rich") as Y.XmlFragment, rich);
+  return e.get("rich") as Y.XmlFragment;
+}
+
+/** The element's rich fragment, creating it from its plain text on first use (not an undo step). Null for a missing or non-text element. */
+export function ensureRich(doc: Y.Doc, slideId: string, id: string): Y.XmlFragment | null {
+  const e = elementsOf(doc, slideId)?.get(id);
+  if (!e || e.get("type") !== "text") return null;
+  const have = e.get("rich");
+  if (have instanceof Y.XmlFragment) return have;
+  let frag: Y.XmlFragment | null = null;
+  // Untracked on purpose: undoing the upgrade would delete a fragment a collaborator may since have typed into.
+  doc.transact(() => { frag = attachRich(e, richFromText((e.get("text") as Y.Text | undefined)?.toString() ?? "")); }, MIRROR_ORIGIN);
+  return frag;
+}
+
+/** The element's live `rich` fragment, or null (v1 box, missing element). */
+export function richFragment(doc: Y.Doc, slideId: string, id: string): Y.XmlFragment | null {
+  const f = elementsOf(doc, slideId)?.get(id)?.get("rich");
+  return f instanceof Y.XmlFragment ? f : null;
+}
+
+/** Origin of the plain-text copy kept for older clients: not undoable, not an edit of its own. */
+export const MIRROR_ORIGIN = Symbol("slides-text-mirror");
+
+/** Copy a rich box's plain text into its `text` Y.Text so a client that only knows `text` shows the current words. */
+export function mirrorRichText(doc: Y.Doc, slideId: string, id: string): void {
+  const e = elementsOf(doc, slideId)?.get(id); const f = e?.get("rich"); const t = e?.get("text");
+  if (!(f instanceof Y.XmlFragment) || !(t instanceof Y.Text)) return;
+  const next = plainOf(readRich(f));
+  if (t.toString() !== next) doc.transact(() => setText(t, next), MIRROR_ORIGIN);
+}
+
 export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init: Partial<SlideElement> = {}): string | null {
   const els = elementsOf(doc, slideId);
   if (!els || els.size >= MAX_ELEMENTS) return null;
@@ -229,16 +272,17 @@ export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init:
     const base = { ...DEFAULTS, ...spot, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...themed, ...init, z };
     const e = new Y.Map<unknown>();
     e.set("type", type);
-    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type") e.set(k, v);
+    for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type" && k !== "rich") e.set(k, v);
     const t = new Y.Text();
-    t.insert(0, type === "text" ? (init.text ?? TEXT_PLACEHOLDER) : "");
+    t.insert(0, type === "text" ? (init.rich ? plainOf(init.rich) : (init.text ?? TEXT_PLACEHOLDER)) : "");
     e.set("text", t);
     els.set(id, e);
+    if (type === "text" && init.rich) attachRich(e, init.rich);
   });
   return id;
 }
 
-export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text">>;
+export type ElementPatch = Partial<Omit<SlideElement, "id" | "type" | "text" | "rich">>;
 
 export function updateElements(doc: Y.Doc, slideId: string, ids: string[], patch: ElementPatch): void {
   const els = elementsOf(doc, slideId);
@@ -350,6 +394,11 @@ export function setDeckTheme(doc: Y.Doc, id: string): void {
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
 
+function richOf(e: Y.Map<unknown>): RichDoc | null {
+  const f = e.get("rich");
+  return f instanceof Y.XmlFragment ? readRich(f) : null;
+}
+
 export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
   const s = slides(doc).get(id);
   if (!s) return null;
@@ -364,7 +413,8 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
       fill: str(e.get("fill"), ""), stroke: str(e.get("stroke"), ""), color: str(e.get("color"), DEFAULTS.color),
       fontSize: num(e.get("fontSize"), DEFAULTS.fontSize), bold: e.get("bold") === true, italic: e.get("italic") === true,
       align: (["left", "center", "right"].includes(e.get("align") as string) ? e.get("align") : "left") as Align,
-      text: (e.get("text") as Y.Text | undefined)?.toString() ?? "",
+      text: richOf(e) ? plainOf(richOf(e)!) : (e.get("text") as Y.Text | undefined)?.toString() ?? "",
+      rich: richOf(e),
       blobId: str(e.get("blobId"), ""),
       rot: normaliseRotation(e.get("rot")),
       opacity: Math.min(1, Math.max(0, num(e.get("opacity"), 1))),
@@ -411,16 +461,20 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
     arr.delete(0, arr.length);
     slides(doc).clear();
     for (const s of content.slides.slice(0, MAX_SLIDES)) {
+      const richs: [Y.Map<unknown>, RichDoc][] = [];
       const els: [string, Y.Map<unknown>][] = s.elements.slice(0, MAX_ELEMENTS).map((el, z) => {
         const e = new Y.Map<unknown>();
         const merged = { ...DEFAULTS, z, ...(el.type === "text" ? { fill: "" } : {}), ...el };
-        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id") e.set(k, v);
-        const t = new Y.Text(); if (el.text) t.insert(0, el.text);
+        for (const [k, v] of Object.entries(merged)) if (k !== "text" && k !== "id" && k !== "rich") e.set(k, v);
+        const rich = el.type === "text" ? sanitiseRich(el.rich) : null;
+        if (rich) richs.push([e, rich]);
+        const t = new Y.Text(); const plain = rich ? plainOf(rich) : el.text; if (plain) t.insert(0, plain);
         e.set("text", t);
         return [uid(), e];
       });
       const id = uid();
       slides(doc).set(id, newSlideMap(s.bg || "#ffffff", s.notes, els, s.layout ?? ""));
+      richs.forEach(([e, r]) => attachRich(e, r));
       arr.push([id]);
     }
     if (arr.length === 0) addSlideRaw(doc);

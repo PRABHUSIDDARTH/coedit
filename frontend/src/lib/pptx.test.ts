@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { exportPptx, parsePptx } from "./pptx";
 import { getTheme } from "./slide-themes";
-import type { SlideSnapshot } from "./slides";
+import { flattenRich, plainOf, sanitiseRich, type RichDoc, type RichNode } from "./slide-rich";
+import { DEFAULTS, type SlideSnapshot } from "./slides";
 
 const el = (o: Partial<SlideSnapshot["elements"][number]> & { id: string; type: SlideSnapshot["elements"][number]["type"] }) =>
   ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, ...o });
@@ -125,5 +128,137 @@ describe("pptx round trip", () => {
       expect(xml).not.toContain('type="triangle"');
       expect(xml).not.toContain('prstDash val="dash"');
     });
+  });
+});
+
+const v1Slide = readFileSync(join(process.cwd(), "src/lib/fixtures/pptx-v1-text-slide.xml"), "utf8");
+
+describe("rich text export", () => {
+  const p = (text: string, marks?: RichNode["marks"], attrs?: Record<string, unknown>): RichNode =>
+    ({ type: "paragraph", ...(attrs ? { attrs } : {}), content: text ? [{ type: "text", text, ...(marks ? { marks } : {}) }] : [] });
+  const rich = (...content: RichNode[]) => ({ type: "doc", content }) as RichDoc;
+  const xmlOf = async (r: RichDoc | null, o: Partial<SlideSnapshot["elements"][number]> = {}) => {
+    const e = { ...DEFAULTS, id: "1", type: "text" as const, text: "", rich: r, ...o };
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [e] }], "Deck");
+    const zip = await JSZip.loadAsync(blob);
+    return { slide: await zip.file("ppt/slides/slide1.xml")!.async("string"), rels: await zip.file("ppt/slides/_rels/slide1.xml.rels")!.async("string") };
+  };
+
+  it("writes character marks as run properties", async () => {
+    const { slide } = await xmlOf(rich(p("Hi", [{ type: "bold" }, { type: "underline" }, { type: "strike" }, { type: "textStyle", attrs: { color: "#ff0000", fontSize: "40px" } }, { type: "highlight", attrs: { color: "#ffff00" } }])));
+    expect(slide).toContain('b="1"');
+    expect(slide).toContain('u="sng"');
+    expect(slide).toContain('strike="sngStrike"');
+    expect(slide).toContain('sz="3000"');
+    expect(slide).toContain('<a:srgbClr val="FF0000"/>');
+    expect(slide).toContain("<a:highlight>");
+  });
+  it("one a:p per paragraph, bullets and numbers for lists", async () => {
+    const { slide } = await xmlOf(rich(
+      p("first"), p("second", undefined, { textAlign: "center" }),
+      { type: "bulletList", content: [{ type: "listItem", content: [p("dot")] }] },
+      { type: "orderedList", content: [{ type: "listItem", content: [p("one")] }, { type: "listItem", content: [p("two")] }] },
+    ));
+    expect(slide.match(/<a:p>/g)).toHaveLength(5);
+    expect(slide).toContain('algn="ctr"');
+    expect(slide).toContain("<a:buChar");
+    expect(slide).toContain("<a:buAutoNum");
+  });
+  it("writes a link as a hyperlink with a relationship, and refuses javascript:", async () => {
+    const ok = await xmlOf(rich(p("go", [{ type: "link", attrs: { href: "https://a.b/c" } }])));
+    expect(ok.slide).toContain("hlinkClick");
+    expect(ok.rels).toContain("https://a.b/c");
+    const bad = await xmlOf({ type: "doc", content: [p("go", [{ type: "link", attrs: { href: "javascript:alert(1)" } }])] });
+    expect(bad.slide).not.toContain("hlinkClick");
+    expect(bad.rels).not.toContain("javascript:");
+  });
+  it("resolves a palette colour through the deck theme", async () => {
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [{ ...DEFAULTS, id: "1", type: "text", text: "", rich: rich(p("x", [{ type: "textStyle", attrs: { color: "theme:accent2" } }])) }] }], "Deck", undefined, "sunrise");
+    const xml = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
+    expect(xml).toContain(`<a:srgbClr val="${getTheme("sunrise").colors.accent2.replace("#", "").toUpperCase()}"/>`);
+  });
+  it("exports a very large rich box, and leaves an empty placeholder out like a v1 one", async () => {
+    const big = sanitiseRich(rich(...Array.from({ length: 3000 }, () => p("line"))))!;
+    expect((await xmlOf(big)).slide.match(/<a:p>/g)!.length).toBeGreaterThan(2000);
+    expect((await xmlOf(rich(p("")), { role: "title" })).slide).not.toContain("<p:txBody>");
+  });
+  it("a v1 box exports exactly as before", async () => {
+    const e = { ...DEFAULTS, id: "1", type: "text" as const, text: "Hello\nWorld", bold: true, align: "center" as const, fontSize: 40, x: 100, y: 50, w: 800, h: 100 };
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [e] }], "Deck");
+    expect(await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string")).toBe(v1Slide);
+  });
+});
+
+describe("final review fixes", () => {
+  const run = (text: string, marks?: RichNode["marks"]): RichNode => ({ type: "text", text, ...(marks ? { marks } : {}) });
+  const doc = (...c: RichNode[]) => ({ type: "doc", content: [{ type: "paragraph", content: c }] }) as RichDoc;
+  const trip = async (r: RichDoc) => {
+    const e = { ...DEFAULTS, id: "1", type: "text" as const, text: "", rich: r };
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [e] }], "Deck");
+    return { blob, ...(await parsePptx(new File([blob], "d.pptx"))) };
+  };
+  it("exports a three-digit hex colour as the colour it names, not black", async () => {
+    const { blob } = await trip(doc(run("x", [{ type: "textStyle", attrs: { color: "#f00" } }])));
+    const slide = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
+    expect(slide).toContain('srgbClr val="FF0000"');
+  });
+  it("does not make a whole imported box bold because its first run is", async () => {
+    const { content } = await trip(doc(run("A", [{ type: "bold" }]), run(" b")));
+    const el = content.slides[0].elements.find((e) => e.type === "text")!;
+    expect(el.bold).toBeFalsy();
+    expect(flattenRich(el.rich!)[0].runs.map((r) => r.bold)).toEqual([true, false]);
+  });
+});
+
+describe("rich text import", () => {
+  const p = (text: string, marks?: RichNode["marks"], attrs?: Record<string, unknown>): RichNode =>
+    ({ type: "paragraph", ...(attrs ? { attrs } : {}), content: text ? [{ type: "text", text, ...(marks ? { marks } : {}) }] : [] });
+  const rich = (...content: RichNode[]) => ({ type: "doc", content }) as RichDoc;
+  const deckOf = (r: RichDoc | null, text = "x"): SlideSnapshot[] => [{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [{ ...DEFAULTS, id: "1", type: "text", text, rich: r, w: 800, h: 300 }] }];
+  /** Export, let `edit` rewrite slide1.xml, then import. */
+  const roundTrip = async (decks: SlideSnapshot[], edit?: (xml: string) => string) => {
+    const zip = await JSZip.loadAsync(await exportPptx(decks, "Deck"));
+    if (edit) zip.file("ppt/slides/slide1.xml", edit(await zip.file("ppt/slides/slide1.xml")!.async("string")));
+    return parsePptx(new File([await zip.generateAsync({ type: "blob" })], "d.pptx"));
+  };
+  const imported = (r: Awaited<ReturnType<typeof parsePptx>>) => r.content.slides[0].elements.find((e) => e.type === "text")!;
+
+  it("keeps marks, alignment, a nested numbered list and indent through export and import", async () => {
+    const original = rich(
+      p("Bold red", [{ type: "bold" }, { type: "underline" }, { type: "textStyle", attrs: { color: "#ff0000", fontSize: "40px" } }], { textAlign: "center" }),
+      { type: "orderedList", content: [{ type: "listItem", content: [p("one"), { type: "orderedList", content: [{ type: "listItem", content: [p("inner")] }] }] }, { type: "listItem", content: [p("two")] }] },
+      p("moved", undefined, { indent: 2 }),
+    );
+    const got = imported(await roundTrip(deckOf(original)));
+    const strip = (d: RichDoc) => flattenRich(d).map((q) => ({ t: q.runs.map((r) => r.text).join(""), align: q.align, list: q.list, level: q.level, indent: q.indent, bold: q.runs[0]?.bold, u: q.runs[0]?.underline, color: q.runs[0]?.color, size: q.runs[0]?.size }));
+    const a = strip(original), b = strip(got.rich!);
+    expect(b.map((x) => [x.t, x.list, x.level, x.indent])).toEqual(a.map((x) => [x.t, x.list, x.level, x.indent]));
+    expect(b[0]).toMatchObject({ align: "center", bold: true, u: true, color: "#ff0000" });
+    expect(Math.abs(b[0].size - 40)).toBeLessThanOrEqual(1);
+    expect(got.text).toBe(plainOf(original));
+  });
+  it("reads run properties from hand-written XML", async () => {
+    const r = await roundTrip(deckOf(null, "abc"), (xml) => xml.replace(/<a:rPr[^>]*>/, '<a:rPr lang="en-US" sz="2400" b="1" u="sng" strike="sngStrike">'));
+    const run = flattenRich(imported(r).rich!)[0].runs[0];
+    expect(run).toMatchObject({ bold: true, underline: true, strike: true });
+    expect(run.size).toBe(32);
+  });
+  it("keeps a hyperlink's text and says the link was dropped", async () => {
+    const r = await roundTrip(deckOf(rich(p("click me", [{ type: "link", attrs: { href: "https://a.b" } }])), "click me"), (xml) => xml.replace("</a:rPr>", '<a:hlinkClick r:id="rId99"/></a:rPr>'));
+    expect(imported(r).text).toBe("click me");
+    expect(r.dropped.some((d) => /hyperlink/.test(d))).toBe(true);
+  });
+  it("bounds and sanitises hostile values", async () => {
+    const many = Array.from({ length: 5000 }, () => "<a:p><a:r><a:t>a</a:t></a:r></a:p>").join("");
+    const r = await roundTrip(deckOf(null, "abc"), (xml) => xml.replace(/<a:rPr[^>]*>/, '<a:rPr sz="99999999">').replace(/<a:srgbClr val="[0-9A-F]{6}"\/>(?=<\/a:solidFill><a:latin)/, '<a:srgbClr val="url(x)"/>').replace("</a:p>", `</a:p>${many}`));
+    const flat = flattenRich(imported(r).rich!);
+    expect(flat.length).toBeLessThanOrEqual(5000);
+    expect(flat[0].runs[0].size).toBeLessThanOrEqual(400);
+  });
+  it("a plain text shape still imports its text and box defaults", async () => {
+    const r = await roundTrip(deckOf(null, "Hello\nWorld"));
+    const t = imported(r);
+    expect(t.text).toBe("Hello\nWorld");
+    expect(plainOf(t.rich!)).toBe("Hello\nWorld");
   });
 });
