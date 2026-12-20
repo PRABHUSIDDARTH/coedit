@@ -7,11 +7,11 @@ import { addElement, addSlide, deleteElements, ensureDeck, readDeck, readTheme, 
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import { getTheme } from "@/lib/slide-themes";
 
-const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false, upload: vi.fn() }));
+const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false, upload: vi.fn(), peers: [] as unknown[], awareness: { setLocalStateField: vi.fn() } }));
 vi.mock("@/lib/collab/session", () => ({
-  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: undefined, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
+  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: { awareness: box.awareness }, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
 }));
-vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => [] }));
+vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => box.peers }));
 vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "Tester" } }) }));
 vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
@@ -430,6 +430,36 @@ describe("slides editor", () => {
       await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
       expect(button("Add shape").disabled).toBe(true); expect(button("Add line").disabled).toBe(true);
       box.readOnly = false;
+    });
+  });
+
+  describe("other people's selections", () => {
+    const sid = () => readDeck(box.doc)[0].id;
+    const peer = (ids: string[], slideId = sid()) => ({ id: "p1", name: "Pat", seat: 2, slideSel: { slideId, ids } });
+    afterEach(() => { box.peers = []; box.awareness.setLocalStateField.mockClear(); });
+
+    it("outlines what a peer selected on this slide in their name and seat colour", async () => {
+      const a = addElement(box.doc, sid(), "rect", { x: 10, y: 10 })!;
+      box.peers = [peer([a])];
+      await act(async () => {});
+      const mark = document.querySelector<HTMLElement>("[data-peer-selection]")!;
+      expect(mark).not.toBeNull();
+      expect(mark.textContent).toContain("Pat");
+      expect(mark.outerHTML).toContain("--seat-2");
+    });
+    it("draws nothing for another slide or an element that is gone", async () => {
+      const a = addElement(box.doc, sid(), "rect")!;
+      box.peers = [peer([a], "some-other-slide"), peer(["deleted"])];
+      await act(async () => {});
+      expect(document.querySelector("[data-peer-selection]")).toBeNull();
+    });
+    it("publishes the local selection and clears it", async () => {
+      const a = addElement(box.doc, sid(), "rect", { x: 100, y: 100, w: 50, h: 50 })!;
+      await act(async () => {});
+      await act(async () => { document.querySelector(`[data-element="${a}"]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+      expect(box.awareness.setLocalStateField).toHaveBeenLastCalledWith("slideSel", { slideId: sid(), ids: [a] });
+      await act(async () => { document.querySelector('[role="toolbar"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      expect(box.awareness.setLocalStateField).toHaveBeenLastCalledWith("slideSel", null);
     });
   });
 });

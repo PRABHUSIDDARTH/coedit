@@ -34,6 +34,7 @@ import { FONT_CHOICES, getTheme, resolveColor, THEME_TOKENS, THEMES, type SlideT
 import { slideFontsClass } from "./fonts";
 import { ElementView, SlideView, textStyle } from "./slide-view";
 import { ArrangeMenu } from "./arrange-menu";
+import { PeerSelections } from "./peer-selections";
 import { elementsInRect, useSelection } from "./use-selection";
 
 type Handle = "nw" | "ne" | "sw" | "se";
@@ -97,6 +98,15 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const selEls = useMemo(() => (slide ? slide.elements.filter((e) => selIds.includes(e.id)) : NO_ELEMENTS), [slide, selIds]);
   const sel = selEls[0] ?? null; // the inspector shows the first selected element's values
   const selected = selEls.length === 1 ? selEls[0].id : null;
+  // Tell others what is selected (awareness only, never the document); an empty selection clears it.
+  const selKey = slide && selIds.length ? `${slide.id}|${selIds.join(",")}` : "";
+  const awareness = session.provider?.awareness;
+  useEffect(() => {
+    if (!awareness) return;
+    const [slideId, ids] = selKey.split("|");
+    awareness.setLocalStateField("slideSel", selKey ? { slideId, ids: ids.split(",") } : null);
+  }, [awareness, selKey]);
+  useEffect(() => () => awareness?.setLocalStateField("slideSel", null), [awareness]);
 
   useEffect(() => {
     const el = stageBox; if (!el) return;
@@ -456,6 +466,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                     ))}
                   </>
                 )}
+                <PeerSelections peers={peers} slideId={slide.id} elements={slide.elements} scale={scale} />
                 {gesture?.guides.map((g, i) => (
                   <div key={i} data-guide={g.axis} style={{ position: "absolute", pointerEvents: "none", background: "#f43f5e", ...(g.axis === "x" ? { left: g.at - 0.5 / scale, top: 0, width: 1 / scale, height: SLIDE_H } : { top: g.at - 0.5 / scale, left: 0, height: 1 / scale, width: SLIDE_W }) }} />
                 ))}
