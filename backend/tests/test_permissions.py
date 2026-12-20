@@ -12,6 +12,8 @@ _UPLOAD = {"_files": {"file": ("a.txt", b"a", "text/plain")}}
 # (method, path template, body, minimum role that may call it). A body with "_files" is sent
 # as multipart (remaining keys are form fields; values are formatted with the world's ids).
 MUTATING: list[tuple[str, str, dict | None, str]] = [
+    ("PATCH", "/api/workspaces/{workspace_id}", {"name": "Renamed"}, "owner"),
+    ("DELETE", "/api/workspaces/{workspace_id}", None, "owner"),
     (
         "POST",
         "/api/workspaces/{workspace_id}/members",
