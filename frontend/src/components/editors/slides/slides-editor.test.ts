@@ -3,12 +3,12 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { addSlide, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { getTheme } from "@/lib/slide-themes";
 
-const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc }));
+const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false }));
 vi.mock("@/lib/collab/session", () => ({
-  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: undefined, readOnly: false }, synced: true, status: "connected", error: null }),
+  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: undefined, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
 }));
 vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => [] }));
 vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "Tester" } }) }));
@@ -126,7 +126,9 @@ describe("slides editor", () => {
 
   it("rotation and opacity fields write normalised values", async () => {
     await click(button("Add rectangle"));
-    await type(document.querySelector<HTMLInputElement>('input[aria-label="Rotation"]')!, "-30");
+    const rotation = document.querySelector<HTMLInputElement>('input[aria-label="Rotation"]')!;
+    await type(rotation, "-30");
+    await act(async () => { rotation.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     expect(elements()[0].rot).toBe(330);
     await type(document.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')!, "40");
     expect(elements()[0].opacity).toBe(0.4);
@@ -139,6 +141,32 @@ describe("slides editor", () => {
     const font = document.querySelector<HTMLSelectElement>('select[aria-label="Font"]')!;
     await act(async () => { font.value = "theme:title"; font.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(elements()[0].font).toBe("theme:title");
+  });
+
+  it("lets you type a negative rotation, committing on Enter", async () => {
+    await click(button("Add rectangle"));
+    const id = elements()[0].id;
+    updateElements(box.doc, readDeck(box.doc)[0].id, [id], { rot: 45 });
+    await act(async () => {});
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Rotation"]')!;
+    await type(field, "-");
+    expect(elements()[0].rot).toBe(45); // a half-typed number writes nothing
+    await type(field, "-30");
+    expect(elements()[0].rot).toBe(45);
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(elements()[0].rot).toBe(330);
+  });
+
+  it("shows viewers no 'Click to add' prompts", async () => {
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); addSlide(box.doc, 0, "title");
+    box.readOnly = true;
+    const host = document.createElement("div"); document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    await click(button("Slide 2"));
+    expect(document.querySelector('[data-testid="stage"]')!.textContent).not.toContain("Click to add");
+    box.readOnly = false;
   });
 });
 

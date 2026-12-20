@@ -69,4 +69,11 @@ describe("pptx round trip", () => {
     const { content } = await parsePptx(new File([blob], "d.pptx"));
     expect(content.slides[0].elements).toEqual([]);
   });
+
+  it("exports a deck whose colours or font name an inherited property", async () => {
+    const odd: SlideSnapshot[] = [{ id: "s", bg: "theme:__proto__", notes: "", layout: "blank", elements: [
+      el({ id: "r", type: "rect", fill: "theme:constructor" }), el({ id: "t", type: "text", text: "x", font: "constructor" }),
+    ] }];
+    await expect(exportPptx(odd, "Deck")).resolves.toBeInstanceOf(Blob);
+  });
 });

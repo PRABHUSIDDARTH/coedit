@@ -56,4 +56,12 @@ describe("slide themes", () => {
     expect(FONT_CHOICES).toEqual(expect.arrayContaining(["Arial", "Georgia", "Verdana", "Courier New", "Inter", "Sora", "Lora", "Playfair Display", "Space Grotesk", "Source Serif 4"]));
     for (const f of FONT_CHOICES) expect(resolveFont(f, t, "").pptx).toBe(f);
   });
+
+  it("never resolves to an inherited property (a value from an untrusted collaborator)", () => {
+    const t = getTheme("forest");
+    for (const k of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      expect(resolveColor(`theme:${k}`, t)).toBe(t.colors.text);
+      expect(resolveFont(k, t, "")).toEqual({ css: `${k}, sans-serif`, pptx: k });
+    }
+  });
 });

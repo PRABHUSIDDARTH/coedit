@@ -28,7 +28,8 @@ const FAMILIES: Record<string, string> = {
 /** Families offered in the font picker. */
 export const FONT_CHOICES = Object.keys(FAMILIES);
 
-const font = (name: string): FontSpec => ({ css: FAMILIES[name] ?? `${name}, sans-serif`, pptx: name });
+// Own properties only: a value from another client could name "constructor" or "__proto__".
+const font = (name: string): FontSpec => ({ css: Object.hasOwn(FAMILIES, name) ? FAMILIES[name] : `${name}, sans-serif`, pptx: name });
 
 export const THEMES: SlideTheme[] = [
   {
@@ -77,7 +78,8 @@ export function isThemeRef(value: string): boolean {
 /** "" stays "" (no colour); a literal stays as it is; an unknown token gives the theme's text colour. */
 export function resolveColor(value: string, theme: SlideTheme): string {
   if (!isThemeRef(value)) return value;
-  return theme.colors[value.slice(6) as ThemeToken] ?? theme.colors.text;
+  const token = value.slice(6);
+  return Object.hasOwn(theme.colors, token) ? theme.colors[token as ThemeToken] : theme.colors.text;
 }
 
 /** "" follows the element's role (titles get the title font); "theme:title"/"theme:body" pick one; anything else is a family. */

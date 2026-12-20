@@ -214,7 +214,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               )}
               <div className="flex gap-2">
                 <label className="block w-20 text-xs text-ink-3">Rotation
-                  <input type="number" aria-label="Rotation" step={1} value={Math.round(sel.rot * 10) / 10} disabled={readOnly} onChange={(e) => patch({ rot: normaliseRotation(Number(e.target.value)) })} className="mt-1 w-full rounded border border-border bg-panel px-2 py-1 text-sm text-ink" />
+                  <RotationField key={sel.id} value={sel.rot} disabled={readOnly} onCommit={(rot) => patch({ rot })} />
                 </label>
                 <label className="block flex-1 text-xs text-ink-3">Opacity {Math.round(sel.opacity * 100)}%
                   <input type="range" aria-label="Opacity" min={0} max={100} value={Math.round(sel.opacity * 100)} disabled={readOnly} onChange={(e) => patch({ opacity: Math.min(1, Math.max(0, Number(e.target.value) / 100)) })} className="mt-2 w-full" />
@@ -309,7 +309,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                           style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: Math.max(e.h, 40), ...textStyle(e, theme), background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", resize: "none" }} />
                       ) : (
                         <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (!readOnly && e.type === "text") setEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
-                          <ElementView e={e} theme={theme} imageUrl={imageUrl} prompts />
+                          <ElementView e={e} theme={theme} imageUrl={imageUrl} prompts={!readOnly} />
                           {/* A wider hit area so thin lines can be picked up. */}
                           <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
                         </div>
@@ -364,6 +364,24 @@ async function fetchImageData(blobId: string): Promise<string | null> {
     let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return `data:image/${kind};base64,${btoa(bin)}`;
   } catch { return null; }
+}
+
+/** Degrees, typed freely ("-", "-3", …) and written once on Enter or blur; Escape or a non-number restores. */
+function RotationField({ value, disabled, onCommit }: { value: number; disabled?: boolean; onCommit: (rot: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft.trim() !== "" && Number.isFinite(Number(draft))) {
+      const rot = normaliseRotation(Number(draft));
+      if (rot !== value) onCommit(rot);
+    }
+    setDraft(null);
+  };
+  return (
+    <input type="text" inputMode="numeric" aria-label="Rotation" value={draft ?? String(Math.round(value * 10) / 10)} disabled={disabled}
+      onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") { e.stopPropagation(); setDraft(null); } }}
+      className="mt-1 w-full rounded border border-border bg-panel px-2 py-1 text-sm text-ink" />
+  );
 }
 
 function Color({ label, value, theme, onChange, onClear, disabled }: { label: string; value: string; theme: SlideTheme; onChange: (v: string) => void; onClear?: () => void; disabled?: boolean }) {
