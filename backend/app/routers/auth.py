@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -275,3 +275,113 @@ async def reset_password(body: ResetIn, request: Request, db: DbSession) -> None
         .values(revoked_at=func.now())
     )
     await db.commit()
+
+
+class ProfileIn(BaseModel):
+    display_name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("display_name")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("display_name must not be blank")
+        return value
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=8, max_length=256)
+
+
+class EmailChangeIn(BaseModel):
+    new_email: EmailStr
+    current_password: str = Field(min_length=1, max_length=256)
+
+
+async def _revoke_other_sessions(db: DbSession, user_id: uuid.UUID) -> None:
+    """Every browser token (session_version) and every phone (device sessions) stops working."""
+    await db.execute(
+        update(User).where(User.id == user_id).values(session_version=User.session_version + 1)
+    )
+    await db.execute(
+        update(DeviceSession)
+        .where(DeviceSession.user_id == user_id, DeviceSession.revoked_at.is_(None))
+        .values(revoked_at=func.now())
+    )
+
+
+@router.patch("/me", response_model=UserOut)
+async def update_profile(body: ProfileIn, user: CurrentUser, db: DbSession) -> User:
+    user.display_name = body.display_name
+    await db.commit()
+    return user
+
+
+@router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    body: PasswordChangeIn, request: Request, response: Response, user: CurrentUser, db: DbSession
+) -> None:
+    await enforce(request, "password_change", user.email)
+    if not await verify_password(user.password_hash, body.current_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is wrong")
+    user.password_hash = await hash_password(body.new_password)
+    await _revoke_other_sessions(db, user.id)
+    await db.commit()
+    await db.refresh(user)
+    _set_session_cookie(response, user)  # this browser keeps working under the new version
+
+
+@router.post("/email/change", status_code=status.HTTP_202_ACCEPTED)
+async def request_email_change(
+    body: EmailChangeIn,
+    request: Request,
+    user: CurrentUser,
+    db: DbSession,
+    background: BackgroundTasks,
+) -> dict[str, str]:
+    """Mails a link to the NEW address; nothing changes until it is opened. The answer is the same
+    whether or not that address already has an account."""
+    await enforce(request, "email_change", user.email)
+    if not await verify_password(user.password_hash, body.current_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is wrong")
+    new = body.new_email.lower()
+    taken = await db.scalar(select(User.id).where(User.email == new))
+    if taken is None:
+        token = await email_tokens.issue(db, user.id, "change", new_email=new)
+        background.add_task(
+            _send_quietly,
+            Mail(
+                to=new,
+                subject="Confirm your new email address",
+                text=(
+                    "Open this link within 24 hours to use this address for your account:\n\n"
+                    f"{_link('/confirm-email', token)}\n\n"
+                    "If you did not ask for this, ignore this message."
+                ),
+            ),
+        )
+    return {}
+
+
+@router.post("/email/confirm", status_code=status.HTTP_204_NO_CONTENT)
+async def confirm_email_change(body: TokenIn, request: Request, db: DbSession) -> None:
+    """Public: the mailed token is the credential. Signs the account out everywhere, because
+    the address that signed in is no longer the account's address."""
+    await enforce_ip(request, "email_confirm")
+    row = await email_tokens.consume(db, body.token, "change")
+    if row is None or not row.new_email:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This link is invalid or has expired")
+    try:
+        await db.execute(
+            update(User)
+            .where(User.id == row.user_id)
+            .values(email=row.new_email, email_verified_at=func.now())
+        )
+        await _revoke_other_sessions(db, row.user_id)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "That address is already in use by another account"
+        ) from None
