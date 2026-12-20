@@ -69,6 +69,18 @@ describe("PresenterView", () => {
     await act(async () => btn("Reset timer").click());
     expect(text()).toContain("00:00");
   });
+  it("Enter or Space on one of its buttons does not also move the slides", async () => {
+    const { onState } = await mount();
+    for (const k of ["Enter", " "]) await act(async () => { btn("Previous").dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+    expect(onState).not.toHaveBeenCalled();
+  });
+  it("with reduced motion every element shows at once and Next changes slide", async () => {
+    window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    const { onState } = await mount();
+    expect(document.querySelectorAll('[data-testid="current-slide"] [data-present-element]')).toHaveLength(1);
+    await act(async () => btn("Next").click());
+    expect(onState).toHaveBeenLastCalledWith({ slide: 1, step: 0 });
+  });
   it("clamps a state that is out of range", async () => {
     await mount({ slide: 99, step: 99 });
     expect(text()).toContain("Slide 3 of 3");

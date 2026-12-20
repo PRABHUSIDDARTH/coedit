@@ -109,3 +109,10 @@ export function leftOutOfPptx(slides: { transition: Transition; elements: { anim
   if (slides.some((s) => s.elements.some((e) => e.anim))) out.push("animations");
   return out;
 }
+
+export const prefersReducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** Under reduced motion there are no animations to click through: the slides with every `anim` removed. */
+export function withoutAnimations<T extends { elements: { anim?: Anim | null }[] }>(slides: T[]): T[] {
+  return slides.map((s) => ({ ...s, elements: s.elements.map((e) => ({ ...e, anim: null })) }));
+}

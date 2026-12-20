@@ -109,6 +109,13 @@ describe("Present: animations and transitions", () => {
     await key("ArrowLeft"); await key("Escape");
     expect(onExit).toHaveBeenCalled();
   });
+  it("asks for full screen on a click when it is not full screen yet", async () => {
+    const full = vi.fn(() => Promise.resolve());
+    await mount(two());
+    document.querySelector<HTMLElement>('[role="dialog"]')!.requestFullscreen = full;
+    await act(async () => { document.querySelector('[role="dialog"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(full).toHaveBeenCalledTimes(1);
+  });
   it("is controlled when given a state, and reports changes without changing itself", async () => {
     const onState = vi.fn();
     await mount(two(), { state: { slide: 0, step: 1 }, onState });

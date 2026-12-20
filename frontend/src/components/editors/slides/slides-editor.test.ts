@@ -863,6 +863,17 @@ describe("the Present menu", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
     expect(document.activeElement).toBe(document.querySelector('[role="dialog"][aria-label="Presenting"]'));
   });
+  it.each(["Present", "Presenter view"])("%s: shortcuts typed while presenting do not edit the deck underneath", async (mode) => {
+    const e = addElement(box.doc, readDeck(box.doc)[0].id, "rect", { x: 100, y: 100, w: 200, h: 100 })!; await act(async () => {});
+    const stageEl = document.querySelector<HTMLElement>(`[data-element="${e}"]`)!;
+    await act(async () => { stageEl.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); document.querySelector('[data-testid="stage"]')!.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })); });
+    await choose(mode);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const key = (init: KeyboardEventInit) => act(async () => { dialog.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+    await key({ key: "d", ctrlKey: true }); await key({ key: "Delete" }); await key({ key: "z", ctrlKey: true });
+    await act(async () => { dialog.dispatchEvent(new Event("cut", { bubbles: true, cancelable: true })); });
+    expect(elements()).toHaveLength(1);
+  });
   it("the presenter view also keeps keyboard focus", async () => {
     await choose("Presenter view");
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });

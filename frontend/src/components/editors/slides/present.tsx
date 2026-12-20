@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { advance, animSteps, clampState, entranceKeyframes, hiddenIds, MOTION_MS, retreat, transitionKeyframes, type PlayState } from "@/lib/slide-motion";
+import { advance, animSteps, clampState, entranceKeyframes, hiddenIds, MOTION_MS, prefersReducedMotion, retreat, transitionKeyframes, withoutAnimations, type PlayState } from "@/lib/slide-motion";
 import type { SlideTheme } from "@/lib/slide-themes";
 import { SLIDE_H, SLIDE_W, type SlideSnapshot } from "@/lib/slides";
 import { SlideView } from "./slide-view";
-
-const prefersReducedMotion = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 function play(node: Element | null | undefined, frames: Keyframe[], ms: number) {
   if (node && frames.length && typeof node.animate === "function") node.animate(frames, { duration: ms, easing: "ease-out", fill: "both" });
@@ -30,7 +28,7 @@ export function Present({ slides, theme, start, onExit, imageUrl, state, onState
   const jumped = useRef(false); // Home and End cut straight there
 
   // Under reduced motion there are no animations to click through: every element is shown and a click changes slide.
-  const playable = useMemo(() => (reduced ? slides.map((s) => ({ ...s, elements: s.elements.map((e) => ({ ...e, anim: null })) })) : slides), [slides, reduced]);
+  const playable = useMemo(() => (reduced ? withoutAnimations(slides) : slides), [slides, reduced]);
   const cur = clampState(playable, state ?? own);
   const last = slides.length - 1;
   const set = (s: PlayState) => { onState?.(s); if (!state) setOwn(s); };
@@ -75,8 +73,15 @@ export function Present({ slides, theme, start, onExit, imageUrl, state, onState
   const scale = size.w ? Math.min(size.w / SLIDE_W, size.h / SLIDE_H) : 0.5;
   return (
     <div ref={root} role="dialog" aria-label="Presenting" aria-modal tabIndex={-1} className="fixed inset-0 z-[100] flex items-center justify-center bg-black outline-none"
-      onClick={() => go(1)}
+      onClick={() => {
+        // The audience window cannot go full screen on its own (no user gesture at load); its first click does it.
+        if (!document.fullscreenElement) void root.current?.requestFullscreen?.().catch(() => undefined);
+        go(1);
+      }}
+      // Nothing typed, copied or pasted while presenting reaches the editor underneath.
+      onCopy={(e) => e.stopPropagation()} onCut={(e) => e.stopPropagation()} onPaste={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        e.stopPropagation();
         if (e.key === "Escape") onExit();
         else if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); go(1); }
         else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); go(-1); }

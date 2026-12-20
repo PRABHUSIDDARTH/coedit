@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { advance, clampState, hiddenIds, retreat, type PlayState } from "@/lib/slide-motion";
+import { advance, clampState, hiddenIds, prefersReducedMotion, retreat, withoutAnimations, type PlayState } from "@/lib/slide-motion";
 import type { SlideTheme } from "@/lib/slide-themes";
 import type { SlideSnapshot } from "@/lib/slides";
 import { SlideView } from "./slide-view";
@@ -14,9 +14,12 @@ const clock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${S
 export function PresenterView({ slides, theme, state, onState, onExit, imageUrl }: {
   slides: SlideSnapshot[]; theme: SlideTheme; state: PlayState; onState: (s: PlayState) => void; onExit: () => void; imageUrl?: (id: string) => string;
 }) {
-  const cur = clampState(slides, state);
-  const slide = slides[cur.slide];
-  const next = slides[cur.slide + 1];
+  // Same as the audience window: with reduced motion there are no animation steps.
+  const [reduced] = useState(prefersReducedMotion);
+  const play = useMemo(() => (reduced ? withoutAnimations(slides) : slides), [slides, reduced]);
+  const cur = clampState(play, state);
+  const slide = play[cur.slide];
+  const next = play[cur.slide + 1];
   const root = useRef<HTMLDivElement>(null);
   const startedAt = useRef(0);
   const [elapsed, setElapsed] = useState(0);
@@ -32,12 +35,15 @@ export function PresenterView({ slides, theme, state, onState, onExit, imageUrl 
     const t = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 500);
     return () => clearInterval(t);
   }, []);
-  const go = (dir: 1 | -1) => onState((dir === 1 ? advance : retreat)(slides, cur));
+  const go = (dir: 1 | -1) => onState((dir === 1 ? advance : retreat)(play, cur));
   const none = () => {};
 
   return (
     <div ref={root} role="dialog" aria-label="Presenter view" tabIndex={-1} className="fixed inset-0 z-[100] flex flex-col gap-3 overflow-auto bg-neutral-950 p-4 text-white outline-none"
+      onCopy={(e) => e.stopPropagation()} onCut={(e) => e.stopPropagation()} onPaste={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
+        e.stopPropagation(); // nothing typed here reaches the editor underneath
+        if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest("button")) return; // that is the button's own press
         if (e.key === "Escape") onExit();
         else if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); go(1); }
         else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); go(-1); }
