@@ -4,6 +4,8 @@ import { parseCspMode, securityHeaders } from "./src/lib/security-headers";
 const nextConfig: NextConfig = {
   // Self-contained server for the Docker image (see Dockerfile).
   output: "standalone",
+  // Do not send "X-Powered-By: Next.js": it tells a scanner which framework (and so which advisories) to try.
+  poweredByHeader: false,
   // Next writes an AGENTS.md into the app folder on `dev`; the repo already has one at the root.
   agentRules: false,
   // pptxgenjs (.pptx export) imports node:fs / node:https for its Node-only paths. Never reached in the browser, so resolve them to nothing there.

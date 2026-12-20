@@ -191,3 +191,5 @@ Missing features in Docs, Sheets and Slides are listed in [docs/FEATURE_GAPS.md]
 Prabhu Siddarth A V · [GitHub](https://github.com/PRABHUSIDDARTH) · [Portfolio](https://prabhusiddarth.dev)
 - New direct dependency: `redis` (redis-py), used only when `REDIS_URL` is set, for rate limits shared between API replicas (`backend/app/ratelimit.py`). Without it nothing changes.
 - Charts: new direct dependencies `@visx/shape`, `@visx/scale`, `@visx/axis` and `@visx/group` (MIT, plain SVG), used by `ChartView` for the chart element in Slides and the chart panel in Sheets. Recharts was tried first and dropped because it draws nothing under a server render.
+
+- New dev dependency: `@playwright/test` (and `typescript`, `@types/node`), only in `e2e/`, for `make e2e` (browser end-to-end checks against a throwaway Compose project). It drives an already-installed Chromium (`E2E_CHROMIUM`, or the newest one under `~/.cache/ms-playwright`) and is never part of the product or its images.
