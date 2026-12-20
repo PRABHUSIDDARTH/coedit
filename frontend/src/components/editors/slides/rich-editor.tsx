@@ -51,10 +51,6 @@ export function RichEditor({ fragment, provider, user, style, editable, onReady,
       attributes: { role: "textbox", "aria-multiline": "true", "aria-label": "Edit text", style: "outline:none;min-height:1em" },
       handleKeyDown: (_v, ev) => { if (ev.key === "Escape") { exit.current(); return true; } return false; },
     },
-    onCreate: ({ editor: ed }) => {
-      // A fresh box holds the placeholder, selected so typing replaces it; real text keeps the caret at its end.
-      if (editable) { if (plainOf(readRich(fragment)) === TEXT_PLACEHOLDER) ed.chain().focus().selectAll().run(); else ed.commands.focus("end"); }
-    },
     onBlur: ({ event }) => {
       const to = (event as FocusEvent).relatedTarget as HTMLElement | null;
       if (to?.closest?.("[data-rich-toolbar]")) return;
@@ -63,6 +59,21 @@ export function RichEditor({ fragment, provider, user, style, editable, onReady,
   }, [fragment]);
 
   useEffect(() => { ready.current?.(editor); return () => ready.current?.(null); }, [editor]);
+
+  // Focus once the editor's element is really in the page: a frame after it exists (`onCreate` can fire before it is attached, and
+  // the click that opened the box then leaves focus on the toolbar button). A fresh box holds the placeholder, selected so typing
+  // replaces it; real text keeps the caret at its end.
+  useEffect(() => {
+    if (!editor || !editable) return;
+    let tries = 0, frame = 0;
+    const go = () => {
+      if (editor.isDestroyed) return;
+      if (!editor.view.dom.isConnected && tries++ < 20) { frame = requestAnimationFrame(go); return; }
+      if (plainOf(readRich(fragment)) === TEXT_PLACEHOLDER) editor.chain().focus().selectAll().run(); else editor.commands.focus("end");
+    };
+    frame = requestAnimationFrame(go);
+    return () => cancelAnimationFrame(frame);
+  }, [editor, editable, fragment]);
   useEffect(() => () => close.current?.(), []);
 
   return <div data-rich-editor style={style}><EditorContent editor={editor} /></div>;

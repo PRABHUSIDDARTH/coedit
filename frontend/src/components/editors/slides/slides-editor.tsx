@@ -441,7 +441,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                         <RichEditor fragment={richFragment(doc, slide.id, e.id)!} provider={session.provider} editable={!readOnly}
                           user={{ id: me.id, name: me.display_name, color: `var(--seat-${seatForUser(me.id)})` }}
                           onReady={setRichEd} onExit={() => setEditing(null)} onClose={() => mirrorRichText(doc, slide.id, e.id)}
-                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, minHeight: Math.max(e.h, 40), boxSizing: "border-box", ...textStyle(e, theme), ...themeVars(theme), background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} />
+                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, minHeight: Math.max(e.h, 40), boxSizing: "border-box", ...textStyle(e, theme), ...themeVars(theme), background: resolveColor(slide.bg, theme), outline: "2px solid #3b82f6", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} />
                       ) : (
                         <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (e.type === "text") startEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
                           <ElementView e={e} theme={theme} imageUrl={imageUrl} prompts={!readOnly} />

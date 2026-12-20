@@ -42,7 +42,7 @@ const button = (label: string) => document.querySelector<HTMLButtonElement>(`but
 const editor = () => document.querySelector<HTMLElement>('[contenteditable="true"][aria-label="Edit text"]');
 /** The TipTap editor behind the in-box editor (TipTap keeps it on its element). */
 const tiptap = () => (editor() as unknown as { editor: Editor }).editor;
-const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 80)); });
 const typeInBox = (text: string) => act(async () => { tiptap().commands.insertContent(text); });
 const elements = () => readDeck(box.doc)[0].elements;
 const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
@@ -165,7 +165,7 @@ describe("slides editor", () => {
   });
 
   it("keeps typed text when editing ends by clicking the empty stage, not only on blur", async () => {
-    await click(button("Add text box"));
+    await click(button("Add text box")); await settle();
     await typeInBox("Hello");
     const stageBox = document.querySelector('[data-testid="stage"]')!.parentElement!;
     await act(async () => { stageBox.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
@@ -177,7 +177,7 @@ describe("slides editor", () => {
     await act(async () => { button("New slide").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
     await click([...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent === "Blank")!);
     await click(button("Slide 1"));
-    await click(button("Add text box"));
+    await click(button("Add text box")); await settle();
     await typeInBox("On slide one");
     await click(button("Slide 2"));
     expect(editor()).toBeNull();
