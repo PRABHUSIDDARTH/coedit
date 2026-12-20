@@ -20,6 +20,13 @@ describe("fillRange", () => {
     expect(flat(fillRange(col("v1.5"), 2, "down").cells)).toEqual(["v1.5", "v1.5"]);
     expect(flat(fillRange(col("Item 7", "Item 9"), 2, "down").cells)).toEqual(["Item 11", "Item 13"]);
   });
+  it("repeats dates and times instead of stepping their last part into nonsense", () => {
+    expect(flat(fillRange(col("2026-01-30"), 3, "down").cells)).toEqual(["2026-01-30", "2026-01-30", "2026-01-30"]);
+    expect(flat(fillRange(col("2026-01-30", "2026-01-31"), 2, "down").cells)).toEqual(["2026-01-30", "2026-01-31"]);
+    expect(flat(fillRange(col("10:30"), 2, "down").cells)).toEqual(["10:30", "10:30"]);
+    expect(flat(fillRange(col("12/05/2026"), 1, "down").cells)).toEqual(["12/05/2026"]);
+    expect(flat(fillRange(col("Q1-2"), 1, "down").cells)).toEqual(["Q1-2"]);
+  });
   it("cycles anything else, including text with mixed prefixes", () => {
     expect(flat(fillRange(col("a", "b"), 3, "down").cells)).toEqual(["a", "b", "a"]);
     expect(flat(fillRange(col("Q1", "R2"), 3, "down").cells)).toEqual(["Q1", "R2", "Q1"]);

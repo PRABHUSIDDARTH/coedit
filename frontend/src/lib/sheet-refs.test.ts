@@ -4,6 +4,33 @@ import { shiftFormula } from "./sheet-refs";
 
 const f = (raw: string, dRow: number, dCol: number) => shiftFormula(raw, dRow, dCol);
 
+describe("shiftFormula when moving a block (cut and paste)", () => {
+  const src = { c0: 0, r0: 0, c1: 1, r1: 1 }; // A1:B2, moved 3 down and 3 right
+  const mv = (raw: string) => shiftFormula(raw, 3, 3, src);
+  it("moves references to cells inside the block with it, and leaves the rest pointing where they pointed", () => {
+    expect(mv("=A1*2").text).toBe("=D4*2");
+    expect(mv("=$A$1+B2").text).toBe("=$D$4+E5");
+    expect(mv("=C5*2").text).toBe("=C5*2");
+    expect(mv("=A1+C5").text).toBe("=D4+C5");
+    expect(mv("=B$1").text).toBe("=E$4");
+  });
+  it("moves a range only when both ends are inside the block", () => {
+    expect(mv("=SUM(A1:B2)").text).toBe("=SUM(D4:E5)");
+    expect(mv("=SUM(A1:C3)").text).toBe("=SUM(A1:C3)");
+    expect(mv("=SUM(C1:C3)").text).toBe("=SUM(C1:C3)");
+  });
+  it("leaves whole-column and whole-row ranges alone", () => {
+    expect(mv("=SUM(A:B)").text).toBe("=SUM(A:B)");
+    expect(mv("=SUM(1:2)").text).toBe("=SUM(1:2)");
+  });
+  it("still leaves strings and text alone, and counts a moved reference that lands off the grid", () => {
+    expect(mv('="A1"&A1').text).toBe('="A1"&D4');
+    expect(mv("A1")).toEqual({ text: "A1", offGrid: 0 });
+    expect(shiftFormula("=A1", 200, 0, src)).toEqual({ text: "=#REF!", offGrid: 1 });
+    expect(shiftFormula("=A1", 0, 0, src).text).toBe("=A1");
+  });
+});
+
 describe("shiftFormula", () => {
   it("moves relative references and keeps absolute parts", () => {
     expect(f("=B2+C2", 1, 0).text).toBe("=B3+C3");

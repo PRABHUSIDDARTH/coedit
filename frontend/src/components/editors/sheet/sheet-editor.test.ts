@@ -198,6 +198,44 @@ it("cut then paste moves the block in one undo step, and a second copy cancels t
   await fire("paste", cutClip);
   expect(dump()).toMatchObject({ A1: "1", A2: "2", C1: "1", C2: "2" });
 });
+it("a cut keeps its formulas pointing where they pointed, and references to cells that moved with it follow", async () => {
+  seed({ A1: "=B1*2", B1: "5", D1: "1", E1: "=D1*2" });
+  await mount();
+  await down("A1");
+  const one = clip();
+  await fire("cut", one);
+  await down("A5");
+  await fire("paste", one);
+  expect(dump()).toMatchObject({ A5: "=B1*2", B1: "5" });
+  expect(dump().A1).toBeUndefined();
+  await down("D1"); await over("E1");
+  const two = clip();
+  await fire("cut", two);
+  await down("D4");
+  await fire("paste", two);
+  expect(dump()).toMatchObject({ D4: "1", E4: "=D4*2" });
+});
+it("editing a cell in a pending cut cancels the cut, so the old value never overwrites the new one", async () => {
+  seed({ A1: "old" });
+  await mount();
+  await down("A1");
+  const dt = clip();
+  await fire("cut", dt);
+  expect(document.querySelector("td[data-cut]")).not.toBeNull();
+  await act(async () => { cellsMap().set("A1", "new"); });
+  expect(document.querySelector("td[data-cut]")).toBeNull();
+  await down("C1");
+  await fire("paste", dt);
+  expect(dump()).toMatchObject({ A1: "new", C1: "old" });
+});
+it("a cut is not cancelled by an edit elsewhere", async () => {
+  seed({ A1: "1" });
+  await mount();
+  await down("A1");
+  await fire("cut", clip());
+  await act(async () => { cellsMap().set("B9", "x"); });
+  expect(document.querySelector("td[data-cut]")).not.toBeNull();
+});
 it("Escape clears the cut mark", async () => {
   seed({ A1: "1" });
   await mount();
