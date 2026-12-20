@@ -176,3 +176,16 @@ describe("slides v2 model: theme, rotation, opacity, roles", () => {
     expect(readDeck(e)[0].layout).toBe("blank");
   });
 });
+
+describe("addSlide with a layout", () => {
+  it("creates the layout's placeholders in one undoable step", () => {
+    const d = new Y.Doc(); ensureDeck(d); const h = createDeckHistory(d);
+    const id = addSlide(d, 0, "two-columns")!;
+    const s = readSlide(d, id)!;
+    expect(s.layout).toBe("two-columns");
+    expect(s.elements.map((e) => e.role)).toEqual(["title", "body", "body"]);
+    expect(s.elements.map((e) => e.z)).toEqual([0, 1, 2]);
+    h.undo();
+    expect(slideIds(d)).toHaveLength(1);
+  });
+});

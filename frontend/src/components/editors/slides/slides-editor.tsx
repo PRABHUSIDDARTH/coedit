@@ -25,6 +25,8 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 import { cn } from "@/lib/utils";
 import { Present } from "./present";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { LAYOUTS } from "@/lib/slide-layouts";
 import { getTheme } from "@/lib/slide-themes";
 import { slideFontsClass } from "./fonts";
 import { ElementView, SlideView, textStyle } from "./slide-view";
@@ -230,7 +232,12 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
           </ol>
           {!readOnly && (
             <div className="mt-2 flex gap-1 md:mt-3">
-              <Button type="button" variant="outline" size="sm" aria-label="New slide" onClick={() => { const id = addSlide(doc, index); if (id) setIndex(index + 1); }}><Plus className="size-4" /></Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="sm" aria-label="New slide" title="New slide"><Plus className="size-4" /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  {LAYOUTS.map((l) => <DropdownMenuItem key={l.id} onSelect={() => { if (addSlide(doc, index, l.id)) { setIndex(index + 1); setSelected(null); } }}>{l.name}</DropdownMenuItem>)}
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Button type="button" variant="outline" size="sm" aria-label="Duplicate slide" onClick={() => { if (duplicateSlide(doc, slide.id)) setIndex(index + 1); }}><Copy className="size-4" /></Button>
               <Button type="button" variant="outline" size="sm" aria-label="Delete slide" disabled={deck.length <= 1} onClick={() => deleteSlide(doc, slide.id)}><Trash2 className="size-4" /></Button>
             </div>

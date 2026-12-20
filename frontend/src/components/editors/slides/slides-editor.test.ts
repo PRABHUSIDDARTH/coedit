@@ -69,4 +69,16 @@ describe("slides editor", () => {
     expect(document.activeElement).toBe(t);
     expect([t.selectionStart, t.selectionEnd]).toEqual([6, 6]);
   });
+
+  it("New slide offers the six layouts and adds the chosen one, selected", async () => {
+    await act(async () => { button("New slide").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const items = [...document.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent);
+    expect(items).toEqual(["Title", "Title and content", "Two columns", "Section header", "Title only", "Blank"]);
+    await click([...document.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent === "Title and content")!);
+    const deck = readDeck(box.doc);
+    expect(deck).toHaveLength(2);
+    expect(deck[1].layout).toBe("title-content");
+    expect(deck[1].elements.map((e) => e.role)).toEqual(["title", "body"]);
+    expect(document.querySelector('button[aria-label="Slide 2"]')?.getAttribute("aria-current")).toBe("true");
+  });
 });

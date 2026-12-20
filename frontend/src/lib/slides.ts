@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { placeholders } from "./slide-layouts";
 import { DEFAULT_THEME } from "./slide-themes";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
@@ -102,13 +103,15 @@ function newSlideMap(bg = "theme:bg", notes = "", elements: [string, Y.Map<unkno
 
 const uid = () => crypto.randomUUID();
 
-export function addSlide(doc: Y.Doc, afterIndex?: number): string | null {
+/** Add a slide after `afterIndex` (default: at the end) with a layout's placeholders, as one step. */
+export function addSlide(doc: Y.Doc, afterIndex?: number, layout = "blank"): string | null {
   if (order(doc).length >= MAX_SLIDES) return null;
   const id = uid();
   doc.transact(() => {
-    slides(doc).set(id, newSlideMap());
+    slides(doc).set(id, newSlideMap(undefined, "", [], layout === "blank" ? "" : layout));
     const at = afterIndex === undefined ? order(doc).length : Math.min(afterIndex + 1, order(doc).length);
     order(doc).insert(at, [id]);
+    for (const p of placeholders(layout)) addElement(doc, id, p.type, p); // joins this transaction
   }, doc.getMap("meta").size === 0 ? "slides-init" : LOCAL_EDIT);
   return id;
 }
