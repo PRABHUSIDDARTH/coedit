@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { sanitiseRich } from "./slide-rich";
 import { isShapeKind } from "./slide-shapes";
-import { cleanChartSource, cleanChartSpec } from "./chart";
+import { cleanChartSource, cleanChartSpec, type ChartSource, type ChartSpec } from "./chart";
 import { cleanAnim } from "./slide-motion";
 import { cleanCrop, cleanTable } from "./slide-table";
 import { safeColour as colour, safeFont as font } from "./slide-themes";
@@ -24,6 +24,14 @@ export function serializeElements(elements: SlideElement[]): { json: string; tex
     elements: sorted.map((e) => { const { id: _id, z: _z, ...rest } = e; void _id; void _z; return rest; }),
   };
   return { json: JSON.stringify(payload), text: sorted.filter((e) => e.type === "text" || e.type === "table").map((e) => (e.type === "table" ? (e.table?.rows.map((r) => r.join("\t")).join("\n") ?? "") : e.text)).join("\n") };
+}
+
+/** The JSON a Sheets chart puts on the clipboard under CLIPBOARD_MIME: one chart element, with the source it was copied from. "" when the spec is unusable. */
+export function chartClipboardPayload(spec: ChartSpec, source: ChartSource): string {
+  const chart = cleanChartSpec(spec), src = cleanChartSource(source);
+  if (!chart) return "";
+  const payload: ClipboardPayload = { version: 1, elements: [{ type: "chart", x: DEFAULTS.x, y: DEFAULTS.y, w: 640, h: 400, chart, source: src }] };
+  return JSON.stringify(payload);
 }
 
 const fin = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);

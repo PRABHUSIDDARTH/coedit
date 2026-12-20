@@ -1,6 +1,6 @@
 "use client";
 
-import { Calendar, ChevronDown, DollarSign, Download, Eye, Hash, Percent, Redo2, Tag, Type, Undo2 } from "lucide-react";
+import { BarChart3, Calendar, ChevronDown, DollarSign, Download, Eye, Hash, Percent, Redo2, Tag, Type, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMe } from "@/api/auth";
 import { COLUMN_TYPES, type ColumnType } from "@/api/sheetTypes";
@@ -18,6 +18,7 @@ import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
 import { bindSheet, createSheetHistory, editSheet, writeCell } from "@/lib/sheet";
 import { cn } from "@/lib/utils";
+import { ChartPanel } from "./chart-panel";
 import { alignsRight, formatCell, STATUS_TONE } from "./format";
 
 const ICONS: Record<ColumnType, React.ElementType> = { text: Type, number: Hash, currency: DollarSign, percent: Percent, date: Calendar, status: Tag };
@@ -32,7 +33,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const cells = useMemo(() => session.doc.getMap<string>("cells"), [session]);
   const typeMap = useMemo(() => session.doc.getMap<string>("columnTypes"), [session]);
   // No destroy(): React's dev double-mount would leave a destroyed manager that tracks nothing (Undo stayed disabled). It listens only to this doc's maps, which go away with the session.
-  const history = useMemo(() => createSheetHistory(cells, typeMap), [cells, typeMap]);
+  const chartList = useMemo(() => session.doc.getArray<unknown>("charts"), [session]);
+  const history = useMemo(() => createSheetHistory(cells, typeMap, chartList), [cells, typeMap, chartList]);
+  const [chartsOpen, setChartsOpen] = useState(false);
   const engine = useMemo(() => new SheetEngine(), []); // no destroy: React's dev double-mount would break it
 
   // Keep the engine and the grid in step with the shared map; `version` re-renders on every change.
@@ -132,12 +135,14 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
             <Button size="sm" variant="ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={!history.canRedo()} onMouseDown={(e) => e.preventDefault()} onClick={() => { redo(); grid.current?.focus(); }}><Redo2 /></Button>
           </div>
         )}
+        <Button size="sm" variant="ghost" aria-label="Toggle charts" aria-pressed={chartsOpen} onClick={() => setChartsOpen((o) => !o)}><BarChart3 /> Charts</Button>
         <Button size="sm" variant="ghost" onClick={() => downloadText(withExtension(file.name, ".csv"), rowsToCsv(engine.computedRows()), "text/csv")}><Download /> Export .csv</Button>
         <span className="hidden items-center gap-1.5 text-xs text-ink-3 sm:flex" role="status"><span aria-hidden className={cn("size-1.5 rounded-full", live && synced ? "bg-success" : "bg-warning")} />{live ? (synced ? "Live" : "Loading…") : status === "connecting" ? "Connecting…" : "Offline"}</span>
       </div>
 
+      <div className="flex min-h-0 flex-1">
       <div ref={grid} tabIndex={0} onKeyDown={onGridKey} role="grid" aria-label={`${file.name} spreadsheet`} aria-rowcount={ROWS + 1} aria-colcount={COLS}
-        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+        className="min-h-0 min-w-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
         <table className="w-full border-separate border-spacing-0 text-sm" style={{ minWidth: COLS * 120 + 48 }}>
           <thead className="sticky top-0 z-20">
             <tr role="row">
@@ -194,6 +199,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
             ))}
           </tbody>
         </table>
+      </div>
+      {chartsOpen && <ChartPanel doc={session.doc} engine={engine} fileId={file.id} readOnly={readOnly} />}
       </div>
     </div>
   );

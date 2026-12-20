@@ -85,3 +85,10 @@ describe("palette and label", () => {
     expect(chartLabel({ ...good(), title: "", data: { categories: [], series: [] } })).toBe("Bar chart, no data");
   });
 });
+
+describe("chartFromRange on blank cells", () => {
+  it("treats a block with nothing in it as no data, not as blank categories", () => {
+    expect(chartFromRange([["", ""], ["", ""], [" ", ""]], { header: true, seriesIn: "cols" })).toEqual({ categories: [], series: [] });
+    expect(chartFromRange([["", ""], ["", "5"]], { header: false, seriesIn: "rows" }).series.length).toBeGreaterThan(0);
+  });
+});

@@ -69,7 +69,7 @@ const parseCell = (s: string): number | null => {
 export function chartFromRange(values: string[][], opts: { header: boolean; seriesIn: "cols" | "rows" }): ChartData {
   let g = values.map((r) => [...r]);
   if (opts.seriesIn === "rows") g = g.length ? g[0].map((_, c) => g.map((r) => r[c] ?? "")) : [];
-  if (g.length === 0 || g[0].length === 0) return { categories: [], series: [] };
+  if (g.length === 0 || g[0].length === 0 || g.every((r) => r.every((c) => c.trim() === ""))) return { categories: [], series: [] };
   const body = opts.header ? g.slice(1) : g;
   const first = opts.header ? 1 : 0;
   const categories = body.slice(0, CHART_LIMITS.categories).map((r, i) => (opts.header ? String(r[0] ?? "") : String(i + 1)).slice(0, CHART_LIMITS.name));
