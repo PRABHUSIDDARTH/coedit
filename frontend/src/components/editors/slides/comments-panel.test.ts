@@ -75,6 +75,12 @@ describe("CommentsPanel", () => {
     await type(box, "yes");
     await act(async () => btn("Send reply").click()); expect(h.onReply).toHaveBeenCalledWith("a", "yes");
   });
+  it("comments on deleted slides do not count towards the cap", async () => {
+    await mount(Array.from({ length: MAX_COMMENTS }, (_, i) => c(`c${i}`, "gone")));
+    expect(text()).not.toContain("most comments it can hold");
+    await type(document.querySelector("textarea") as HTMLTextAreaElement, "x");
+    expect(btn("Comment on slide 1").hasAttribute("disabled")).toBe(false);
+  });
   it("Reply puts the caret in its box", async () => {
     await mount([c("a", "s1")]);
     await act(async () => btn("Reply").click());

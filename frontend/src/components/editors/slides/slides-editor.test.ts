@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { deleteSlide, addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import { exportPptx } from "@/lib/pptx";
 import { setTransition } from "@/lib/slides";
@@ -947,8 +947,10 @@ describe("exporting a deck with motion", () => {
     await exportDeck();
     expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: comments");
     toasts.info.mockClear();
-    box.doc.getArray("comments").delete(0, 1);
-    box.doc.getArray("comments").push([{ id: "x", slideId: "gone", author: "A", authorId: "u", text: "t", at: "", resolved: false, replies: [] }]); await act(async () => {});
+    const t = addSlide(box.doc)!; await act(async () => {});
+    const gone = addComment(box.doc, { id: "u1", name: "Tester" }, { slideId: t }, "bye")!; void gone;
+    box.doc.getArray("comments").delete(0, 1); // only the comment on the extra slide is left
+    deleteSlideForTest(box.doc, t); await act(async () => {});
     await exportDeck();
     expect(toasts.info).not.toHaveBeenCalled();
   });
@@ -960,6 +962,8 @@ describe("exporting a deck with motion", () => {
   });
 });
 
+const deleteSlideForTest = (doc: Y.Doc, id: string) => deleteSlide(doc, id);
+
 describe("comments in the editor", () => {
   const me = { id: "u1", name: "Tester" };
   const sid = () => readDeck(box.doc)[0].id;
@@ -967,7 +971,7 @@ describe("comments in the editor", () => {
   const composer = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add a comment"]')!;
   const typeInto = (el: HTMLTextAreaElement, v: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); });
   const submit = async (label: string, text: string) => { await typeInto(composer(), text); await click([...document.querySelectorAll("button")].find((b) => b.textContent === label)!); };
-  const badge = (n: number) => document.querySelectorAll(`[aria-label="${n} open comments"]`);
+  const badge = (n: number) => [...document.querySelectorAll("[data-comment-badge]")].filter((b) => b.getAttribute("data-comment-badge") === String(n));
 
   it("the toolbar button swaps the inspector for the panel", async () => {
     expect(document.querySelector('aside[aria-label="Properties"] [aria-label="Comments"]')).toBeNull();
@@ -1002,6 +1006,13 @@ describe("comments in the editor", () => {
     await act(async () => { setResolved(box.doc, a, true); });
     expect(badge(2).length).toBe(2); // thumbnail + toolbar
     await act(async () => { box.doc.transact(() => {}); });
+  });
+  it("the counts are part of the buttons' descriptions, so a screen reader hears them", async () => {
+    addComment(box.doc, me, { slideId: sid() }, "a"); addComment(box.doc, me, { slideId: sid() }, "b"); await act(async () => {});
+    const described = (b: Element) => (b.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent).join(" ");
+    expect(described(button("Slide 1"))).toContain("2 open comments");
+    expect(described(button("Comments"))).toContain("2 open comments");
+    expect(document.querySelector('[aria-label="2 open comments"]')).toBeNull(); // no aria-label on a plain span
   });
   it("Go to switches slide and selects the element", async () => {
     const t = addSlide(box.doc)!; const e = addElement(box.doc, t, "rect")!; await act(async () => {});

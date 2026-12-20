@@ -1,7 +1,10 @@
 import * as Y from "yjs";
-import { readSlide } from "./slides";
+import { readSlide, slideIds } from "./slides";
 
+/** Comments on existing slides a deck holds (writers refuse past it). */
 export const MAX_COMMENTS = 500;
+/** Entries the reader looks at, whatever a peer wrote; room for comments left on deleted slides. */
+export const MAX_READ = 2000;
 export const MAX_REPLIES = 200;
 export const MAX_COMMENT_TEXT = 4000;
 /** Comment writes use their own origin, so the deck's undo history (which tracks only LOCAL_EDIT) never touches them. */
@@ -14,31 +17,30 @@ export interface CommentAuthor { id: string; name: string }
 const list = (doc: Y.Doc) => doc.getArray<unknown>("comments");
 const uid = () => crypto.randomUUID();
 
-const asObject = (v: unknown): Record<string, unknown> | null => {
-  const o = v instanceof Y.Map ? v.toJSON() : v;
-  return o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>) : null;
-};
+const plain = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Y.AbstractType) ? (v as Record<string, unknown>) : null);
 const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
 const short = (v: unknown, max = 100): string | null => (typeof v === "string" && v.length > 0 && v.length <= max ? v : null);
+const when = (v: unknown): string => (typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? v : "");
 
+/** A reply is a plain object inside the comment's `replies` Y.Array (that is all the writers make, so all that is shown). */
 function cleanReply(v: unknown): CommentReply | null {
-  const o = asObject(v); if (!o) return null;
-  const id = short(own(o, "id")), author = short(own(o, "author")), authorId = short(own(o, "authorId"));
-  const text = own(o, "text"), at = own(o, "at");
+  const o = plain(v); if (!o) return null;
+  const id = short(own(o, "id")), author = short(own(o, "author")), authorId = short(own(o, "authorId")), text = own(o, "text");
   if (!id || !author || !authorId || typeof text !== "string") return null;
-  return { id, author, authorId, text: text.slice(0, MAX_COMMENT_TEXT), at: typeof at === "string" && at.length <= 40 ? at : "" };
+  return { id, author, authorId, text: text.slice(0, MAX_COMMENT_TEXT), at: when(own(o, "at")) };
 }
 
-function cleanComment(v: unknown): DeckComment | null {
-  const o = asObject(v); if (!o) return null;
-  const base = cleanReply(o); const slideId = short(own(o, "slideId"));
-  if (!base || !slideId) return null;
-  const out: DeckComment = { ...base, slideId, resolved: own(o, "resolved") === true, replies: [] };
-  const el = short(own(o, "elementId")); if (el) out.elementId = el;
-  const reps = own(o, "replies");
-  if (Array.isArray(reps)) {
+/** A comment is a Y.Map, read key by key with `get`: only what the writers can also change is shown. */
+function cleanComment(m: unknown): DeckComment | null {
+  if (!(m instanceof Y.Map)) return null;
+  const id = short(m.get("id")), author = short(m.get("author")), authorId = short(m.get("authorId")), slideId = short(m.get("slideId")), text = m.get("text");
+  if (!id || !author || !authorId || !slideId || typeof text !== "string") return null;
+  const out: DeckComment = { id, author, authorId, text: text.slice(0, MAX_COMMENT_TEXT), at: when(m.get("at")), slideId, resolved: m.get("resolved") === true, replies: [] };
+  const el = short(m.get("elementId")); if (el) out.elementId = el;
+  const reps = m.get("replies");
+  if (reps instanceof Y.Array) {
     const seen = new Set<string>();
-    for (const r of reps) {
+    for (const r of reps.toArray()) {
       if (out.replies.length >= MAX_REPLIES) break;
       const c = cleanReply(r); if (c && !seen.has(c.id)) { seen.add(c.id); out.replies.push(c); }
     }
@@ -46,25 +48,26 @@ function cleanComment(v: unknown): DeckComment | null {
   return out;
 }
 
-/** Every comment in document order: allowlisted field by field, capped, first of a repeated id wins. */
+/** Every comment in document order, capped, the first of a repeated id winning (the writers pick the same one). */
 export function readComments(doc: Y.Doc): DeckComment[] {
   const out: DeckComment[] = []; const seen = new Set<string>();
-  for (const raw of list(doc).toArray()) {
-    if (out.length >= MAX_COMMENTS) break;
-    const c = cleanComment(raw); if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c); }
+  const all = list(doc);
+  for (let i = 0; i < all.length && out.length < MAX_READ; i++) {
+    const c = cleanComment(all.get(i)); if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c); }
   }
   return out;
 }
 
 const find = (doc: Y.Doc, id: string): Y.Map<unknown> | null => {
-  for (const e of list(doc).toArray()) if (e instanceof Y.Map && e.get("id") === id) return e;
+  const all = list(doc);
+  for (let i = 0; i < all.length; i++) { const e = all.get(i); if (e instanceof Y.Map && cleanComment(e)?.id === id) return e; }
   return null;
 };
 const clip = (t: string) => t.trim().slice(0, MAX_COMMENT_TEXT);
 
 export function addComment(doc: Y.Doc, who: CommentAuthor, target: { slideId: string; elementId?: string }, text: string): string | null {
   const body = clip(text);
-  if (!body || readComments(doc).length >= MAX_COMMENTS) return null;
+  if (!body || visibleComments(readComments(doc), slideIds(doc)).length >= MAX_COMMENTS) return null;
   const slide = readSlide(doc, target.slideId);
   if (!slide || (target.elementId !== undefined && !slide.elements.some((e) => e.id === target.elementId))) return null;
   const id = uid();
@@ -95,14 +98,15 @@ export function setResolved(doc: Y.Doc, commentId: string, resolved: boolean): v
 }
 
 export function deleteComment(doc: Y.Doc, commentId: string): void {
-  const i = list(doc).toArray().findIndex((e) => e instanceof Y.Map && e.get("id") === commentId);
+  const m = find(doc, commentId); if (!m) return;
+  const i = list(doc).toArray().indexOf(m);
   if (i >= 0) doc.transact(() => list(doc).delete(i, 1), COMMENT_ORIGIN);
 }
 
 export function deleteReply(doc: Y.Doc, commentId: string, replyId: string): void {
   const reps = find(doc, commentId)?.get("replies");
   if (!(reps instanceof Y.Array)) return;
-  const i = reps.toArray().findIndex((r) => (r as { id?: unknown })?.id === replyId);
+  const i = reps.toArray().findIndex((r) => cleanReply(r)?.id === replyId);
   if (i >= 0) doc.transact(() => reps.delete(i, 1), COMMENT_ORIGIN);
 }
 

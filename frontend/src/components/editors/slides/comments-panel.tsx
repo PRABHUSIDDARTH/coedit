@@ -20,8 +20,9 @@ export function CommentsPanel(p: CommentsPanelProps) {
   const [draft, setDraft] = useState("");
   const [replying, setReplying] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
-  const atCap = p.comments.length >= MAX_COMMENTS;
-  const shown = visibleComments(p.comments, p.slideIds).filter((c) => (showResolved || !c.resolved) && (scope === "all" || c.slideId === p.currentSlideId));
+  const visible = visibleComments(p.comments, p.slideIds);
+  const atCap = visible.length >= MAX_COMMENTS;
+  const shown = visible.filter((c) => (showResolved || !c.resolved) && (scope === "all" || c.slideId === p.currentSlideId));
 
   return (
     <section aria-label="Comments" className="space-y-3">

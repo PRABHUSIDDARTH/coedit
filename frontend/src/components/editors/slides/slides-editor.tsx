@@ -517,9 +517,10 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </DropdownMenu>
         <ArrangeMenu selected={selEls.length} disabled={readOnly} onAlign={onAlign} onDistribute={onDistribute} />
         <input ref={imageInput} type="file" hidden accept={IMAGE_TYPES.join(",")} aria-label="Choose an image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addImage(f); }} />
-        <Button type="button" variant={commentsOpen ? "secondary" : "ghost"} size="sm" aria-label="Comments" aria-pressed={commentsOpen} title="Comments" onClick={() => setCommentsOpen((v) => !v)} className="relative">
+        <Button type="button" variant={commentsOpen ? "secondary" : "ghost"} size="sm" aria-label="Comments" aria-describedby={openTotal > 0 ? "comments-badge-text" : undefined} aria-pressed={commentsOpen} title="Comments" onClick={() => setCommentsOpen((v) => !v)} className="relative">
           <MessageSquare className="size-4" />
-          {openTotal > 0 && <span aria-label={`${openTotal} open comments`} className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">{openTotal}</span>}
+          {openTotal > 0 && <span id="comments-badge-text" className="sr-only">{`${openTotal} open comments`}</span>}
+          {openTotal > 0 && <span aria-hidden="true" data-comment-badge={openTotal} className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">{openTotal}</span>}
         </Button>
         <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => { downloadBlob(b, withExtension(file.name, ".pptx")); const left = leftOutOfPptx(deck, visibleComments(readComments(doc), slideIds(doc)).length); if (left.length) toast.info(`Left out of the .pptx: ${left.join(", ")}`); }).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
@@ -541,10 +542,11 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
             {deck.map((s, i) => (
               <li key={s.id} className="shrink-0 md:shrink" draggable={!readOnly} onDragStart={() => setDragFrom(i)} onDragOver={(e) => { if (dragFrom !== null) e.preventDefault(); }}
                 onDrop={() => { if (dragFrom !== null) moveSlide(doc, dragFrom, i); setDragFrom(null); setIndex(i); }}>
-                <button type="button" onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} aria-current={i === index}
+                <button type="button" onClick={() => setIndex(i)} aria-label={`Slide ${i + 1}`} aria-describedby={(counts.get(s.id) ?? 0) > 0 ? `slide-comments-${s.id}` : undefined} aria-current={i === index}
                   className={cn("relative flex w-full items-start gap-1.5 rounded-md p-1 text-left", i === index ? "bg-raised ring-2 ring-ring/60" : "hover:bg-raised/60")}>
                   <span className="w-4 shrink-0 pt-1 text-right text-[11px] text-ink-3">{i + 1}</span>
-                  {(counts.get(s.id) ?? 0) > 0 && <span aria-label={`${counts.get(s.id)} open comments`} className="absolute right-1 top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground">{counts.get(s.id)}</span>}
+                  {(counts.get(s.id) ?? 0) > 0 && <span id={`slide-comments-${s.id}`} className="sr-only">{`${counts.get(s.id)} open comments`}</span>}
+                  {(counts.get(s.id) ?? 0) > 0 && <span aria-hidden="true" data-comment-badge={counts.get(s.id)} className="absolute right-1 top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 text-primary-foreground">{counts.get(s.id)}</span>}
                   <span className="pointer-events-none block overflow-hidden rounded border border-border"><SlideView slide={s} theme={theme} scale={0.11} imageUrl={imageUrl} /></span>
                 </button>
               </li>
