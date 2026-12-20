@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { sanitiseRich } from "./slide-rich";
 import { isShapeKind } from "./slide-shapes";
+import { cleanCrop, cleanTable } from "./slide-table";
 import { safeColour as colour, safeFont as font } from "./slide-themes";
 import {
   addElement, CASCADE_STEP, clampRect, DEFAULTS, editDeck, MAX_ELEMENTS, normaliseRotation, type ElementType, type ImportedElement, type SlideElement,
@@ -12,7 +13,7 @@ export interface ClipboardPayload { version: 1; elements: ImportedElement[] }
 
 const MAX_RAW = 5 * 1024 * 1024;
 const MAX_STRING = 20_000;
-const TYPES: ElementType[] = ["text", "rect", "ellipse", "line", "image", "shape"];
+const TYPES: ElementType[] = ["text", "rect", "ellipse", "line", "image", "shape", "table"];
 
 export function serializeElements(elements: SlideElement[]): { json: string; text: string } {
   const sorted = [...elements].sort((a, b) => a.z - b.z);
@@ -20,7 +21,7 @@ export function serializeElements(elements: SlideElement[]): { json: string; tex
     version: 1,
     elements: sorted.map((e) => { const { id: _id, z: _z, ...rest } = e; void _id; void _z; return rest; }),
   };
-  return { json: JSON.stringify(payload), text: sorted.filter((e) => e.type === "text").map((e) => e.text).join("\n") };
+  return { json: JSON.stringify(payload), text: sorted.filter((e) => e.type === "text" || e.type === "table").map((e) => (e.type === "table" ? (e.table?.rows.map((r) => r.join("\t")).join("\n") ?? "") : e.text)).join("\n") };
 }
 
 const fin = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -42,6 +43,8 @@ function cleanElement(raw: unknown): ImportedElement | null {
     role: o.role === "title" || o.role === "subtitle" || o.role === "body" ? o.role : "",
     shape: isShapeKind(o.shape) ? o.shape : "",
     strokeWidth: Math.min(40, Math.max(0, fin(o.strokeWidth, 0))),
+    crop: cleanCrop(o.crop),
+    ...(o.type === "table" ? { table: cleanTable(o.table) } : {}),
     ...(o.type === "text" && o.rich != null ? { rich: sanitiseRich(o.rich) } : {}),
   };
 }

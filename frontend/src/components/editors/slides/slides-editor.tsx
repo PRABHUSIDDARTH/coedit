@@ -2,7 +2,7 @@
 
 import { toast } from "sonner";
 import { exportPptx } from "@/lib/pptx";
-import { Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
+import { Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMe } from "@/api/auth";
 import { downloadUrl, useUpload, type FileEntry } from "@/api/workspaces";
@@ -17,7 +17,7 @@ import { seatForUser } from "@/lib/seats";
 import { alignRects, boundsOf, distributeRects, expandGroups, scaleRects, snapRect, type Guide, type Rect } from "@/lib/slide-arrange";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
-  addElement, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
+  addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
   setElementRects, ungroupElements, normaliseRotation, readTheme, setDeckTheme, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
@@ -30,6 +30,8 @@ import { Present } from "./present";
 import type { Editor as TipTapEditor } from "@tiptap/core";
 import { FormatBar } from "./format-bar";
 import { RichEditor } from "./rich-editor";
+import { TableEditor } from "./table-editor";
+import { cropEdge, resetCrop, type CropBox, type CropEdge } from "@/lib/slide-crop";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LAYOUTS } from "@/lib/slide-layouts";
 import { SHAPES } from "@/lib/slide-shapes";
@@ -87,8 +89,11 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
 
   const [rawIndex, setIndex] = useState(0);
   const index = Math.max(0, Math.min(rawIndex, deck.length - 1));
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editingId, setEditing] = useState<string | null>(null);
   const [richEd, setRichEd] = useState<TipTapEditor | null>(null);
+  const [cropFor, setCropFor] = useState<string | null>(null); // the image in crop mode
+  const [cropDrag, setCropDrag] = useState<{ id: string; edge: CropEdge; startX: number; startY: number; orig: CropBox; live: CropBox } | null>(null);
+  const [cell, setCell] = useState({ r: 0, c: 0 }); // the active table cell, for the inspector and Tab
   const [presenting, setPresenting] = useState(false);
   const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number; guides: Guide[] } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number; shift: boolean } | null>(null);
@@ -97,6 +102,8 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const [stageBox, setStageBox] = useState<HTMLDivElement | null>(null); // state, not a ref: the box only exists once the first slide does
   const [stageW, setStageW] = useState(800);
   const slide = deck[index];
+  // A peer deleted the box being edited: it is no longer being edited (or drags would stay blocked).
+  const editing = editingId !== null && slide?.elements.some((e) => e.id === editingId) ? editingId : null;
   const selection = useSelection(slide?.elements ?? NO_ELEMENTS, slide?.id);
   const selIds = selection.ids;
   const selEls = useMemo(() => (slide ? slide.elements.filter((e) => selIds.includes(e.id)) : NO_ELEMENTS), [slide, selIds]);
@@ -130,6 +137,12 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     if (readOnly || !slideId) return;
     if (ensureRich(doc, slideId, id)) setEditing(id);
   }, [doc, slideId, readOnly]);
+  const startTableEditing = (id: string) => { if (readOnly) return; setCell({ r: 0, c: 0 }); setEditing(id); };
+  const addNewTable = () => {
+    if (!slide || readOnly) return;
+    const id = addTable(doc, slide.id, 3, 3);
+    if (id) selection.set([id]);
+  };
   const patch = useCallback((p: ElementPatch) => { if (slide && selIds.length && !readOnly) updateElements(doc, slide.id, selIds, p); }, [doc, slide, selIds, readOnly]);
 
   const add = (type: ElementType, init: Partial<SlideElement> = {}) => {
@@ -173,7 +186,22 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     const box = stageRef.current?.getBoundingClientRect();
     return { x: (e.clientX - (box?.left ?? 0)) / scale, y: (e.clientY - (box?.top ?? 0)) / scale };
   };
+  const beginCrop = (e: React.PointerEvent, el: SlideElement, edge: CropEdge) => {
+    if (readOnly) return;
+    e.stopPropagation(); e.preventDefault();
+    capture(e.currentTarget as HTMLElement, e.pointerId);
+    const orig: CropBox = { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot, crop: el.crop };
+    setCropDrag({ id: el.id, edge, startX: e.clientX, startY: e.clientY, orig, live: orig });
+  };
   const moveGesture = (e: React.PointerEvent) => {
+    if (cropDrag) {
+      // Project the pointer movement onto the picture's own axes, so a rotated image crops along its edges.
+      const dx = (e.clientX - cropDrag.startX) / scale, dy = (e.clientY - cropDrag.startY) / scale;
+      const a = (cropDrag.orig.rot * Math.PI) / 180, lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
+      const d = cropDrag.edge === "l" ? lx : cropDrag.edge === "r" ? -lx : cropDrag.edge === "t" ? ly : -ly;
+      setCropDrag({ ...cropDrag, live: cropEdge(cropDrag.orig, cropDrag.edge, d) });
+      return;
+    }
     if (marquee) { const p = toSlide(e); setMarquee({ ...marquee, x1: p.x, y1: p.y }); return; }
     if (!gesture) return;
     const { g } = gesture; const dx = (e.clientX - g.startX) / scale, dy = (e.clientY - g.startY) / scale; const o = g.origs[0];
@@ -204,7 +232,16 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     const scaled = scaleRects(g.origs.map((x) => ({ x: x.x, y: x.y, w: x.w, h: x.h })), b, next);
     setGesture({ g, rects: Object.fromEntries(g.origs.map((x, i) => [x.id, { x: Math.round(scaled[i].x), y: Math.round(scaled[i].y), w: Math.round(scaled[i].w), h: Math.round(scaled[i].h) }])), rot: o.rot, guides });
   };
+  const writeCrop = (id: string, box: CropBox) => {
+    if (!slide) return;
+    // One undo step: the box edge and the crop move together.
+    editDeck(doc, () => {
+      setElementRects(doc, slide.id, { [id]: { x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.w), h: Math.round(box.h) } });
+      setCrop(doc, slide.id, [id], box.crop);
+    });
+  };
   const endGesture = () => {
+    if (cropDrag) { writeCrop(cropDrag.id, cropDrag.live); setCropDrag(null); return; }
     if (marquee && slide) {
       const r = { x: Math.min(marquee.x0, marquee.x1), y: Math.min(marquee.y0, marquee.y1), w: Math.abs(marquee.x1 - marquee.x0), h: Math.abs(marquee.y1 - marquee.y0) };
       const dragged = r.w * scale > 3 || r.h * scale > 3;
@@ -265,6 +302,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicate(); return; }
     if (selIds.length && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); deleteElements(doc, slide.id, selIds); selection.clear(); }
     else if (selected && sel && e.key === "Enter" && sel.type === "text") { e.preventDefault(); startEditing(sel.id); }
+    else if (selected && sel && e.key === "Enter" && sel.type === "table") { e.preventDefault(); startTableEditing(sel.id); }
     else if (selIds.length && e.key.startsWith("Arrow")) {
       e.preventDefault(); const s = e.shiftKey ? 10 : 1;
       moveElements(doc, slide.id, selIds, e.key === "ArrowRight" ? s : e.key === "ArrowLeft" ? -s : 0, e.key === "ArrowDown" ? s : e.key === "ArrowUp" ? -s : 0);
@@ -273,7 +311,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   };
 
   if (!slide) return <div className="p-6 text-sm text-ink-3" aria-busy="true">{synced ? "Preparing the deck…" : "Opening deck…"}</div>;
-  const shown = (e: SlideElement) => (gesture?.rects[e.id] ? { ...e, ...gesture.rects[e.id], rot: gesture.g.kind === "rotate" ? gesture.rot : e.rot } : e);
+  const shown = (e: SlideElement) => cropDrag?.id === e.id ? { ...e, ...cropDrag.live } : (gesture?.rects[e.id] ? { ...e, ...gesture.rects[e.id], rot: gesture.g.kind === "rotate" ? gesture.rot : e.rot } : e);
   const liveBounds = boundsOf(selEls.map(shown));
   const writeRects = (out: Rect[]) => setElementRects(doc, slide.id, Object.fromEntries(selEls.map((e, i) => [e.id, { x: Math.round(out[i].x), y: Math.round(out[i].y), w: Math.round(out[i].w), h: Math.round(out[i].h) }])));
   const onAlign = (mode: Parameters<typeof alignRects>[1], to: "selection" | "slide") => writeRects(alignRects(selEls.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })), mode, to));
@@ -288,9 +326,9 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
           {sel ? (
             <>
               <div className="font-medium capitalize">{selEls.length > 1 ? `${selEls.length} elements` : sel.type}</div>
-              {sel.type !== "line" && sel.type !== "image" && <Color label="Fill" theme={theme} value={sel.fill || "#ffffff"} disabled={readOnly} onChange={(v) => patch({ fill: v })} onClear={sel.type === "text" ? () => patch({ fill: "" }) : undefined} />}
-              {sel.type !== "image" && <Color label={sel.type === "line" ? "Line colour" : "Outline"} theme={theme} value={sel.stroke || "#0f172a"} disabled={readOnly} onChange={(v) => patch({ stroke: v })} onClear={sel.type === "line" ? undefined : () => patch({ stroke: "" })} />}
-              {sel.type !== "text" && sel.type !== "image" && (
+              {sel.type !== "line" && sel.type !== "image" && sel.type !== "table" && <Color label="Fill" theme={theme} value={sel.fill || "#ffffff"} disabled={readOnly} onChange={(v) => patch({ fill: v })} onClear={sel.type === "text" ? () => patch({ fill: "" }) : undefined} />}
+              {sel.type !== "image" && sel.type !== "table" && <Color label={sel.type === "line" ? "Line colour" : "Outline"} theme={theme} value={sel.stroke || "#0f172a"} disabled={readOnly} onChange={(v) => patch({ stroke: v })} onClear={sel.type === "line" ? undefined : () => patch({ stroke: "" })} />}
+              {sel.type !== "text" && sel.type !== "image" && sel.type !== "table" && (
                 <>
                   <label className="block text-xs text-ink-3">Outline width
                     <input type="number" aria-label="Outline width" min={0} max={40} placeholder="Default" value={sel.strokeWidth || ""} disabled={readOnly}
@@ -306,6 +344,30 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                   )}
                 </>
               )}
+              {sel.type === "image" && selEls.length === 1 && (
+                <div className="flex gap-1">
+                  <Button type="button" size="sm" variant={cropFor === sel.id ? "default" : "outline"} aria-label="Crop" aria-pressed={cropFor === sel.id} disabled={readOnly} onClick={() => setCropFor(cropFor === sel.id ? null : sel.id)}>Crop</Button>
+                  <Button type="button" size="sm" variant="outline" aria-label="Reset crop" disabled={readOnly || !(sel.crop.l || sel.crop.t || sel.crop.r || sel.crop.b)}
+                    onClick={() => writeCrop(sel.id, resetCrop({ x: sel.x, y: sel.y, w: sel.w, h: sel.h, rot: sel.rot, crop: sel.crop }))}>Reset crop</Button>
+                </div>
+              )}
+              {sel.type === "table" && sel.table && selEls.length === 1 && (() => {
+                const at = { r: Math.min(cell.r, sel.table.rows.length - 1), c: Math.min(cell.c, sel.table.colW.length - 1) };
+                const act = (label: string, fn: () => void) => <Button key={label} type="button" size="sm" variant="outline" aria-label={label} disabled={readOnly} onClick={fn}>{label}</Button>;
+                return (
+                  <>
+                    <div className="grid grid-cols-2 gap-1">
+                      {act("Insert row above", () => insertTableRow(doc, slide.id, sel.id, at.r))}
+                      {act("Insert row below", () => insertTableRow(doc, slide.id, sel.id, at.r + 1))}
+                      {act("Delete row", () => removeTableRow(doc, slide.id, sel.id, at.r))}
+                      {act("Insert column left", () => insertTableCol(doc, slide.id, sel.id, at.c))}
+                      {act("Insert column right", () => insertTableCol(doc, slide.id, sel.id, at.c + 1))}
+                      {act("Delete column", () => removeTableCol(doc, slide.id, sel.id, at.c))}
+                    </div>
+                    <Button type="button" size="sm" variant={sel.table.header ? "default" : "outline"} aria-label="Header row" aria-pressed={sel.table.header} disabled={readOnly} onClick={() => setTableHeader(doc, slide.id, sel.id, !sel.table!.header)}>Header row</Button>
+                  </>
+                );
+              })()}
               {sel.type === "text" && (
                 <>
                   <Color label="Text colour" theme={theme} value={sel.color} disabled={readOnly} onChange={(v) => patch({ color: v })} />
@@ -379,6 +441,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
           </DropdownMenuContent>
         </DropdownMenu>
         {<Button type="button" variant="ghost" size="sm" aria-label="Add image" title="Add image" disabled={readOnly || upload.isPending} onClick={() => imageInput.current?.click()}><ImageIcon className="size-4" /></Button>}
+        <Button type="button" variant="ghost" size="sm" aria-label="Add table" title="Add table" disabled={readOnly} onClick={addNewTable}><TableIcon className="size-4" /></Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" aria-label="Theme" title="Theme" disabled={readOnly}><Palette className="size-4" /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-48">
@@ -429,24 +492,50 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </nav>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={(ev) => { if (!ev.shiftKey) selection.clear(); setEditing(null); }}>
-            <div ref={stageRef} className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => { setGesture(null); setMarquee(null); }}
+          <div ref={setStageBox} className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-raised/50 p-4" onPointerDown={(ev) => {
+            if ((ev.target as Element).closest?.("[data-rich-editor], [data-table-editor]")) return; // a click inside the open editor is for the editor
+            if (!ev.shiftKey) selection.clear(); setEditing(null);
+          }}>
+            <div ref={stageRef} className="shadow-lg ring-1 ring-border" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }} data-testid="stage" onPointerMove={moveGesture} onPointerUp={endGesture} onPointerCancel={() => { setGesture(null); setMarquee(null); setCropDrag(null); }}
               onPointerDown={(ev) => { if (editing) return; capture(ev.currentTarget as HTMLElement, ev.pointerId); const p = toSlide(ev); setMarquee({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, shift: ev.shiftKey }); }}>
               <SlideView slide={{ ...slide, elements: [] }} theme={theme} scale={scale} imageUrl={imageUrl}>
                 {slide.elements.map((raw) => {
                   const e = shown(raw); const isSel = selIds.includes(e.id); const isEditing = e.id === editing;
                   return (
                     <div key={e.id}>
-                      {isEditing && richFragment(doc, slide.id, e.id) ? (
+                      {isEditing && e.type === "table" && e.table ? (
+                        <TableEditor table={e.table} theme={theme} w={e.w} h={e.h} color={e.color} fontSize={e.fontSize} editable={!readOnly}
+                          style={{ position: "absolute", left: e.x, top: e.y, background: resolveColor(slide.bg, theme) }}
+                          active={cell} onActive={setCell} onCell={(r, c, t) => setCellText(doc, slide.id, e.id, r, c, t)} onExit={() => setEditing(null)}
+                          onTab={(r, c, back) => {
+                            const cols = e.table!.colW.length, rows = e.table!.rows.length, i = r * cols + c + (back ? -1 : 1);
+                            if (i < 0) return;
+                            if (i >= rows * cols) { insertTableRow(doc, slide.id, e.id, rows); setCell({ r: rows, c: 0 }); return; }
+                            setCell({ r: Math.floor(i / cols), c: i % cols });
+                          }} />
+                      ) : isEditing && richFragment(doc, slide.id, e.id) ? (
                         <RichEditor fragment={richFragment(doc, slide.id, e.id)!} provider={session.provider} editable={!readOnly}
                           user={{ id: me.id, name: me.display_name, color: `var(--seat-${seatForUser(me.id)})` }}
                           onReady={setRichEd} onExit={() => setEditing(null)} onClose={() => mirrorRichText(doc, slide.id, e.id)}
                           style={{ position: "absolute", left: e.x, top: e.y, width: e.w, minHeight: Math.max(e.h, 40), boxSizing: "border-box", ...textStyle(e, theme), ...themeVars(theme), background: resolveColor(slide.bg, theme), outline: "2px solid #3b82f6", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} />
                       ) : (
-                        <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (e.type === "text") startEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
+                        <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (e.type === "text") startEditing(e.id); else if (e.type === "table") startTableEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
                           <ElementView e={e} theme={theme} imageUrl={imageUrl} prompts={!readOnly} />
                           {/* A wider hit area so thin lines can be picked up. */}
                           <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
+                        </div>
+                      )}
+                      {cropFor === e.id && selected === e.id && !readOnly && e.type === "image" && (
+                        <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, pointerEvents: "none", transform: e.rot ? `rotate(${e.rot}deg)` : undefined }}>
+                          {(["l", "t", "r", "b"] as CropEdge[]).map((edge) => {
+                            const horiz = edge === "l" || edge === "r", thick = 8 / scale, len = 36 / scale;
+                            return (
+                              <div key={edge} role="presentation" data-crop-edge={edge} title="Drag to crop" onPointerDown={(ev) => beginCrop(ev, raw, edge)}
+                                style={{ pointerEvents: "auto", position: "absolute", touchAction: "none", background: "#111", border: `${1 / scale}px solid #fff`, cursor: horiz ? "ew-resize" : "ns-resize",
+                                  width: horiz ? thick : len, height: horiz ? len : thick,
+                                  left: edge === "l" ? -thick / 2 : edge === "r" ? e.w - thick / 2 : e.w / 2 - len / 2, top: edge === "t" ? -thick / 2 : edge === "b" ? e.h - thick / 2 : e.h / 2 - len / 2 }} />
+                            );
+                          })}
                         </div>
                       )}
                       {isSel && !isEditing && (
@@ -455,7 +544,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                     </div>
                   );
                 })}
-                {liveBounds && !editing && !readOnly && (
+                {liveBounds && !editing && !readOnly && !(cropFor && cropFor === selected) && (
                   <div data-handles style={{ position: "absolute", left: 0, top: 0, width: SLIDE_W, height: SLIDE_H, pointerEvents: "none", ...(selected && selEls[0].rot ? { transform: `rotate(${shown(selEls[0]).rot}deg)`, transformOrigin: `${liveBounds.x + liveBounds.w / 2}px ${liveBounds.y + liveBounds.h / 2}px` } : {}) }}>
                     {selEls.length > 1 && <div style={{ position: "absolute", left: liveBounds.x, top: liveBounds.y, width: liveBounds.w, height: liveBounds.h, outline: `${1 / scale}px dashed #3b82f6`, pointerEvents: "none" }} />}
                     {selected && (

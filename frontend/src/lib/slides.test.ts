@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { expandGroups } from "./slide-arrange";
 import { plainOf, readRich, richFromText, writeRich, type RichDoc } from "./slide-rich";
-import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, richFragment, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
+import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, richFragment, addTable, setCellText, insertTableRow, removeTableRow, insertTableCol, removeTableCol, setTableHeader, setColWidths, setCrop, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -340,5 +340,137 @@ describe("rich text in a box", () => {
     const els = readSlide(d, sid)!.elements;
     expect(els[0].text).toBe("a\nb");
     expect(els[1].rich).toBeNull();
+  });
+});
+
+describe("tables", () => {
+  const first = (d: Y.Doc) => slideIds(d)[0];
+  const mk = (rows = 2, cols = 3) => { const d = new Y.Doc(); ensureDeck(d); const sid = first(d); const id = addTable(d, sid, rows, cols)!; return { d, sid, id, t: () => readSlide(d, sid)!.elements.find((e) => e.id === id)!.table! }; };
+  const clone = (a: Y.Doc) => { const b = new Y.Doc(); Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); return b; };
+
+  it("adds a blank table with a header and edits a cell", () => {
+    const { d, sid, id, t } = mk();
+    expect(t().rows).toEqual([["", "", ""], ["", "", ""]]);
+    expect(t().header).toBe(true);
+    setCellText(d, sid, id, 1, 2, "hi");
+    expect(t().rows[1][2]).toBe("hi");
+    expect(readSlide(d, sid)!.elements[0].type).toBe("table");
+  });
+  it("a second table does not land exactly on top of the first", () => {
+    const { d, sid } = mk();
+    const second = addTable(d, sid, 3, 3)!;
+    const [a, b] = readSlide(d, sid)!.elements;
+    expect([a.x, a.y]).not.toEqual([b.x, b.y]);
+    expect(b.id === second || a.id === second).toBe(true);
+  });
+  it("inserts and removes rows and columns anywhere, but never the last one", () => {
+    const { d, sid, id, t } = mk(2, 2);
+    setCellText(d, sid, id, 0, 0, "a"); setCellText(d, sid, id, 1, 1, "d");
+    insertTableRow(d, sid, id, 1); expect(t().rows.map((r) => r[0])).toEqual(["a", "", ""].slice(0, 1).concat(["", ""]));
+    expect(t().rows).toHaveLength(3);
+    insertTableCol(d, sid, id, 0); expect(t().rows[0]).toEqual(["", "a", ""]);
+    expect(t().colW).toHaveLength(3);
+    removeTableCol(d, sid, id, 0); removeTableRow(d, sid, id, 1);
+    expect(t().rows).toEqual([["a", ""], ["", "d"]]);
+    removeTableRow(d, sid, id, 0); removeTableRow(d, sid, id, 0);
+    expect(t().rows).toHaveLength(1);
+    removeTableCol(d, sid, id, 0); removeTableCol(d, sid, id, 0);
+    expect(t().rows[0]).toHaveLength(1);
+    insertTableRow(d, sid, id, 99); expect(t().rows).toHaveLength(2);
+  });
+  it("keeps the header flag and column widths", () => {
+    const { d, sid, id, t } = mk(1, 2);
+    setTableHeader(d, sid, id, false); expect(t().header).toBe(false);
+    setColWidths(d, sid, id, [1, 3]); expect(t().colW).toEqual([0.25, 0.75]);
+  });
+  it("undoes one row insert as one step", async () => {
+    const { d, sid, id, t } = mk(2, 2);
+    const h = createDeckHistory(d);
+    await new Promise((r) => setTimeout(r, 450));
+    insertTableRow(d, sid, id, 1);
+    expect(t().rows).toHaveLength(3);
+    h.undo();
+    expect(t().rows).toHaveLength(2);
+  });
+  it("converges when two clients add a column at once, keeping every row the same width", () => {
+    const a = mk(2, 2); const b = clone(a.d);
+    setCellText(a.d, a.sid, a.id, 0, 0, "keep");
+    sync(a.d, b);
+    insertTableCol(a.d, a.sid, a.id, 1); insertTableCol(b, a.sid, a.id, 1);
+    sync(a.d, b); sync(a.d, b);
+    const read = (d: Y.Doc) => readSlide(d, a.sid)!.elements[0].table!;
+    expect(read(a.d)).toEqual(read(b));
+    expect(read(a.d).rows.every((r) => r.length === 4)).toBe(true);
+    expect(read(a.d).rows[0][0]).toBe("keep");
+  });
+  it("converges when two clients add a row, and when both delete the same row", () => {
+    const a = mk(2, 2); const b = clone(a.d);
+    insertTableRow(a.d, a.sid, a.id, 1); insertTableRow(b, a.sid, a.id, 1);
+    sync(a.d, b); sync(a.d, b);
+    expect(readSlide(a.d, a.sid)!.elements[0].table!.rows).toHaveLength(4);
+    const c = clone(a.d);
+    removeTableRow(a.d, a.sid, a.id, 0); removeTableRow(c, a.sid, a.id, 0);
+    sync(a.d, c); sync(a.d, c);
+    expect(readSlide(a.d, a.sid)!.elements[0].table!.rows).toHaveLength(3);
+    expect(readSlide(c, a.sid)!.elements[0].table!.rows).toHaveLength(3);
+  });
+  it("pads a row that was added while a column was inserted", () => {
+    const a = mk(2, 2); const b = clone(a.d);
+    insertTableCol(a.d, a.sid, a.id, 0); insertTableRow(b, a.sid, a.id, 2);
+    sync(a.d, b); sync(a.d, b);
+    const t = readSlide(a.d, a.sid)!.elements[0].table!;
+    expect(t.rows).toHaveLength(3);
+    expect(t.rows.every((r) => r.length === t.colW.length)).toBe(true);
+    expect(t.colW).toHaveLength(3);
+  });
+  it("repairs a row left short by a concurrent column insert, so its padded cell can be typed in", () => {
+    const a = mk(2, 2); const b = clone(a.d);
+    insertTableRow(a.d, a.sid, a.id, 2); insertTableCol(b, a.sid, a.id, 2);
+    sync(a.d, b); sync(a.d, b);
+    setCellText(a.d, a.sid, a.id, 2, 2, "kept");
+    expect(readSlide(a.d, a.sid)!.elements[0].table!.rows[2][2]).toBe("kept");
+    sync(a.d, b);
+    expect(readSlide(b, a.sid)!.elements[0].table!.rows[2][2]).toBe("kept");
+  });
+  it("trims a cell that a concurrent column delete left behind, so text does not sit under the wrong column", () => {
+    const a = mk(2, 2); const b = clone(a.d);
+    removeTableCol(b, a.sid, a.id, 0); insertTableRow(a.d, a.sid, a.id, 2);
+    sync(a.d, b); sync(a.d, b);
+    setCellText(a.d, a.sid, a.id, 2, 0, "x");
+    const t = readSlide(a.d, a.sid)!.elements[0].table!;
+    expect(t.rows.every((r) => r.length === 1)).toBe(true);
+    const raw = (((a.d.getMap("slides").get(a.sid) as Y.Map<unknown>).get("elements") as Y.Map<Y.Map<unknown>>).get(a.id)!.get("rows") as Y.Array<Y.Array<Y.Text>>);
+    expect(raw.toArray().every((r) => r.length === 1)).toBe(true);
+  });
+  it("huge column widths fall back to even widths", () => {
+    const { d, sid, id } = mk(1, 2);
+    setColWidths(d, sid, id, [1e308, 1e308]);
+    expect(readSlide(d, sid)!.elements[0].table!.colW).toEqual([0.5, 0.5]);
+  });
+  it("duplicating the slide copies the table with its own types", () => {
+    const { d, sid, id } = mk(2, 2);
+    setCellText(d, sid, id, 0, 1, "x");
+    const copy = duplicateSlide(d, sid)!;
+    const cp = readSlide(d, copy)!.elements[0];
+    expect(cp.table!.rows[0][1]).toBe("x");
+    setCellText(d, copy, cp.id, 0, 1, "changed");
+    expect(readSlide(d, sid)!.elements[0].table!.rows[0][1]).toBe("x");
+  });
+  it("loadDeck builds a table from content", () => {
+    const d = new Y.Doc();
+    loadDeck(d, { slides: [{ bg: "#ffffff", notes: "", elements: [{ type: "table", table: { rows: [["a", "b"]], colW: [0.5, 0.5], header: false } }] }] });
+    expect(readDeck(d)[0].elements[0].table).toEqual({ rows: [["a", "b"]], colW: [0.5, 0.5], header: false });
+  });
+});
+
+describe("image crop", () => {
+  it("reads no crop by default, round-trips and clamps one, and ignores non-images", () => {
+    const d = new Y.Doc(); ensureDeck(d); const sid = slideIds(d)[0];
+    const img = addElement(d, sid, "image", { blobId: "b" })!; const txt = addElement(d, sid, "text")!;
+    const read = (id: string) => readSlide(d, sid)!.elements.find((e) => e.id === id)!;
+    expect(read(img).crop).toEqual({ l: 0, t: 0, r: 0, b: 0 });
+    setCrop(d, sid, [img, txt], { l: 0.2, t: 0, r: 0.1, b: 9 });
+    expect(read(img).crop).toEqual({ l: 0.2, t: 0, r: 0.1, b: 0.95 });
+    expect(read(txt).crop).toEqual({ l: 0, t: 0, r: 0, b: 0 });
   });
 });

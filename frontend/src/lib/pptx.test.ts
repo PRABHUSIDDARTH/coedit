@@ -9,7 +9,7 @@ import { flattenRich, plainOf, sanitiseRich, type RichDoc, type RichNode } from 
 import { DEFAULTS, type SlideSnapshot } from "./slides";
 
 const el = (o: Partial<SlideSnapshot["elements"][number]> & { id: string; type: SlideSnapshot["elements"][number]["type"] }) =>
-  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, ...o });
+  ({ x: 160, y: 120, w: 400, h: 120, z: 0, fill: "", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left" as const, text: "", blobId: "", rot: 0, opacity: 1, role: "" as const, font: "", groupId: "", shape: "" as const, arrowStart: false, arrowEnd: false, dash: false, strokeWidth: 0, crop: { l: 0, t: 0, r: 0, b: 0 }, ...o });
 
 const deck: SlideSnapshot[] = [
   { id: "a", bg: "#ffeedd", notes: "Say hello", layout: "blank", elements: [el({ id: "1", type: "text", text: "Title\nSecond line", fontSize: 40, bold: true, align: "center", color: "#ff0000", x: 100, y: 50, w: 800, h: 100 }), el({ id: "2", type: "rect", fill: "#00ff00", x: 640, y: 360, w: 320, h: 180 })] },
@@ -260,5 +260,69 @@ describe("rich text import", () => {
     const t = imported(r);
     expect(t.text).toBe("Hello\nWorld");
     expect(plainOf(t.rich!)).toBe("Hello\nWorld");
+  });
+});
+
+describe("tables and crop in .pptx", () => {
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const tableEl = (table: { rows: string[][]; colW: number[]; header: boolean }, o: Partial<SlideSnapshot["elements"][number]> = {}) =>
+    el({ id: "t", type: "table", table, x: 100, y: 100, w: 800, h: 240, fontSize: 24, ...o });
+  const one = (e: SlideSnapshot["elements"][number][]) => [{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: e }];
+  const slideXml = async (blob: Blob) => (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
+  const T = { rows: [["Name", "Qty"], ["Apples", "3"], ["Pears", "5"]], colW: [0.75, 0.25], header: true };
+  const roundTrip = async (e: SlideSnapshot["elements"][number], edit?: (xml: string) => string) => {
+    const zip = await JSZip.loadAsync(await exportPptx(one([e]), "Deck"));
+    if (edit) zip.file("ppt/slides/slide1.xml", edit(await zip.file("ppt/slides/slide1.xml")!.async("string")));
+    return parsePptx(new File([await zip.generateAsync({ type: "blob" })], "d.pptx"));
+  };
+  const tableOf = (r: Awaited<ReturnType<typeof parsePptx>>) => r.content.slides[0].elements.find((x) => x.type === "table");
+
+  it("exports a table as a:tbl with a row per row, a cell per cell and the header flag", async () => {
+    const xml = await slideXml(await exportPptx(one([tableEl(T)]), "Deck"));
+    expect(xml).toContain("<a:tbl>");
+    expect((xml.match(/<a:tr /g) ?? []).length).toBe(3);
+    expect((xml.match(/<a:tc>/g) ?? []).length).toBe(6);
+    for (const t of ["Name", "Apples", "Pears"]) expect(xml).toContain(t);
+    expect(xml).toMatch(/<a:tblPr[^>]*firstRow="1"/);
+    expect(await slideXml(await exportPptx(one([tableEl({ ...T, header: false })]), "Deck"))).not.toMatch(/<a:tblPr[^>]*firstRow="1"/);
+  });
+  it("round-trips rows, header flag, widths and position", async () => {
+    const got = tableOf(await roundTrip(tableEl(T)))!;
+    expect(got.table!.rows).toEqual(T.rows);
+    expect(got.table!.header).toBe(true);
+    expect(got.table!.colW[0]).toBeCloseTo(0.75, 1);
+    expect(got.w!).toBeGreaterThan(790); expect(got.w!).toBeLessThan(810);
+    expect(got.h!).toBeGreaterThan(230); expect(got.h!).toBeLessThan(250);
+  });
+  it("round-trips markup, ampersands, newlines and empty cells as plain text", async () => {
+    const rows = [["<b>x</b> & y", "line1\nline2"], ["", "ok"]];
+    expect(tableOf(await roundTrip(tableEl({ rows, colW: [0.5, 0.5], header: false })))!.table!.rows).toEqual(rows);
+  });
+  it("writes a crop as a source rectangle so PowerPoint shows the same part", async () => {
+    const e = el({ id: "i", type: "image", blobId: "b", x: 100, y: 100, w: 200, h: 100, crop: { l: 0.25, r: 0.25, t: 0.1, b: 0 } });
+    const xml = await slideXml(await exportPptx(one([e]), "Deck", async () => PNG));
+    const m = xml.match(/<a:srcRect l="(-?\d+)" r="(-?\d+)" t="(-?\d+)" b="(-?\d+)"\/>/)!;
+    expect(m.slice(1).map(Number)).toEqual([25000, 25000, 10000, 0]);
+    const ext = xml.match(/<a:ext cx="(\d+)" cy="(\d+)"\/>/g)!.map((x) => x.match(/\d+/g)!.map(Number)).find(([cx]) => cx > 0)!;
+    expect(Math.abs(ext[0] - 1905000)).toBeLessThan(200); expect(Math.abs(ext[1] - 952500)).toBeLessThan(200); // the box is the visible part: 200 x 100 px
+  });
+  it("leaves an uncropped image without a source rectangle", async () => {
+    const xml = await slideXml(await exportPptx(one([el({ id: "i", type: "image", blobId: "b", w: 200, h: 100 })]), "Deck", async () => PNG));
+    expect(xml).not.toMatch(/<a:srcRect l="[^0]/);
+  });
+  it("reports merged cells and keeps them as separate cells", async () => {
+    const r = await roundTrip(tableEl(T), (xml) => xml.replace("<a:tc>", '<a:tc gridSpan="2">'));
+    expect(r.dropped.join("|")).toContain("a table with merged cells (cells kept separate)");
+    expect(tableOf(r)!.table!.rows).toHaveLength(3);
+  });
+  it("cuts a table of 500 rows to the limit and says so", async () => {
+    const r = await roundTrip(tableEl(T), (xml) => xml.replace(/(<a:tr [\s\S]*?<\/a:tr>)/, (row) => row.repeat(500)));
+    expect(tableOf(r)!.table!.rows).toHaveLength(20);
+    expect(r.dropped.join("|")).toContain("a table cut to 20 rows × 12 columns");
+  });
+  it("still drops a chart or diagram graphic frame and lists it", async () => {
+    const r = await roundTrip(tableEl(T), (xml) => xml.replace("<a:tbl>", "<a:other>").replace("</a:tbl>", "</a:other>"));
+    expect(tableOf(r)).toBeUndefined();
+    expect(r.dropped.join("|")).toContain("a chart or diagram");
   });
 });
