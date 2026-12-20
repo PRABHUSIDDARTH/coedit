@@ -20,7 +20,10 @@ export function MembersPanel({ workspaceId, myRole }: { workspaceId: string; myR
   const change = useMemberChange(workspaceId);
   const [role, setRole] = useState<Role>("editor");
   const isOwner = myRole === "owner";
-  const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't update members");
+  // Shown under the form, not as a toast: in the Share dialog a toast sits behind the overlay, easy to miss.
+  const [addError, setAddError] = useState<string | null>(null);
+  const message = (e: unknown) => (e instanceof ApiError ? e.message : "Couldn't update members");
+  const fail = (e: unknown) => toast.error(message(e));
 
   return (
     <div className="space-y-4">
@@ -28,11 +31,13 @@ export function MembersPanel({ workspaceId, myRole }: { workspaceId: string; myR
         <form className="flex flex-wrap gap-2" onSubmit={(e) => {
           e.preventDefault();
           const form = e.currentTarget; const email = String(new FormData(form).get("email") ?? "").trim();
-          change.mutate({ op: "add", email, role }, { onSuccess: () => { toast.success(`Added ${email}`); form.reset(); }, onError: fail });
+          setAddError(null);
+          change.mutate({ op: "add", email, role }, { onSuccess: () => { toast.success(`Added ${email}`); form.reset(); }, onError: (err) => setAddError(message(err)) });
         }}>
-          <Input name="email" type="email" required placeholder="Email of a registered user" aria-label="Email address" className="min-w-0 flex-1" />
+          <Input name="email" type="email" required placeholder="Email of a registered user" aria-label="Email address" aria-invalid={addError ? true : undefined} aria-describedby={addError ? "add-member-error" : undefined} onChange={() => setAddError(null)} className="min-w-0 flex-1" />
           <select aria-label="Role for the new member" value={role} onChange={(e) => setRole(e.target.value as Role)} className="h-8 rounded-lg border border-input bg-background px-2 text-sm">{ROLES.map((r) => <option key={r} value={r}>{cap(r)}</option>)}</select>
           <Button type="submit" disabled={change.isPending}>Add member</Button>
+          {addError && <p id="add-member-error" role="alert" className="w-full text-xs text-danger">{addError}</p>}
         </form>
       )}
       {!isOwner && <p className="text-xs text-ink-3">Only owners can add or remove members.</p>}

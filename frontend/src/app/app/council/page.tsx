@@ -109,6 +109,7 @@ export default function CouncilPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1.5 text-sm font-medium text-ink">Writes the final
               <select value={synthChoice ?? ""} onChange={(e) => setSynth(e.target.value)} disabled={busy || usable.length === 0} className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm font-normal">
+                {writers.length === 0 && <option value="">Add a key or seat first</option>}
                 {writers.map((p) => <option key={p} value={p}>{PROVIDER_LABEL[p as keyof typeof PROVIDER_LABEL] ?? p}{modes.get(p as (typeof PROVIDERS)[number]) === "demo" ? " (demo)" : ""}</option>)}
               </select>
             </label>
