@@ -3,6 +3,9 @@ import { DEFAULTS, normaliseRotation, SLIDE_H, SLIDE_W, type DeckContent, type I
 
 const PX_PER_INCH = SLIDE_W / (13.333); // 96
 const inch = (px: number) => px / PX_PER_INCH;
+/** Our shape ids and PowerPoint's preset geometry names. */
+const PRESET: Record<string, string> = { roundRect: "roundRect", triangle: "triangle", diamond: "diamond", rightArrow: "rightArrow", chevron: "chevron", star: "star5", speech: "wedgeRoundRectCallout" };
+const SHAPE_OF_PRESET = Object.fromEntries(Object.entries(PRESET).map(([k, v]) => [v, k])) as Record<string, string>;
 const hex = (c: string) => c.replace("#", "").toUpperCase();
 
 /** Build a .pptx from a deck snapshot. `imageData` returns a data URL for a stored image, or null to leave it out. */
@@ -34,9 +37,13 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
         const data = e.blobId && imageData ? await imageData(e.blobId) : null;
         if (data) slide.addImage({ data, ...pos, ...look, transparency, sizing: { type: "contain", w: pos.w, h: pos.h } });
       } else if (e.type === "line") {
-        slide.addShape("line", { ...pos, ...look, h: 0, line: { color: col(e.stroke || "#0f172a"), width: 3, transparency } });
-      } else if (e.type === "rect" || e.type === "ellipse") {
-        slide.addShape(e.type === "rect" ? "rect" : "ellipse", { ...pos, ...look, fill: e.fill ? { color: col(e.fill), transparency } : { type: "none" }, line: e.stroke ? { color: col(e.stroke), width: 2, transparency } : { type: "none" } });
+        slide.addShape("line", {
+          ...pos, ...look, h: 0,
+          line: { color: col(e.stroke || "#0f172a"), width: (e.strokeWidth || 4) * 0.75, transparency, ...(e.dash ? { dashType: "dash" as const } : {}), ...(e.arrowStart ? { beginArrowType: "triangle" as const } : {}), ...(e.arrowEnd ? { endArrowType: "triangle" as const } : {}) },
+        });
+      } else if (e.type === "rect" || e.type === "ellipse" || (e.type === "shape" && PRESET[e.shape])) {
+        const name = e.type === "shape" ? PRESET[e.shape] : e.type === "rect" ? "rect" : "ellipse";
+        slide.addShape(name as never, { ...pos, ...look, fill: e.fill ? { color: col(e.fill), transparency } : { type: "none" }, line: e.stroke ? { color: col(e.stroke), width: e.strokeWidth ? e.strokeWidth * 0.75 : 2, transparency } : { type: "none" } });
       }
     }
   }
@@ -125,7 +132,11 @@ export async function parsePptx(file: File): Promise<PptxResult> {
         else if (text) { box = { x: 80, y: 60 + stack * 120, w: SLIDE_W - 160, h: 100 }; stack++; } // a placeholder that inherits its place from the layout
         else continue;
         const placed = { ...box, rot: normaliseRotation(Number(xfrm?.getAttribute("rot") ?? 0) / 60000) }; // OOXML: 60000ths of a degree
-        const lnColor = solid(first(spPr, A, "ln"));
+        const ln = first(spPr, A, "ln");
+        const lnColor = solid(ln);
+        const lnPx = Number(ln?.getAttribute("w")) ? Math.round((Number(ln!.getAttribute("w")) / 12700) * (4 / 3)) : 0;
+        const dash = (first(ln, A, "prstDash")?.getAttribute("val") ?? "solid") !== "solid";
+        const hasEnd = (n: string) => { const t = first(ln, A, n)?.getAttribute("type"); return !!t && t !== "none"; };
         const fill = solid(spPr);
         if (text) {
           const firstPara = paras.find((p) => kids(p, A, "r").length) ?? paras[0];
@@ -140,11 +151,12 @@ export async function parsePptx(file: File): Promise<PptxResult> {
           };
           elements.push(el);
         } else if (name === "cxnSp" || geom === "line" || geom === "straightConnector1") {
-          elements.push({ type: "line", ...placed, h: 0, stroke: lnColor || "#0f172a", fill: "" });
-        } else if (geom === "ellipse") elements.push({ type: "ellipse", ...placed, fill: fill || "", stroke: lnColor });
+          elements.push({ type: "line", ...placed, h: 0, stroke: lnColor || "#0f172a", fill: "", strokeWidth: lnPx, dash, arrowStart: hasEnd("headEnd"), arrowEnd: hasEnd("tailEnd") });
+        } else if (geom === "ellipse") elements.push({ type: "ellipse", ...placed, fill: fill || "", stroke: lnColor, strokeWidth: lnPx });
+        else if (SHAPE_OF_PRESET[geom]) elements.push({ type: "shape", shape: SHAPE_OF_PRESET[geom] as never, ...placed, fill: fill || "", stroke: lnColor, strokeWidth: lnPx });
         else {
           if (geom !== "rect") drop(`a ${geom} shape (drawn as a rectangle)`);
-          elements.push({ type: "rect", ...placed, fill: fill || "", stroke: lnColor });
+          elements.push({ type: "rect", ...placed, fill: fill || "", stroke: lnColor, strokeWidth: lnPx });
         }
       } else if (name === "pic") drop("a picture");
       else if (name === "graphicFrame") drop("a table, chart or diagram");

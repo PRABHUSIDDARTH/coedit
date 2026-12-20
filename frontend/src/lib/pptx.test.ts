@@ -76,4 +76,54 @@ describe("pptx round trip", () => {
     ] }];
     await expect(exportPptx(odd, "Deck")).resolves.toBeInstanceOf(Blob);
   });
+
+  describe("phase 2: shapes, arrows, dashes and widths", () => {
+    const one = (elements: SlideSnapshot["elements"]): SlideSnapshot[] => [{ id: "s", bg: "#ffffff", notes: "", layout: "blank", elements }];
+    const roundTrip = async (elements: SlideSnapshot["elements"]) => parsePptx(new File([await exportPptx(one(elements), "Deck")], "d.pptx"));
+    const near = (a: number | undefined, b: number, tol = 1) => expect(Math.abs((a ?? NaN) - b)).toBeLessThanOrEqual(tol);
+
+    it.each(["roundRect", "triangle", "diamond", "rightArrow", "chevron", "star", "speech"] as const)("round-trips the %s shape", async (kind) => {
+      const { content, dropped } = await roundTrip([el({ id: "s", type: "shape", shape: kind, fill: "#336699", x: 200, y: 150, w: 300, h: 200 })]);
+      expect(dropped).toEqual([]);
+      const e = content.slides[0].elements[0];
+      expect(e).toMatchObject({ type: "shape", shape: kind, fill: "#336699" });
+      near(e.x, 200); near(e.w, 300);
+    });
+
+    it("round-trips a dashed double-arrow line of width 10", async () => {
+      const { content } = await roundTrip([el({ id: "l", type: "line", h: 0, w: 300, stroke: "#111111", dash: true, arrowStart: true, arrowEnd: true, strokeWidth: 10 })]);
+      const e = content.slides[0].elements[0];
+      expect(e).toMatchObject({ type: "line", dash: true, arrowStart: true, arrowEnd: true });
+      near(e.strokeWidth, 10);
+    });
+
+    it("round-trips a shape outline width", async () => {
+      const { content } = await roundTrip([el({ id: "r", type: "rect", fill: "#00ff00", stroke: "#000000", strokeWidth: 12 })]);
+      near(content.slides[0].elements[0].strokeWidth, 12);
+    });
+
+    it("exports grouped elements flat, and imports them ungrouped", async () => {
+      const { content } = await roundTrip([el({ id: "a", type: "rect", fill: "#00ff00", groupId: "g" }), el({ id: "b", type: "ellipse", fill: "#0000ff", groupId: "g" })]);
+      expect(content.slides[0].elements).toHaveLength(2);
+      expect(content.slides[0].elements.every((e) => !e.groupId)).toBe(true);
+    });
+
+    it("still reports a preset it cannot map and draws it as a rectangle", async () => {
+      const blob = await exportPptx(one([el({ id: "p", type: "rect", fill: "#00ff00" })]), "Deck");
+      const zip = await JSZip.loadAsync(blob);
+      const xml = (await zip.file("ppt/slides/slide1.xml")!.async("string")).replace('prst="rect"', 'prst="pentagon"');
+      zip.file("ppt/slides/slide1.xml", xml);
+      const { content, dropped } = await parsePptx(new File([await zip.generateAsync({ type: "blob" })], "d.pptx"));
+      expect(content.slides[0].elements[0].type).toBe("rect");
+      expect(dropped.join()).toContain("pentagon");
+    });
+
+    it("writes a v1 line as before: 3 pt, no arrowheads", async () => {
+      const blob = await exportPptx(one([el({ id: "l", type: "line", h: 0, stroke: "#111111" })]), "Deck");
+      const xml = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
+      expect(xml).toContain('w="38100"');
+      expect(xml).not.toContain('type="triangle"');
+      expect(xml).not.toContain('prstDash val="dash"');
+    });
+  });
 });
