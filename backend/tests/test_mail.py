@@ -1,5 +1,6 @@
 import logging
 import smtplib
+from typing import ClassVar
 
 import pytest
 from pydantic import SecretStr, ValidationError
@@ -22,7 +23,7 @@ def _settings(**kw) -> Settings:
 
 
 class FakeSMTP:
-    calls: list[tuple] = []
+    calls: ClassVar[list[tuple]] = []
     fail_with: Exception | None = None
 
     def __init__(self, host, port, timeout=None):
