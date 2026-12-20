@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { readDeck, TEXT_PLACEHOLDER } from "@/lib/slides";
+import { readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { getTheme } from "@/lib/slide-themes";
 
 const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc }));
 vi.mock("@/lib/collab/session", () => ({
@@ -81,4 +82,54 @@ describe("slides editor", () => {
     expect(deck[1].elements.map((e) => e.role)).toEqual(["title", "body"]);
     expect(document.querySelector('button[aria-label="Slide 2"]')?.getAttribute("aria-current")).toBe("true");
   });
+
+  it("switching theme restyles theme colours and keeps hand-picked ones", async () => {
+    await click(button("Add rectangle"));
+    await click(button("Add rectangle"));
+    const [themed, picked] = elements();
+    updateElements(box.doc, readDeck(box.doc)[0].id, [picked.id], { fill: "#ff0000" });
+    await act(async () => { button("Theme").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const midnight = [...document.querySelectorAll('[role^="menuitem"]')].find((m) => m.textContent?.includes("Midnight"))!;
+    await click(midnight);
+    expect(readTheme(box.doc)).toBe("midnight");
+    expect(elements().find((e) => e.id === themed.id)!.fill).toBe("theme:accent1");
+    const stage = document.querySelector('[data-testid="stage"]')!.innerHTML;
+    expect(stage).toContain(rgb(getTheme("midnight").colors.accent1));
+    expect(stage).toContain(rgb("#ff0000"));
+  });
+
+  it("the theme palette sets a theme colour", async () => {
+    await click(button("Add rectangle"));
+    await click(button("Fill theme colour accent3"));
+    expect(elements()[0].fill).toBe("theme:accent3");
+  });
+
+  it("rotation and opacity fields write normalised values", async () => {
+    await click(button("Add rectangle"));
+    await type(document.querySelector<HTMLInputElement>('input[aria-label="Rotation"]')!, "-30");
+    expect(elements()[0].rot).toBe(330);
+    await type(document.querySelector<HTMLInputElement>('input[aria-label="Opacity"]')!, "40");
+    expect(elements()[0].opacity).toBe(0.4);
+  });
+
+  it("the font picker sets a theme font reference", async () => {
+    await click(button("Add text box"));
+    await act(async () => { editor()!.blur(); });
+    // select it again without editing: the new box stays selected after blur
+    const font = document.querySelector<HTMLSelectElement>('select[aria-label="Font"]')!;
+    await act(async () => { font.value = "theme:title"; font.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(elements()[0].font).toBe("theme:title");
+  });
 });
+
+function rgb(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+async function type(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
