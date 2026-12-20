@@ -23,7 +23,7 @@ from app.council.prices import Price, UnknownModelPrice, price_for
 from app.council.seats import SeatConfig
 from app.council.survey import job, outputs, personas, seat_runner
 from app.council.survey.runner import MAX_CONCURRENCY
-from app.deps import CurrentUser, DbSession, require_role
+from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import (
     CouncilRun,
     CouncilStep,
@@ -384,7 +384,7 @@ async def _decrypted_keys(db: AsyncSession, user: User) -> dict[Provider, str]:
 async def start_run(
     workspace_id: uuid.UUID,
     body: RunIn,
-    user: CurrentUser,
+    user: VerifiedUser,
     db: DbSession,
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
     seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],

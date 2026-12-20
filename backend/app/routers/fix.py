@@ -33,7 +33,7 @@ from app.config import get_settings
 from app.council import consent, doclm, fix, pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory, provider_modes
 from app.council.adapters.base import Completion, LLMAdapter
-from app.deps import CurrentUser, DbSession
+from app.deps import CurrentUser, DbSession, VerifiedUser
 from app.models import FileKind, Provider, Role, User
 from app.ratelimit import ahit
 from app.routers.council import _decrypted_keys
@@ -298,7 +298,7 @@ async def give_consent(body: ConsentIn, user: CurrentUser, db: DbSession) -> Con
 async def fix_mistakes(
     file_id: uuid.UUID,
     body: FixIn,
-    user: CurrentUser,
+    user: VerifiedUser,
     db: DbSession,
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
     transport: Annotated[httpx.AsyncBaseTransport | None, Depends(get_doclm_transport)],

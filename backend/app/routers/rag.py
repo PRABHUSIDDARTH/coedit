@@ -18,7 +18,7 @@ from app.council.adapters import AdapterFactory, get_adapter_factory, provider_m
 from app.council.adapters.base import LLMAdapter
 from app.council.consent import LABELS
 from app.council.prices import UnknownModelPrice
-from app.deps import CurrentUser, DbSession, require_role
+from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import Provider, Role, Workspace
 from app.rag import answer as rag
 from app.rag import consent, usage
@@ -266,7 +266,7 @@ async def give_consent(body: ConsentIn, user: CurrentUser, db: DbSession) -> Con
 async def ask(
     workspace_id: uuid.UUID,
     body: AskIn,
-    user: CurrentUser,
+    user: VerifiedUser,
     db: DbSession,
     embedder: Annotated[Embedder | None, Depends(get_embedder)],
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],

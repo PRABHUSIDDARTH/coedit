@@ -8,6 +8,7 @@ from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.db import get_db
 from app.models import DeviceSession, Membership, Role, User
 from app.security import SESSION_COOKIE, read_access_token, read_session_token
@@ -53,6 +54,18 @@ async def current_user(
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+async def verified_user(user: CurrentUser) -> User:
+    """`current_user`, refused with 403 while the address is unproven and the rule is on
+    (REQUIRE_VERIFIED_EMAIL, default on in production). Guards the routes that create or share;
+    reading, signing out and the verification routes use `CurrentUser`."""
+    if get_settings().verification_required and user.email_verified_at is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Verify your email first")
+    return user
+
+
+VerifiedUser = Annotated[User, Depends(verified_user)]
 
 _RANK = {Role.viewer: 0, Role.editor: 1, Role.owner: 2}
 

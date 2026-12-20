@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.deps import CurrentUser, DbSession, require_role
+from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import File, FileKind, Role, User
 from app.routers.folders import folder_in_workspace
 from app.routers.workspaces import FileOut
@@ -43,7 +43,7 @@ async def load_file(db: AsyncSession, user: User, file_id: uuid.UUID, min_role: 
     "/workspaces/{workspace_id}/files", response_model=FileOut, status_code=status.HTTP_201_CREATED
 )
 async def create_file(
-    workspace_id: uuid.UUID, body: FileIn, user: CurrentUser, db: DbSession
+    workspace_id: uuid.UUID, body: FileIn, user: VerifiedUser, db: DbSession
 ) -> File:
     await require_role(db, user, workspace_id, Role.editor)
     await folder_in_workspace(db, body.folder_id, workspace_id)

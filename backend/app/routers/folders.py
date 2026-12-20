@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.deps import CurrentUser, DbSession, require_role
+from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import File, Folder, Role, User
 from app.routers.workspaces import FolderOut
 from app.schemas import Name
@@ -56,7 +56,7 @@ async def _commit_or_duplicate(db: AsyncSession) -> None:
     status_code=status.HTTP_201_CREATED,
 )
 async def create_folder(
-    workspace_id: uuid.UUID, body: FolderIn, user: CurrentUser, db: DbSession
+    workspace_id: uuid.UUID, body: FolderIn, user: VerifiedUser, db: DbSession
 ) -> Folder:
     await require_role(db, user, workspace_id, Role.editor)
     await folder_in_workspace(db, body.parent_id, workspace_id)

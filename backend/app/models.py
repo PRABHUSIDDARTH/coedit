@@ -75,6 +75,10 @@ class User(Base):
         DateTime(timezone=True), default=None
     )
 
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
+
 
 class EmailToken(Base):
     """A one-time link sent by mail: verify an address, reset a password, or confirm a new address.

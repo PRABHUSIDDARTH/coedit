@@ -73,6 +73,8 @@ EXEMPT = {
     ("POST", "/api/auth/login"),  # public
     ("POST", "/api/auth/logout"),  # own session only
     ("POST", "/api/auth/logout-all"),  # own account only
+    ("POST", "/api/auth/verify/resend"),  # own account only; tests/test_email_verification.py
+    ("POST", "/api/auth/verify"),  # public: the mailed token is the credential
     # Mobile sign-in: public (login, refresh by token) or the caller's own device sessions only.
     # Covered by tests/test_mobile_auth.py.
     ("POST", "/api/auth/mobile/login"),

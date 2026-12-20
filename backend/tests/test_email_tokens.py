@@ -60,7 +60,9 @@ async def test_only_the_hash_is_stored() -> None:
     uid = await _user()
     async with SessionLocal() as db:
         raw = await email_tokens.issue(db, uid, "change", new_email="new@example.com")
-        row = await db.scalar(select(EmailToken).where(EmailToken.user_id == uid))
+        row = await db.scalar(
+            select(EmailToken).where(EmailToken.user_id == uid, EmailToken.kind == "change")
+        )
     assert row is not None and row.new_email == "new@example.com"
     assert raw.encode() not in bytes(row.token_hash)
     assert len(row.token_hash) == 32

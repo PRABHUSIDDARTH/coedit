@@ -1,9 +1,10 @@
 import hmac
+import logging
 import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -11,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.deps import CurrentUser, DbSession
 from app.models import DeviceSession, User
-from app.ratelimit import enforce
+from app.ratelimit import enforce, enforce_ip
 from app.security import (
     SESSION_COOKIE,
     create_session_token,
@@ -19,8 +20,11 @@ from app.security import (
     session_ttl,
     verify_password,
 )
+from app.services import email_tokens
+from app.services.mail import Mail, MailError, get_mailer
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+log = logging.getLogger(__name__)
 
 
 class RegisterIn(BaseModel):
@@ -48,6 +52,7 @@ class UserOut(BaseModel):
     email: str
     display_name: str
     created_at: datetime
+    email_verified: bool
 
 
 def _set_session_cookie(response: Response, user: User) -> None:
@@ -72,6 +77,35 @@ def _may_register(email: str, code: SecretStr | None) -> bool:
     return any(matches)
 
 
+def _link(path: str, token: str) -> str:
+    return f"{get_settings().web_origin.rstrip('/')}{path}?token={token}"
+
+
+async def _send_quietly(mail: Mail) -> None:
+    """Mail is best effort: a failure is logged (class only, in the mailer) and never fails the
+    request that asked for it. The user can ask again."""
+    try:
+        await get_mailer().send(mail)
+    except MailError:
+        log.warning("mail to a user was not sent")
+
+
+async def _queue_verification_mail(db: DbSession, user: User, background: BackgroundTasks) -> None:
+    token = await email_tokens.issue(db, user.id, "verify")
+    background.add_task(
+        _send_quietly,
+        Mail(
+            to=user.email,
+            subject="Verify your email address",
+            text=(
+                "Confirm that this address is yours by opening this link within 24 hours:\n\n"
+                f"{_link('/verify', token)}\n\n"
+                "If you did not create an account, you can ignore this message."
+            ),
+        ),
+    )
+
+
 @router.get("/config", response_model=AuthConfigOut)
 async def auth_config() -> AuthConfigOut:
     """What the sign-up page needs to know; public."""
@@ -82,7 +116,13 @@ async def auth_config() -> AuthConfigOut:
 
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterIn, request: Request, response: Response, db: DbSession) -> User:
+async def register(
+    body: RegisterIn,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    background: BackgroundTasks,
+) -> User:
     await enforce(request, "register", body.email)
     # before anything is looked up, so a refusal says nothing about which addresses exist
     if not _may_register(body.email, body.invite_code):
@@ -101,6 +141,7 @@ async def register(body: RegisterIn, request: Request, response: Response, db: D
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered") from None
+    await _queue_verification_mail(db, user, background)
     _set_session_cookie(response, user)
     return user
 
@@ -140,3 +181,31 @@ async def logout_all(user: CurrentUser, response: Response, db: DbSession) -> No
 @router.get("/me", response_model=UserOut)
 async def me(user: CurrentUser) -> User:
     return user
+
+
+class TokenIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+@router.post("/verify/resend", status_code=status.HTTP_204_NO_CONTENT)
+async def resend_verification(
+    request: Request, user: CurrentUser, db: DbSession, background: BackgroundTasks
+) -> None:
+    await enforce(request, "verify_resend", user.email)
+    if user.email_verified_at is None:
+        await _queue_verification_mail(db, user, background)
+
+
+@router.post("/verify", status_code=status.HTTP_204_NO_CONTENT)
+async def verify_email(body: TokenIn, request: Request, db: DbSession) -> None:
+    """Public: the mailed token is the credential, so it also works from another browser."""
+    await enforce_ip(request, "verify")
+    row = await email_tokens.consume(db, body.token, "verify")
+    if row is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This link is invalid or has expired")
+    await db.execute(
+        update(User)
+        .where(User.id == row.user_id, User.email_verified_at.is_(None))
+        .values(email_verified_at=func.now())
+    )
+    await db.commit()
