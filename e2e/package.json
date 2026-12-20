@@ -1,0 +1,11 @@
+{
+  "name": "coedit-e2e",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": { "test": "playwright test" },
+  "devDependencies": {
+    "@playwright/test": "^1.59.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}
