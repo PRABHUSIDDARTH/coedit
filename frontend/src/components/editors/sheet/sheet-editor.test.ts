@@ -623,3 +623,72 @@ it("right-click on a row header offers the row items only", async () => {
   expect(menuItems().map((i) => i.textContent)).toEqual(["Insert row above", "Insert row below", "Delete row"]);
   expect(label()).toBe("A4");
 });
+
+// ---- header items, keys ----
+const openHeader = (letter: string) => act(async () => { document.querySelector(`button[aria-label^="Column ${letter}"]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })); });
+
+it("the column header menu inserts and deletes at that column", async () => {
+  seed({ A1: "a", B1: "b", C1: "c" });
+  await mount();
+  await openHeader("B");
+  expect(menuItems().map((i) => i.textContent)).toEqual(expect.arrayContaining(["Insert column left", "Insert column right", "Delete column"]));
+  await choose(/Insert column right/);
+  expect(cellsNow()).toEqual({ A1: "a", B1: "b", D1: "c" });
+  await openHeader("A");
+  await choose(/Delete column/);
+  expect(cellsNow()).toEqual({ A1: "b", C1: "c" });
+});
+it("the column header menu acts on the whole selection when the column is in it", async () => {
+  seed({ A1: "a", B1: "b", C1: "c", D1: "d" });
+  await mount();
+  await down("B1"); await over("C1"); await mouse(window, "mouseup");
+  await openHeader("C");
+  expect(item(/Delete/).textContent).toBe("Delete 2 columns");
+  await choose(/Delete 2 columns/);
+  expect(cellsNow()).toEqual({ A1: "a", B1: "d" });
+});
+it("the column header menu acts on its own column when the selection is elsewhere", async () => {
+  seed({ A1: "a", B1: "b", C1: "c" });
+  await mount();
+  await down("A1"); await over("A3"); await mouse(window, "mouseup");
+  await openHeader("C");
+  expect(item(/Delete/).textContent).toBe("Delete column");
+  await choose(/Delete column/);
+  expect(cellsNow()).toEqual({ A1: "a", B1: "b" });
+});
+it("Shift+F10 and the menu key open the cell menu from the keyboard", async () => {
+  await mount();
+  await down("C3"); await mouse(window, "mouseup");
+  await press("F10", { shiftKey: true });
+  expect(menuItems().length).toBeGreaterThan(0);
+  expect(menuItems().map((i) => i.textContent)).toContain("Insert row above");
+});
+it("Ctrl+Shift+= inserts a row above, Alt adds columns; Ctrl+- deletes the row, Alt the column", async () => {
+  seed({ A1: "a", A2: "b", B2: "c" });
+  await mount();
+  await down("A2"); await mouse(window, "mouseup");
+  await press("+", { ctrlKey: true, shiftKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A3: "b", B3: "c" });
+  await press("-", { ctrlKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b", B2: "c" });
+  await down("B2"); await mouse(window, "mouseup");
+  await press("=", { ctrlKey: true, shiftKey: true, altKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b", C2: "c" });
+  await press("-", { ctrlKey: true, altKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b", B2: "c" }); // the blank column that was just inserted is the selection, and it is deleted
+});
+it("the shortcuts do nothing for a viewer or while typing in a cell", async () => {
+  seed({ A1: "a", A2: "b" });
+  box.readOnly = true;
+  await mount();
+  await press("+", { ctrlKey: true, shiftKey: true });
+  await press("-", { ctrlKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b" });
+});
+it("the shortcuts do nothing while a cell is being edited", async () => {
+  seed({ A1: "a", A2: "b" });
+  await mount();
+  await down("A1"); await act(async () => { tdAt("A1").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  await act(async () => { (document.querySelector('input[aria-label="Edit A1"]') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true, cancelable: true })); });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b" });
+});

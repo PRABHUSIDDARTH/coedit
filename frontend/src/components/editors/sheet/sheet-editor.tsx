@@ -10,7 +10,7 @@ import type { FileEntry } from "@/api/workspaces";
 import { ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { usePeers } from "@/lib/collab/awareness";
 import { useCollab, type CollabSession } from "@/lib/collab/session";
@@ -326,6 +326,23 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
     const k = e.key.toLowerCase();
+    const mod = (e.ctrlKey || e.metaKey) && !e.getModifierState("AltGraph");
+    if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+      // Open the menu where the active cell is, by sending the same event a right-click would.
+      e.preventDefault();
+      const td = grid.current?.querySelector<HTMLElement>(`td[data-r="${anchor.row}"][data-c="${anchor.col}"]`);
+      const box = td?.getBoundingClientRect();
+      td?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box ? box.left + 8 : 0, clientY: box ? box.top + 8 : 0 }));
+      return;
+    }
+    if (mod && !readOnly && ((e.shiftKey && (e.key === "+" || e.key === "=")) || (!e.shiftKey && e.key === "-"))) {
+      e.preventDefault();
+      const rows = !e.altKey; // Alt switches from rows to columns
+      const at = rows ? range.r0 : range.c0;
+      const count = rows ? range.r1 - range.r0 + 1 : range.c1 - range.c0 + 1;
+      runStructure({ axis: rows ? "row" : "col", kind: e.shiftKey ? "insert" : "delete", at, count });
+      return;
+    }
     if ((k === "d" || k === "r") && !e.altKey && !e.shiftKey && (e.ctrlKey || (k === "d" && e.metaKey))) { e.preventDefault(); copyFill(k === "d" ? "down" : "right"); return; }
     const go = (dr: number, dc: number) => { e.preventDefault(); move(dr, dc); };
     if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.startsWith("Arrow")) {
@@ -458,6 +475,17 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
                         <DropdownMenuRadioGroup value={t} onValueChange={(v) => editSheet(session.doc, () => { if (v === "text") typeMap.delete(columnName(c)); else typeMap.set(columnName(c), v); })}>
                           {COLUMN_TYPES.map((ct) => { const I = ICONS[ct]; return <DropdownMenuRadioItem key={ct} value={ct}><I /> {cap(ct)}</DropdownMenuRadioItem>; })}
                         </DropdownMenuRadioGroup>
+                        <DropdownMenuSeparator />
+                        {(() => {
+                          const [a, b] = isBlock && c >= range.c0 && c <= range.c1 ? [range.c0, range.c1] : [c, c]; const n = b - a + 1;
+                          return (
+                            <>
+                              <DropdownMenuItem onSelect={() => runStructure({ axis: "col", kind: "insert", at: a, count: n })}>Insert {noun(n, "column")} left</DropdownMenuItem>
+                              <DropdownMenuItem disabled={b >= COLS - 1} onSelect={() => runStructure({ axis: "col", kind: "insert", at: b + 1, count: n })}>Insert {noun(n, "column")} right</DropdownMenuItem>
+                              <DropdownMenuItem variant="destructive" onSelect={() => runStructure({ axis: "col", kind: "delete", at: a, count: n })}>Delete {noun(n, "column")}</DropdownMenuItem>
+                            </>
+                          );
+                        })()}
                       </DropdownMenuContent>
                     </DropdownMenu>
                     {!readOnly && <ResizeHandle kind="col" id={`col-${columnName(c)}`} label={`Resize column ${columnName(c)}`} value={readSize(widthMap.get(columnName(c)), "col")} tabbable={c === anchor.col}
