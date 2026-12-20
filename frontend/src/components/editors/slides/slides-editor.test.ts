@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { addElement, addSlide, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import type { Editor } from "@tiptap/core";
 import { getTheme } from "@/lib/slide-themes";
@@ -739,6 +739,82 @@ describe("cropping an image in the editor", () => {
     await select();
     expect(button("Crop")?.disabled ?? true).toBe(true);
     expect(document.querySelectorAll("[data-crop-edge]")).toHaveLength(0);
+    box.readOnly = false;
+  });
+});
+
+describe("transitions and animations in the editor", () => {
+  const SCALE = 800 / 1280;
+  const stage = () => document.querySelector<HTMLElement>('[data-testid="stage"]')!;
+  const props = () => document.querySelector<HTMLElement>('aside[aria-label="Properties"]')!;
+  const ptr = (el: Element, type: string, x: number, y: number) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x * SCALE, clientY: y * SCALE })); });
+  const pick = (label: string, value: string) => act(async () => { const el = props().querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!; el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); });
+  const typeIn = (label: string, value: string) => act(async () => {
+    const el = props().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value); el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  const slides = () => readDeck(box.doc);
+  const sid = () => slides()[0].id;
+  const rows = () => [...props().querySelectorAll("[data-anim-row]")];
+  const move = (row: number, label: "Move earlier" | "Move later") => click(rows()[row].querySelector(`button[aria-label="${label}"]`)!);
+
+  it("sets a transition on the current slide only", async () => {
+    addSlide(box.doc); await act(async () => {});
+    await pick("Transition", "fade");
+    expect(slides()[0].transition).toMatchObject({ kind: "fade" });
+    expect(slides()[1].transition.kind).toBe("none");
+  });
+  it("Apply to all slides copies the transition to every slide in one undo step", async () => {
+    addSlide(box.doc); addSlide(box.doc); await act(async () => {});
+    await pick("Transition", "zoom");
+    await new Promise((r) => setTimeout(r, 450));
+    await click([...props().querySelectorAll("button")].find((b) => b.textContent === "Apply to all slides")!);
+    expect(slides().map((x) => x.transition.kind)).toEqual(["zoom", "zoom", "zoom"]);
+    await click(button("Undo"));
+    expect(slides().map((x) => x.transition.kind)).toEqual(["zoom", "none", "none"]);
+  });
+  it("clamps the duration and is disabled while there is no transition", async () => {
+    expect(props().querySelector<HTMLInputElement>('input[aria-label="Duration"]')!.disabled).toBe(true);
+    await pick("Transition", "slide");
+    await typeIn("Duration", "99999");
+    expect(slides()[0].transition).toEqual({ kind: "slide", ms: 2000 });
+    await typeIn("Duration", "10");
+    expect(slides()[0].transition.ms).toBe(100);
+  });
+  it("gives a selected element an animation, and None removes it", async () => {
+    addElement(box.doc, sid(), "rect", { x: 100, y: 100, w: 200, h: 100 }); await act(async () => {});
+    await ptr(document.querySelector(`[data-element="${elements()[0].id}"]`)!, "pointerdown", 0, 0); await ptr(stage(), "pointerup", 0, 0);
+    await pick("Animation", "fly-left");
+    expect(elements()[0].anim).toEqual({ kind: "fly-left", order: 1 });
+    await pick("Animation", "none");
+    expect(elements()[0].anim).toBeNull();
+  });
+  it("lists animations in order and moves them earlier or later", async () => {
+    const a = addElement(box.doc, sid(), "rect")!; const b = addElement(box.doc, sid(), "rect")!;
+    setAnim(box.doc, sid(), [a], "fade"); setAnim(box.doc, sid(), [b], "zoom"); await act(async () => {});
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0].querySelector<HTMLButtonElement>('button[aria-label="Move earlier"]')!.disabled).toBe(true);
+    expect(rows()[1].querySelector<HTMLButtonElement>('button[aria-label="Move later"]')!.disabled).toBe(true);
+    await move(0, "Move later");
+    expect(elements().find((e) => e.id === a)!.anim!.order).toBe(2);
+    expect(elements().find((e) => e.id === b)!.anim!.order).toBe(1);
+  });
+  it("shows no order list when nothing is animated", async () => {
+    addElement(box.doc, sid(), "rect"); await act(async () => {});
+    expect(rows()).toHaveLength(0);
+  });
+  it("disables every control for a viewer and writes nothing", async () => {
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    const e = addElement(box.doc, sid(), "rect")!; setAnim(box.doc, sid(), [e], "fade");
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    expect(props().querySelector<HTMLSelectElement>('select[aria-label="Transition"]')!.disabled).toBe(true);
+    expect(props().querySelector<HTMLInputElement>('input[aria-label="Duration"]')!.disabled).toBe(true);
+    expect([...props().querySelectorAll("button")].find((b) => b.textContent === "Apply to all slides")!.disabled).toBe(true);
+    expect(rows()).toHaveLength(1);
+    expect([...rows()[0].querySelectorAll("button[aria-label^=Move]")].every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
     box.readOnly = false;
   });
 });
