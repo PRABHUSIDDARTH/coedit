@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  advance, animSteps, cleanAnim, cleanTransition, clampState, entranceKeyframes, hiddenIds, NO_TRANSITION, retreat, transitionKeyframes,
+  advance, animSteps, cleanAnim, cleanTransition, clampState, entranceKeyframes, hiddenIds, leftOutOfPptx, NO_TRANSITION, retreat, transitionKeyframes,
   type Anim, type AnimKind, type TransitionKind,
 } from "./slide-motion";
 
@@ -94,5 +94,14 @@ describe("keyframes", () => {
     for (const k of kinds) { const f = entranceKeyframes(k); expect(f.length).toBeGreaterThanOrEqual(2); expect(f[0].opacity).toBe(0); expect(f[f.length - 1]).toMatchObject({ opacity: 1 }); }
     for (const k of ["fade", "slide", "zoom"] as TransitionKind[]) { const f = transitionKeyframes(k); expect(f[0].opacity).toBe(0); expect(f[f.length - 1]).toMatchObject({ opacity: 1 }); }
     expect(entranceKeyframes("fly-left")[0].transform).toContain("translateX(-");
+  });
+});
+
+describe("leftOutOfPptx and comments", () => {
+  const withMotion = [{ transition: { kind: "fade" as const, ms: 400 }, elements: [{ anim: { kind: "fade" as const, order: 1 } }] }];
+  it("names comments last, only when there are some", () => {
+    expect(leftOutOfPptx(withMotion, 2)).toEqual(["transitions", "animations", "comments"]);
+    expect(leftOutOfPptx(withMotion)).toEqual(["transitions", "animations"]);
+    expect(leftOutOfPptx([{ transition: { kind: "none" as const, ms: 400 }, elements: [] }], 1)).toEqual(["comments"]);
   });
 });

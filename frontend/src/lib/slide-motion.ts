@@ -103,10 +103,11 @@ export function transitionKeyframes(kind: TransitionKind): Keyframe[] {
 }
 
 /** What a .pptx export leaves out of this deck (the spec exports neither), for the toast after the download. */
-export function leftOutOfPptx(slides: { transition: Transition; elements: { anim?: Anim | null }[] }[]): string[] {
+export function leftOutOfPptx(slides: { transition: Transition; elements: { anim?: Anim | null }[] }[], commentCount = 0): string[] {
   const out: string[] = [];
   if (slides.some((s) => s.transition.kind !== "none")) out.push("transitions");
   if (slides.some((s) => s.elements.some((e) => e.anim))) out.push("animations");
+  if (commentCount > 0) out.push("comments");
   return out;
 }
 

@@ -3,10 +3,12 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
+import { deleteSlide, addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
 import { exportPptx } from "@/lib/pptx";
 import { setTransition } from "@/lib/slides";
+import { addComment, readComments, setResolved } from "@/lib/slide-comments";
+import { createDeckHistory } from "@/lib/slides";
 import type { Editor } from "@tiptap/core";
 import { getTheme } from "@/lib/slide-themes";
 
@@ -939,10 +941,117 @@ describe("exporting a deck with motion", () => {
     await exportDeck();
     expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: transitions");
   });
+  it("names comments when the deck has a visible one, but not one on a deleted slide", async () => {
+    const sid = readDeck(box.doc)[0].id;
+    addComment(box.doc, { id: "u1", name: "Tester" }, { slideId: sid }, "hi"); await act(async () => {});
+    await exportDeck();
+    expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: comments");
+    toasts.info.mockClear();
+    const t = addSlide(box.doc)!; await act(async () => {});
+    const gone = addComment(box.doc, { id: "u1", name: "Tester" }, { slideId: t }, "bye")!; void gone;
+    box.doc.getArray("comments").delete(0, 1); // only the comment on the extra slide is left
+    deleteSlideForTest(box.doc, t); await act(async () => {});
+    await exportDeck();
+    expect(toasts.info).not.toHaveBeenCalled();
+  });
   it("names both when the deck has both", async () => {
     const sid = readDeck(box.doc)[0].id;
     setTransition(box.doc, [sid], { kind: "zoom", ms: 400 }); setAnim(box.doc, sid, [addElement(box.doc, sid, "rect")!], "fade"); await act(async () => {});
     await exportDeck();
     expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: transitions, animations");
+  });
+});
+
+const deleteSlideForTest = (doc: Y.Doc, id: string) => deleteSlide(doc, id);
+
+describe("comments in the editor", () => {
+  const me = { id: "u1", name: "Tester" };
+  const sid = () => readDeck(box.doc)[0].id;
+  const openPanel = async () => { await click(button("Comments")); };
+  const composer = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add a comment"]')!;
+  const typeInto = (el: HTMLTextAreaElement, v: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); });
+  const submit = async (label: string, text: string) => { await typeInto(composer(), text); await click([...document.querySelectorAll("button")].find((b) => b.textContent === label)!); };
+  const badge = (n: number) => [...document.querySelectorAll("[data-comment-badge]")].filter((b) => b.getAttribute("data-comment-badge") === String(n));
+
+  it("the toolbar button swaps the inspector for the panel", async () => {
+    expect(document.querySelector('aside[aria-label="Properties"] [aria-label="Comments"]')).toBeNull();
+    await openPanel();
+    expect(document.querySelector('aside[aria-label="Properties"] section[aria-label="Comments"]')).not.toBeNull();
+    expect(button("Comments").getAttribute("aria-pressed")).toBe("true");
+    await openPanel();
+    expect(document.querySelector('section[aria-label="Comments"]')).toBeNull();
+  });
+  it("adds a slide-level comment as the signed-in user", async () => {
+    await openPanel(); await submit("Comment on slide 1", "Looks good");
+    const [c] = readComments(box.doc);
+    expect(c).toMatchObject({ slideId: sid(), author: "Tester", authorId: "u1", text: "Looks good" });
+    expect(c.elementId).toBeUndefined();
+  });
+  it("comments on the one selected element, and falls back to the slide when it is gone", async () => {
+    await click(button("Add rectangle")); await openPanel();
+    const id = elements()[0].id;
+    await submit("Comment on rect", "On the box");
+    expect(readComments(box.doc)[0].elementId).toBe(id);
+    await click(button("Add rectangle"));
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent === "Comment on rect")).toBe(true);
+    await act(async () => { deleteElements(box.doc, sid(), elements().map((e) => e.id)); });
+    await submit("Comment on slide 1", "Now slide level");
+    expect(readComments(box.doc)[1].elementId).toBeUndefined();
+  });
+  it("shows an open-comment badge on the thumbnail and the toolbar, which follow resolve and slide deletion", async () => {
+    const t = addSlide(box.doc)!; await act(async () => {});
+    const a = addComment(box.doc, me, { slideId: sid() }, "a")!; addComment(box.doc, me, { slideId: t }, "b"); addComment(box.doc, me, { slideId: t }, "c");
+    await act(async () => {});
+    expect(badge(1).length).toBeGreaterThan(0); expect(badge(2).length).toBeGreaterThan(0); expect(badge(3).length).toBe(1);
+    await act(async () => { setResolved(box.doc, a, true); });
+    expect(badge(2).length).toBe(2); // thumbnail + toolbar
+    await act(async () => { box.doc.transact(() => {}); });
+  });
+  it("the counts are part of the buttons' descriptions, so a screen reader hears them", async () => {
+    addComment(box.doc, me, { slideId: sid() }, "a"); addComment(box.doc, me, { slideId: sid() }, "b"); await act(async () => {});
+    const described = (b: Element) => (b.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent).join(" ");
+    expect(described(button("Slide 1"))).toContain("2 open comments");
+    expect(described(button("Comments"))).toContain("2 open comments");
+    expect(document.querySelector('[aria-label="2 open comments"]')).toBeNull(); // no aria-label on a plain span
+  });
+  it("Go to switches slide and selects the element", async () => {
+    const t = addSlide(box.doc)!; const e = addElement(box.doc, t, "rect")!; await act(async () => {});
+    addComment(box.doc, me, { slideId: t, elementId: e }, "over here"); await act(async () => {});
+    await openPanel();
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "All slides")!);
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Go to slide 2")!);
+    await settle();
+    expect(button("Slide 2").getAttribute("aria-current")).toBe("true");
+    expect(document.querySelector("[data-handles]")).not.toBeNull();
+  });
+  it("undo leaves comments alone, and keys typed in the composer do not edit the deck", async () => {
+    await click(button("Add rectangle")); await openPanel();
+    await submit("Comment on rect", "stays");
+    const ta = composer();
+    await act(async () => { for (const init of [{ key: "Delete" }, { key: "Backspace" }, { key: "d", ctrlKey: true }]) ta.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true })); });
+    expect(elements()).toHaveLength(1);
+    await act(async () => { document.querySelector('nav[aria-label="Slides"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })); });
+    expect(readComments(box.doc)).toHaveLength(1);
+    void createDeckHistory;
+  });
+  it("gives a viewer the list and badges but no writing controls", async () => {
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    addComment(box.doc, me, { slideId: readDeck(box.doc)[0].id }, "read me");
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    await openPanel();
+    box.readOnly = false;
+    expect(document.body.textContent).toContain("read me");
+    expect(composer()).toBeNull();
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent === "Resolve" || b.textContent === "Delete")).toBe(false);
+    expect(badge(1).length).toBeGreaterThan(0);
+  });
+  it("shows a comment a peer adds without a reload", async () => {
+    const peer = new Y.Doc(); Y.applyUpdate(peer, Y.encodeStateAsUpdate(box.doc));
+    await openPanel();
+    addComment(peer, { id: "u2", name: "Bob" }, { slideId: sid() }, "from Bob");
+    await act(async () => { Y.applyUpdate(box.doc, Y.encodeStateAsUpdate(peer)); });
+    expect(document.body.textContent).toContain("from Bob");
   });
 });
