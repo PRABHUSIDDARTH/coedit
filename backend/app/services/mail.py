@@ -9,6 +9,7 @@ only (never `str(exc)`, which can echo credentials).
 import asyncio
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 from functools import lru_cache
 from typing import Protocol
@@ -34,12 +35,17 @@ class Mailer(Protocol):
     async def send(self, mail: Mail) -> None: ...
 
 
+#: the outbox is for tests and development; it holds links, so it must not grow without limit
+OUTBOX_LIMIT = 1000
+
+
 class OutboxMailer:
     def __init__(self) -> None:
         self.sent: list[Mail] = []
 
     async def send(self, mail: Mail) -> None:
         self.sent.append(mail)
+        del self.sent[:-OUTBOX_LIMIT]
 
     def clear(self) -> None:
         self.sent.clear()
@@ -63,7 +69,7 @@ class SmtpMailer:
         s = self._s
         with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=10) as server:
             if s.smtp_starttls:
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
             if s.smtp_username:
                 server.login(s.smtp_username, s.smtp_password.get_secret_value())
             server.send_message(msg)

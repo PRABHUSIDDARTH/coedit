@@ -15,11 +15,12 @@ afterEach(async () => { await act(async () => root.unmount()); document.body.inn
 
 const resend = vi.hoisted(() => vi.fn());
 const me = vi.hoisted(() => ({ data: undefined as undefined | { email: string; email_verified: boolean } | null }));
-vi.mock("@/api/auth", () => ({ useMe: () => me, useResendVerification: () => ({ isPending: false, mutate: resend }) }));
+const config = vi.hoisted(() => ({ data: { registration: "closed", mail_enabled: true } as { registration: string; mail_enabled: boolean } | undefined }));
+vi.mock("@/api/auth", () => ({ useMe: () => me, useAuthConfig: () => config, useResendVerification: () => ({ isPending: false, mutate: resend }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { VerifyBanner } from "./verify-banner";
 
-beforeEach(() => { resend.mockReset(); });
+beforeEach(() => { resend.mockReset(); config.data = { registration: "closed", mail_enabled: true }; });
 
 describe("verification banner", () => {
   it("shows for an unverified user and names the address", async () => {
@@ -36,6 +37,18 @@ describe("verification banner", () => {
       await act(async () => root.unmount()); document.body.innerHTML = "";
     }
     await mount(createElement("div")); // afterEach unmounts a root
+  });
+  it("promises nothing when the server cannot send mail", async () => {
+    me.data = { email: "a@example.com", email_verified: false };
+    config.data = { registration: "closed", mail_enabled: false };
+    await mount(createElement(VerifyBanner));
+    expect(document.body.textContent).toBe("");
+  });
+  it("waits for the server's answer before saying a link was sent", async () => {
+    me.data = { email: "a@example.com", email_verified: false };
+    config.data = undefined;
+    await mount(createElement(VerifyBanner));
+    expect(document.body.textContent).toBe("");
   });
   it("asks for another email when the button is pressed", async () => {
     me.data = { email: "a@example.com", email_verified: false };

@@ -24,10 +24,12 @@ async function type(name: string, value: string) {
 async function submit() { await act(async () => { document.querySelector("form")!.requestSubmit(); }); }
 
 const h = vi.hoisted(() => ({ profile: vi.fn(), password: vi.fn(), email: vi.fn() }));
+const cfg = vi.hoisted(() => ({ mail: true }));
 vi.mock("@/api/auth", () => ({
   useMe: () => ({ data: { id: "u1", email: "me@example.com", display_name: "Me", email_verified: true, created_at: "2026-01-01T00:00:00Z" } }),
   useUpdateProfile: () => ({ isPending: false, mutateAsync: h.profile }),
   useChangePassword: () => ({ isPending: false, mutateAsync: h.password }),
+  useAuthConfig: () => ({ data: { registration: "closed", mail_enabled: cfg.mail } }),
   useRequestEmailChange: () => ({ isPending: false, mutateAsync: h.email }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -35,7 +37,7 @@ import { EmailSection } from "./email-section";
 import { PasswordSection } from "./password-section";
 import { ProfileSection } from "./profile-section";
 
-beforeEach(() => { h.profile.mockReset(); h.password.mockReset(); h.email.mockReset(); });
+beforeEach(() => { h.profile.mockReset(); h.password.mockReset(); h.email.mockReset(); cfg.mail = true; });
 
 describe("profile section", () => {
   it("starts with the current name and saves a new one", async () => {
@@ -80,6 +82,12 @@ describe("email section", () => {
     expect(h.email).toHaveBeenCalledWith({ new_email: "new@example.com", current_password: "my password" });
     expect(document.body.textContent).toContain("new@example.com");
     expect(document.body.textContent).toMatch(/until you open/i);
+  });
+  it("explains instead of offering a change when the server cannot send mail", async () => {
+    cfg.mail = false;
+    await mount(createElement(EmailSection));
+    expect(document.body.textContent).toMatch(/outgoing mail/i);
+    expect(document.querySelector("form")).toBeNull();
   });
   it("does not send a malformed address", async () => {
     await mount(createElement(EmailSection));

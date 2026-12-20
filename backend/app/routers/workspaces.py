@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.council import pipeline
 from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import CouncilRun, File, FileKind, Folder, Membership, Role, User, Workspace
@@ -229,7 +230,9 @@ async def add_member(
 ) -> MemberOut:
     await require_role(db, user, workspace_id, Role.owner)
     target = await db.scalar(select(User).where(User.email == body.email))
-    if target is None:
+    # An address nobody has proved is not handed a workspace: someone could have registered it
+    # first. It looks exactly like an address with no account, so nothing extra is revealed.
+    if target is None or (get_settings().verification_required and not target.email_verified):
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "No account with that email. Ask them to register first."
         )

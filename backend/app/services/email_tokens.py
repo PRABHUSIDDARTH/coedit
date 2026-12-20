@@ -68,6 +68,32 @@ async def consume(db: AsyncSession, raw: str, kind: str) -> EmailToken | None:
     return row
 
 
+async def cancel_all(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Cancel every open token of the user, of any kind (the caller commits). A password reset,
+    a password change or a new address must not leave an older link alive: a pending
+    address-change link would otherwise let whoever asked for it take the account back."""
+    await db.execute(
+        update(EmailToken)
+        .where(EmailToken.user_id == user_id, EmailToken.used_at.is_(None))
+        .values(used_at=datetime.now(UTC))
+    )
+
+
+async def recent_open(db: AsyncSession, user_id: uuid.UUID, kind: str, within: timedelta) -> bool:
+    """Whether the user has an open token of `kind` issued within `within`."""
+    return (
+        await db.scalar(
+            select(EmailToken.id).where(
+                EmailToken.user_id == user_id,
+                EmailToken.kind == kind,
+                EmailToken.used_at.is_(None),
+                EmailToken.expires_at > datetime.now(UTC),
+                EmailToken.created_at > datetime.now(UTC) - within,
+            )
+        )
+    ) is not None
+
+
 async def open_token(db: AsyncSession, user_id: uuid.UUID, kind: str) -> EmailToken | None:
     """The user's open (unused, unexpired) token of `kind`, if any; used to show a pending change."""
     return await db.scalar(

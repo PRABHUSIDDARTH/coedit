@@ -131,6 +131,8 @@ GUARDED = [
     ("POST", "/api/workspaces/{workspace_id}/ask", {"question": "q"}, None, None),
     ("POST", "/api/files/{file_id}/fix", {"text": "x"}, None, None),
     ("POST", "/api/storage/gdrive/connect", None, None, None),
+    ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/rerun", {}, None, None),
+    ("POST", "/api/workspaces/{workspace_id}/council/runs/{run_id}/survey/resume", {}, None, None),
 ]
 _IDS = [f"{m} {p}" for m, p, *_ in GUARDED]
 

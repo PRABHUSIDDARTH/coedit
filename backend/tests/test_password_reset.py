@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -72,7 +73,8 @@ async def test_reset_token_is_single_use() -> None:
     assert await _login(email, NEW_PASSWORD) == 200
 
 
-async def test_a_newer_reset_link_cancels_the_older_one() -> None:
+async def test_a_newer_reset_link_cancels_the_older_one(monkeypatch) -> None:
+    monkeypatch.setattr("app.routers.auth.RESET_COOLDOWN", timedelta(0))
     email = unique_email()
     async with new_client() as c:
         await register(c, email)
@@ -138,8 +140,8 @@ async def test_reset_marks_the_address_verified() -> None:
         assert (await c.get("/api/auth/me")).json()["email_verified"] is True
 
 
-async def test_forgot_is_rate_limited_per_address_and_ip(monkeypatch) -> None:
-    monkeypatch.setattr(get_settings(), "rate_limit_email_max", 2)
+async def test_forgot_is_rate_limited_per_ip(monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "rate_limit_ip_max", 2)
     async with new_client() as c:
         email = unique_email()
         codes = [

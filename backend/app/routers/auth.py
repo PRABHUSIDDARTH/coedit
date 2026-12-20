@@ -1,7 +1,7 @@
 import hmac
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
@@ -36,6 +36,9 @@ class RegisterIn(BaseModel):
 
 
 class AuthConfigOut(BaseModel):
+    #: whether the server can send mail at all; the web app hides what depends on it when not
+    mail_enabled: bool = False
+
     #: "open" = anyone; "invite" = an invite code field is useful; "closed" = no codes are set
     #: (listed addresses can still register)
     registration: Literal["open", "invite", "closed"]
@@ -111,9 +114,12 @@ async def _queue_verification_mail(db: DbSession, user: User, background: Backgr
 async def auth_config() -> AuthConfigOut:
     """What the sign-up page needs to know; public."""
     settings = get_settings()
+    mail = settings.mail_backend == "smtp"
     if settings.registration == "open":
-        return AuthConfigOut(registration="open")
-    return AuthConfigOut(registration="invite" if settings.invite_codes else "closed")
+        return AuthConfigOut(registration="open", mail_enabled=mail)
+    return AuthConfigOut(
+        registration="invite" if settings.invite_codes else "closed", mail_enabled=mail
+    )
 
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -221,12 +227,17 @@ class ResetIn(BaseModel):
     password: str = Field(min_length=8, max_length=256)
 
 
+#: a second request inside this window sends nothing and cancels nothing, so a stranger repeating
+#: someone's address can neither flood them nor keep invalidating the link they were sent
+RESET_COOLDOWN = timedelta(minutes=10)
+
+
 async def _send_reset_mail(email: str) -> None:
     """Runs after the answer has gone out, so a known and an unknown address cost the caller the
     same time: the lookup, the token and the send are all here."""
     async with SessionLocal() as db:
         user = await db.scalar(select(User).where(User.email == email))
-        if user is None:
+        if user is None or await email_tokens.recent_open(db, user.id, "reset", RESET_COOLDOWN):
             return
         token = await email_tokens.issue(db, user.id, "reset")
     await _send_quietly(
@@ -247,7 +258,8 @@ async def forgot_password(
     body: ForgotIn, request: Request, background: BackgroundTasks
 ) -> dict[str, str]:
     """Always the same answer, whether or not the address has an account."""
-    await enforce(request, "forgot", body.email)
+    # per address only: a per-email limit would let a stranger use up the owner's attempts
+    await enforce_ip(request, "forgot")
     background.add_task(_send_reset_mail, body.email.lower())
     return {}
 
@@ -274,6 +286,7 @@ async def reset_password(body: ResetIn, request: Request, db: DbSession) -> None
         .where(DeviceSession.user_id == row.user_id, DeviceSession.revoked_at.is_(None))
         .values(revoked_at=func.now())
     )
+    await email_tokens.cancel_all(db, row.user_id)
     await db.commit()
 
 
@@ -327,6 +340,7 @@ async def change_password(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is wrong")
     user.password_hash = await hash_password(body.new_password)
     await _revoke_other_sessions(db, user.id)
+    await email_tokens.cancel_all(db, user.id)
     await db.commit()
     await db.refresh(user)
     _set_session_cookie(response, user)  # this browser keeps working under the new version
@@ -365,13 +379,16 @@ async def request_email_change(
 
 
 @router.post("/email/confirm", status_code=status.HTTP_204_NO_CONTENT)
-async def confirm_email_change(body: TokenIn, request: Request, db: DbSession) -> None:
+async def confirm_email_change(
+    body: TokenIn, request: Request, db: DbSession, background: BackgroundTasks
+) -> None:
     """Public: the mailed token is the credential. Signs the account out everywhere, because
     the address that signed in is no longer the account's address."""
     await enforce_ip(request, "email_confirm")
     row = await email_tokens.consume(db, body.token, "change")
     if row is None or not row.new_email:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This link is invalid or has expired")
+    old_email = await db.scalar(select(User.email).where(User.id == row.user_id))
     try:
         await db.execute(
             update(User)
@@ -379,9 +396,24 @@ async def confirm_email_change(body: TokenIn, request: Request, db: DbSession) -
             .values(email=row.new_email, email_verified_at=func.now())
         )
         await _revoke_other_sessions(db, row.user_id)
+        await email_tokens.cancel_all(db, row.user_id)
         await db.commit()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(
             status.HTTP_409_CONFLICT, "That address is already in use by another account"
         ) from None
+    if old_email:
+        # the old address learns of it, with no link: this is the warning the real owner may need
+        background.add_task(
+            _send_quietly,
+            Mail(
+                to=old_email,
+                subject="Your Coedit email address was changed",
+                text=(
+                    "The email address of your Coedit account was changed, and you were signed "
+                    "out everywhere. If this was not you, contact the person who runs this Coedit "
+                    "right away: the account now belongs to the new address."
+                ),
+            ),
+        )

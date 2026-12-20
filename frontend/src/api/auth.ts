@@ -44,7 +44,7 @@ export function useMe() {
 export function useAuthConfig(enabled: boolean) {
   return useQuery({
     queryKey: ["auth-config"],
-    queryFn: () => api<{ registration: RegistrationMode }>("/auth/config"),
+    queryFn: () => api<{ registration: RegistrationMode; mail_enabled: boolean }>("/auth/config"),
     enabled,
     staleTime: 60_000,
   });
