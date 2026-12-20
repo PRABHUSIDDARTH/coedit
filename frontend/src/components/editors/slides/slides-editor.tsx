@@ -8,6 +8,8 @@ import { exportPptx } from "@/lib/pptx";
 import { ArrowDown, ArrowUp, ChevronDown, Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack, MessageSquare, BarChart3 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/api/auth";
+import type { ChartSource } from "@/lib/chart";
+import { readSheetRange, SnapshotError } from "@/lib/sheet-snapshot";
 import { downloadUrl, useTree, useUpload, type FileEntry } from "@/api/workspaces";
 import { ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
@@ -59,6 +61,8 @@ function capture(el: Element, pointerId: number) { try { el.setPointerCapture?.(
 function Surface({ session, file, synced, status, workspaceId }: { session: CollabSession; file: FileEntry; synced: boolean; status: string; workspaceId: string }) {
   const upload = useUpload(workspaceId);
   const tree = useTree(workspaceId);
+  const [updating, setUpdating] = useState(false);
+  const updateBusy = useRef(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const me = useMe().data!;
   const peers = usePeers(session.provider);
@@ -136,6 +140,25 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     if (!slide || readOnly) return;
     const id = addTable(doc, slide.id, 3, 3);
     if (id) selection.set([id]);
+  };
+  const UPDATE_FAILED: Record<string, string> = {
+    "no-access": "You can no longer open that sheet, so the chart was not updated.",
+    gone: "That sheet was deleted, so the chart was not updated.",
+    timeout: "The sheet took too long to open, so the chart was not updated.",
+    empty: "That range has no numbers now, so the chart was left as it was.",
+    range: "That range is not valid, so the chart was left as it was.",
+  };
+  /** Refresh a chart's data from its source sheet: one read, one undo step, and the chart untouched on any failure. */
+  const updateChart = async (slideId: string, id: string, source: ChartSource) => {
+    if (readOnly || updateBusy.current) return;
+    updateBusy.current = true; setUpdating(true);
+    try {
+      const data = await readSheetRange(source);
+      setChartData(doc, slideId, id, data, { ...source, at: new Date().toISOString() });
+      toast.success("Chart updated from the sheet");
+    } catch (e) {
+      toast.error(e instanceof SnapshotError ? UPDATE_FAILED[e.reason] : "The chart could not be updated from the sheet.");
+    } finally { updateBusy.current = false; setUpdating(false); }
   };
   const patch = useCallback((p: ElementPatch) => { if (slide && selIds.length && !readOnly) updateElements(doc, slide.id, selIds, p); }, [doc, slide, selIds, readOnly]);
 
@@ -379,6 +402,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
               {sel.type === "chart" && sel.chart && selEls.length === 1 && (
                 <ChartInspector chart={sel.chart} source={sel.source} canWrite={!readOnly}
                   sheetName={sel.source ? (tree.data?.files.find((f) => f.id === sel.source!.fileId)?.name ?? null) : null}
+                  updating={updating} onUpdate={sel.source ? () => void updateChart(slide.id, sel.id, sel.source!) : undefined}
                   onPatch={(p) => setChart(doc, slide.id, sel.id, p)} onData={(d) => setChartData(doc, slide.id, sel.id, d)} />
               )}
               {sel.type === "table" && sel.table && selEls.length === 1 && (() => {
