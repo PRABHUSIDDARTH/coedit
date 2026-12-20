@@ -75,6 +75,11 @@ describe("CommentsPanel", () => {
     await type(box, "yes");
     await act(async () => btn("Send reply").click()); expect(h.onReply).toHaveBeenCalledWith("a", "yes");
   });
+  it("Reply puts the caret in its box", async () => {
+    await mount([c("a", "s1")]);
+    await act(async () => btn("Reply").click());
+    expect(document.activeElement).toBe(document.querySelector('[data-comment="a"] textarea'));
+  });
   it("disables the composer at the cap and says so", async () => {
     await mount(Array.from({ length: MAX_COMMENTS }, (_, i) => c(`c${i}`, "s1")));
     expect(text()).toContain("This deck has the most comments it can hold.");

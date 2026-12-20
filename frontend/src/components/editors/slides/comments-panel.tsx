@@ -59,7 +59,7 @@ export function CommentsPanel(p: CommentsPanelProps) {
               </div>
               {p.canWrite && replying === c.id && (
                 <div className="mt-2 space-y-1">
-                  <Textarea value={replyDraft} maxLength={MAX_COMMENT_TEXT} onChange={(e) => setReplyDraft(e.target.value)} aria-label="Reply" rows={2} />
+                  <Textarea autoFocus value={replyDraft} maxLength={MAX_COMMENT_TEXT} onChange={(e) => setReplyDraft(e.target.value)} aria-label="Reply" rows={2} />
                   <Button type="button" size="sm" disabled={!replyDraft.trim()} onClick={() => { p.onReply(c.id, replyDraft.trim()); setReplying(null); setReplyDraft(""); }}>Send reply</Button>
                 </div>
               )}
