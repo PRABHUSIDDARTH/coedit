@@ -1,4 +1,4 @@
-import { flattenRich, type RichDoc } from "./slide-rich";
+import { flattenRich, RICH_LIMITS, sanitiseRich, type RichDoc, type RichNode } from "./slide-rich";
 import { DEFAULT_THEME, getTheme, resolveColor, resolveFont } from "./slide-themes";
 import { DEFAULTS, normaliseRotation, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
 
@@ -93,6 +93,54 @@ const solid = (el: Element | null | undefined): string => {
   return v && /^[0-9a-f]{6}$/i.test(v) ? `#${v.toLowerCase()}` : "";
 };
 
+/** The paragraphs and runs of an imported text shape as a rich doc: marks, alignment, bullets and numbers (nested by `lvl`), indent. Links keep their text only. */
+function readRichText(paras: Element[], sx: number, drop: (what: string) => void): RichDoc | null {
+  const blocks: RichNode[] = [];
+  const stack: { node: RichNode; level: number }[] = [];
+  for (const pEl of paras.slice(0, RICH_LIMITS.nodes)) {
+    const pPr = first(pEl, A, "pPr");
+    const lvl = Math.max(0, Math.min(8, Number(pPr?.getAttribute("lvl")) || 0));
+    const list = first(pPr, A, "buAutoNum") ? "orderedList" : first(pPr, A, "buChar") ? "bulletList" : "";
+    const algn = ({ l: "left", ctr: "center", r: "right" } as Record<string, string>)[pPr?.getAttribute("algn") ?? ""];
+    const content: RichNode[] = [];
+    for (const k of pEl.children) {
+      if (k.localName === "br") { content.push({ type: "hardBreak" }); continue; }
+      if (k.localName !== "r" && k.localName !== "fld") continue;
+      const text = first(k, A, "t")?.textContent ?? "";
+      if (!text) continue;
+      const rPr = first(k, A, "rPr");
+      const marks: NonNullable<RichNode["marks"]> = [];
+      if (rPr?.getAttribute("b") === "1") marks.push({ type: "bold" });
+      if (rPr?.getAttribute("i") === "1") marks.push({ type: "italic" });
+      const u = rPr?.getAttribute("u"); if (u && u !== "none") marks.push({ type: "underline" });
+      const st = rPr?.getAttribute("strike"); if (st && st !== "noStrike") marks.push({ type: "strike" });
+      const color = solid(rPr), sz = Number(rPr?.getAttribute("sz")) / 100;
+      const style: Record<string, unknown> = {};
+      if (color) style.color = color;
+      if (sz > 0) style.fontSize = `${Math.round(sz * 12700 * sx)}px`;
+      if (Object.keys(style).length) marks.push({ type: "textStyle", attrs: style });
+      const hl = first(first(rPr, A, "highlight"), A, "srgbClr")?.getAttribute("val");
+      if (hl && /^[0-9a-f]{6}$/i.test(hl)) marks.push({ type: "highlight", attrs: { color: `#${hl.toLowerCase()}` } });
+      if (first(rPr, A, "hlinkClick")) drop("hyperlink (kept as plain text)");
+      content.push({ type: "text", text, ...(marks.length ? { marks } : {}) });
+    }
+    const attrs: Record<string, unknown> = {};
+    if (algn) attrs.textAlign = algn;
+    if (!list && lvl) attrs.indent = lvl;
+    const para: RichNode = { type: "paragraph", ...(Object.keys(attrs).length ? { attrs } : {}), ...(content.length ? { content } : {}) };
+    if (!list) { stack.length = 0; blocks.push(para); continue; }
+    while (stack.length && (stack[stack.length - 1].level > lvl || (stack[stack.length - 1].level === lvl && stack[stack.length - 1].node.type !== list))) stack.pop();
+    if (!stack.length || stack[stack.length - 1].level < lvl) {
+      const node: RichNode = { type: list, content: [] };
+      const parent = stack[stack.length - 1]?.node.content?.at(-1);
+      if (parent) parent.content!.push(node); else blocks.push(node);
+      stack.push({ node, level: lvl });
+    }
+    stack[stack.length - 1].node.content!.push({ type: "listItem", content: [para] });
+  }
+  return sanitiseRich({ type: "doc", content: blocks });
+}
+
 /** Read a .pptx in the browser. Anything it cannot place (charts, SmartArt, pictures, tables, theme colours) is dropped and reported. */
 export async function parsePptx(file: File): Promise<PptxResult> {
   if (file.size > MAX_BYTES) throw new Error("That presentation is too large to import (limit 25 MB).");
@@ -172,6 +220,7 @@ export async function parsePptx(file: File): Promise<PptxResult> {
             type: "text", ...placed, text, fill, stroke: lnColor,
             fontSize: Math.max(8, Math.round((ptSize * 12700 * sx) )), bold: rPr?.getAttribute("b") === "1", italic: rPr?.getAttribute("i") === "1",
             color: solid(rPr) || DEFAULTS.color, align: algn === "ctr" ? "center" : algn === "r" ? "right" : "left",
+            rich: readRichText(paras, sx, drop) ?? undefined,
           };
           elements.push(el);
         } else if (name === "cxnSp" || geom === "line" || geom === "straightConnector1") {
