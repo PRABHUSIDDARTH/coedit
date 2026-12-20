@@ -941,6 +941,17 @@ describe("exporting a deck with motion", () => {
     await exportDeck();
     expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: transitions");
   });
+  it("names comments when the deck has a visible one, but not one on a deleted slide", async () => {
+    const sid = readDeck(box.doc)[0].id;
+    addComment(box.doc, { id: "u1", name: "Tester" }, { slideId: sid }, "hi"); await act(async () => {});
+    await exportDeck();
+    expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: comments");
+    toasts.info.mockClear();
+    box.doc.getArray("comments").delete(0, 1);
+    box.doc.getArray("comments").push([{ id: "x", slideId: "gone", author: "A", authorId: "u", text: "t", at: "", resolved: false, replies: [] }]); await act(async () => {});
+    await exportDeck();
+    expect(toasts.info).not.toHaveBeenCalled();
+  });
   it("names both when the deck has both", async () => {
     const sid = readDeck(box.doc)[0].id;
     setTransition(box.doc, [sid], { kind: "zoom", ms: 400 }); setAnim(box.doc, sid, [addElement(box.doc, sid, "rect")!], "fade"); await act(async () => {});

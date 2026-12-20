@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 import { CommentsPanel } from "./comments-panel";
 import { useComments } from "./use-comments";
-import { addComment, addReply, deleteComment, deleteReply, openCounts, setResolved, visibleComments } from "@/lib/slide-comments";
+import { addComment, addReply, deleteComment, deleteReply, openCounts, readComments, setResolved, visibleComments } from "@/lib/slide-comments";
 import { exportPptx } from "@/lib/pptx";
 import { ArrowDown, ArrowUp, ChevronDown, Table as TableIcon, Group, Shapes, Palette, RotateCw, Ungroup, Bold, Download, Image as ImageIcon, Circle, Copy, Italic, Minus, Play, Plus, Redo2, Square, Trash2, Type, Undo2, AlignCenter, AlignLeft, AlignRight, BringToFront, SendToBack, MessageSquare } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -521,7 +521,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
           <MessageSquare className="size-4" />
           {openTotal > 0 && <span aria-label={`${openTotal} open comments`} className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">{openTotal}</span>}
         </Button>
-        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => { downloadBlob(b, withExtension(file.name, ".pptx")); const left = leftOutOfPptx(deck); if (left.length) toast.info(`Left out of the .pptx: ${left.join(", ")}`); }).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
+        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => { downloadBlob(b, withExtension(file.name, ".pptx")); const left = leftOutOfPptx(deck, visibleComments(readComments(doc), slideIds(doc)).length); if (left.length) toast.info(`Left out of the .pptx: ${left.join(", ")}`); }).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" size="sm" aria-label="Present"><Play className="size-4" /> Present <ChevronDown className="size-3" /></Button></DropdownMenuTrigger>
