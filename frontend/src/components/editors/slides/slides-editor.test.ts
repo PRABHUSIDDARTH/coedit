@@ -462,6 +462,13 @@ describe("slides editor", () => {
       expect(box.awareness.setLocalStateField).toHaveBeenLastCalledWith("slideSel", null);
     });
   });
+
+  it("turns the selection handles with a rotated element", async () => {
+    await click(button("Add rectangle"));
+    updateElements(box.doc, readDeck(box.doc)[0].id, [elements()[0].id], { rot: 30 });
+    await act(async () => {});
+    expect(document.querySelector<HTMLElement>("[data-handles]")!.style.transform).toContain("rotate(30deg)");
+  });
 });
 
 function rgb(hex: string): string {

@@ -452,19 +452,19 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                   );
                 })}
                 {liveBounds && !editing && !readOnly && (
-                  <>
+                  <div data-handles style={{ position: "absolute", left: 0, top: 0, width: SLIDE_W, height: SLIDE_H, pointerEvents: "none", ...(selected && selEls[0].rot ? { transform: `rotate(${shown(selEls[0]).rot}deg)`, transformOrigin: `${liveBounds.x + liveBounds.w / 2}px ${liveBounds.y + liveBounds.h / 2}px` } : {}) }}>
                     {selEls.length > 1 && <div style={{ position: "absolute", left: liveBounds.x, top: liveBounds.y, width: liveBounds.w, height: liveBounds.h, outline: `${1 / scale}px dashed #3b82f6`, pointerEvents: "none" }} />}
                     {selected && (
                       <div role="presentation" data-handle="rotate" title="Rotate (Shift: 15° steps)" onPointerDown={(ev) => begin(ev, selEls[0], "rotate")}
-                        style={{ position: "absolute", touchAction: "none", left: liveBounds.x + liveBounds.w / 2 - HANDLE / 2 / scale, top: liveBounds.y - (HANDLE * 2.5) / scale, width: HANDLE / scale, height: HANDLE / scale, borderRadius: "50%", background: "#3b82f6", border: `${2 / scale}px solid #fff`, cursor: "grab", display: "grid", placeItems: "center" }}>
+                        style={{ pointerEvents: "auto", position: "absolute", touchAction: "none", left: liveBounds.x + liveBounds.w / 2 - HANDLE / 2 / scale, top: liveBounds.y - (HANDLE * 2.5) / scale, width: HANDLE / scale, height: HANDLE / scale, borderRadius: "50%", background: "#3b82f6", border: `${2 / scale}px solid #fff`, cursor: "grab", display: "grid", placeItems: "center" }}>
                         <RotateCw style={{ width: (HANDLE * 0.7) / scale, height: (HANDLE * 0.7) / scale, color: "#fff" }} aria-hidden />
                       </div>
                     )}
                     {(["nw", "ne", "sw", "se"] as Handle[]).map((h) => (
                       <div key={h} role="presentation" data-handle={h} onPointerDown={(ev) => begin(ev, selEls[0], h)}
-                        style={{ position: "absolute", touchAction: "none", width: HANDLE / scale, height: HANDLE / scale, background: "#fff", border: `${2 / scale}px solid #3b82f6`, left: (h.includes("w") ? liveBounds.x : liveBounds.x + liveBounds.w) - HANDLE / 2 / scale, top: (h.includes("n") ? liveBounds.y : liveBounds.y + liveBounds.h) - HANDLE / 2 / scale, cursor: `${h}-resize` }} />
+                        style={{ pointerEvents: "auto", position: "absolute", touchAction: "none", width: HANDLE / scale, height: HANDLE / scale, background: "#fff", border: `${2 / scale}px solid #3b82f6`, left: (h.includes("w") ? liveBounds.x : liveBounds.x + liveBounds.w) - HANDLE / 2 / scale, top: (h.includes("n") ? liveBounds.y : liveBounds.y + liveBounds.h) - HANDLE / 2 / scale, cursor: `${h}-resize` }} />
                     ))}
-                  </>
+                  </div>
                 )}
                 <PeerSelections peers={peers} slideId={slide.id} elements={slide.elements} scale={scale} />
                 {gesture?.guides.map((g, i) => (
