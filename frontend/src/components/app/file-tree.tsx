@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronRight, File as FileIcon, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, PenTool, Plus, Presentation, Table2, Upload, FileUp } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -12,13 +13,18 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { IMPORT_ACCEPT, parseImport } from "@/lib/importFile";
 import { setPendingImport } from "@/lib/pendingImport";
+import { TEMPLATES } from "@/lib/slide-templates";
 import { buildTree, type FolderNode } from "@/lib/tree";
 import { cn } from "@/lib/utils";
 
 export const fileHref = (f: Pick<FileEntry, "id" | "kind">) => `/app/${f.kind === "blob" ? "file" : f.kind}/${f.id}`;
 export const KIND_ICON: Record<FileKind, React.ElementType> = { doc: FileText, sheet: Table2, slides: Presentation, blob: FileIcon, canvas: PenTool };
 
+// Loaded only when "New slides" is chosen, so the slide theme fonts stay off other pages.
+const NewDeckDialog = dynamic(() => import("@/components/app/new-deck-dialog").then((m) => m.NewDeckDialog), { ssr: false });
+
 type Dialog =
+  | { type: "deck"; submit: (name: string, templateId: string) => void }
   | { type: "name"; title: string; label: string; initial?: string; confirm: string; submit: (name: string) => void }
   | { type: "confirm"; title: string; body: string; confirm: string; submit: () => void };
 
@@ -40,7 +46,21 @@ export function useFileActions(workspaceId: string, tree: Tree | undefined, onNa
 
   const actions = {
     editable,
-    newFile: (kind: "doc" | "sheet" | "slides" | "canvas", folderId: string | null) => setDialog({
+    newFile: (kind: "doc" | "sheet" | "slides" | "canvas", folderId: string | null) => setDialog(kind === "slides" ? {
+      type: "deck",
+      submit: (name, templateId) => {
+        done();
+        createFile.mutate({ name, kind, folder_id: folderId }, {
+          onSuccess: (f) => {
+            // as for an import: the editor that opens the empty deck writes the template into it, once
+            const deck = TEMPLATES.find((t) => t.id === templateId)?.content();
+            if (deck) setPendingImport(f.id, { kind: "slides", deck });
+            go(fileHref(f));
+          },
+          onError: (e) => toast.error(message(e)),
+        });
+      },
+    } : {
       type: "name", title: `New ${kind}`, label: "Name", initial: `Untitled ${kind}`, confirm: "Create",
       submit: (name) => { done(); createFile.mutate({ name, kind, folder_id: folderId }, { onSuccess: (f) => go(fileHref(f)), onError: (e) => toast.error(message(e)) }); },
     }),
@@ -79,6 +99,7 @@ export function useFileActions(workspaceId: string, tree: Tree | undefined, onNa
         } catch (err) { toast.error(message(err)); }
       }} />
       {dialog?.type === "name" && <NameDialog title={dialog.title} label={dialog.label} initial={dialog.initial} confirm={dialog.confirm} onSubmit={dialog.submit} onClose={done} />}
+      {dialog?.type === "deck" && <NewDeckDialog onSubmit={dialog.submit} onClose={done} />}
       {dialog?.type === "confirm" && <ConfirmDialog title={dialog.title} body={dialog.body} confirm={dialog.confirm} onConfirm={dialog.submit} onClose={done} />}
     </>
   );

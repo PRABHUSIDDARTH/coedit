@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, slideIds, updateElements } from "./slides";
+import { addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, slideIds, updateElements } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -79,5 +79,113 @@ describe("slides model", () => {
   });
   it("setText on a bare Y.Text works", () => {
     const d = new Y.Doc(); const t = d.getText("x"); t.insert(0, "abc"); setText(t, "abXc"); expect(t.toString()).toBe("abXc");
+  });
+});
+
+describe("slides v2 model: theme, rotation, opacity, roles", () => {
+  /** An element written with only v1's keys, as a v1 client would have. */
+  function v1Element(d: Y.Doc, slideId: string, fields: Record<string, unknown>): string {
+    const id = "v1-" + Math.random().toString(36).slice(2);
+    d.transact(() => {
+      const e = new Y.Map<unknown>();
+      for (const [k, v] of Object.entries({ x: 1, y: 2, w: 3, h: 4, z: 0, stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "", ...fields })) e.set(k, v);
+      const t = new Y.Text(); t.insert(0, String(fields.text ?? "")); e.set("text", t);
+      ((d.getMap("slides").get(slideId) as Y.Map<unknown>).get("elements") as Y.Map<unknown>).set(id, e);
+    });
+    return id;
+  }
+  const el = (d: Y.Doc, s: string, id: string) => readSlide(d, s)!.elements.find((e) => e.id === id)!;
+
+  it("reads v1 elements with the new defaults", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    const id = v1Element(d, s, { type: "rect", fill: "#e2e8f0" });
+    expect(el(d, s, id)).toMatchObject({ rot: 0, opacity: 1, role: "", font: "" });
+    expect(readSlide(d, s)!.layout).toBe("blank");
+    expect(readTheme(d)).toBe("classic");
+  });
+
+  it("normalises rotation and clamps opacity", () => {
+    expect([-90, 720, 45.5, NaN, "x", undefined].map(normaliseRotation)).toEqual([270, 0, 45.5, 0, 0, 0]);
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    const a = addElement(d, s, "rect", { opacity: 1.5 })!; const b = addElement(d, s, "rect", { opacity: -1 })!;
+    const c = addElement(d, s, "rect", { rot: -30 })!;
+    expect([el(d, s, a).opacity, el(d, s, b).opacity, el(d, s, c).rot]).toEqual([1, 0, 330]);
+  });
+
+  it("gives new toolbar elements and slides theme references, unless told otherwise", () => {
+    const d = new Y.Doc(); ensureDeck(d); const s = slideIds(d)[0];
+    expect(readSlide(d, s)!.bg).toBe("theme:bg");
+    expect(el(d, s, addElement(d, s, "text")!).color).toBe("theme:text");
+    expect(el(d, s, addElement(d, s, "rect")!).fill).toBe("theme:accent1");
+    expect(el(d, s, addElement(d, s, "ellipse")!).fill).toBe("theme:accent1");
+    expect(el(d, s, addElement(d, s, "line")!).stroke).toBe("theme:text");
+    expect(el(d, s, addElement(d, s, "rect", { fill: "#ff0000" })!).fill).toBe("#ff0000");
+    expect(readSlide(d, addSlide(d)!)!.bg).toBe("theme:bg");
+  });
+
+  it("setDeckTheme converts only v1's default colours, once, as one undo step", () => {
+    const d = new Y.Doc();
+    // a v1 deck: literal white slide, no meta.theme
+    d.transact(() => { d.getMap("meta").set("version", 1); }, "slides-init");
+    const s = addSlide(d)!;
+    d.transact(() => (d.getMap("slides").get(s) as Y.Map<unknown>).set("bg", "#ffffff"), "slides-init");
+    const text = v1Element(d, s, { type: "text", fill: "", text: "hi" });
+    const shape = v1Element(d, s, { type: "rect", fill: "#e2e8f0" });
+    const line = v1Element(d, s, { type: "line", fill: "", stroke: "#0f172a" });
+    const red = v1Element(d, s, { type: "rect", fill: "#ff0000" });
+    const h = createDeckHistory(d);
+    setDeckTheme(d, "midnight"); h.stopCapturing();
+    expect(readTheme(d)).toBe("midnight");
+    expect(readSlide(d, s)!.bg).toBe("theme:bg");
+    expect(el(d, s, text).color).toBe("theme:text");
+    expect(el(d, s, shape).fill).toBe("theme:accent1");
+    expect(el(d, s, line).stroke).toBe("theme:text");
+    expect(el(d, s, red).fill).toBe("#ff0000");
+    // a hand-set literal equal to a default, set after the deck has a theme, is left alone
+    updateElements(d, s, [red], { fill: "#e2e8f0" }); h.stopCapturing();
+    setDeckTheme(d, "forest");
+    expect(el(d, s, red).fill).toBe("#e2e8f0");
+    expect(readTheme(d)).toBe("forest");
+    h.undo(); h.undo();
+    expect(readTheme(d)).toBe("midnight");
+    h.undo();
+    expect(readTheme(d)).toBe("classic");
+    expect(el(d, s, shape).fill).toBe("#e2e8f0");
+  });
+
+  it("merges a theme switch with a concurrent move", () => {
+    const a = new Y.Doc(); const b = new Y.Doc(); ensureDeck(a); sync(a, b);
+    const s = slideIds(a)[0]; const r = addElement(a, s, "rect")!; sync(a, b);
+    setDeckTheme(a, "midnight");
+    updateElements(b, s, [r], { x: 500 });
+    sync(a, b);
+    for (const d of [a, b]) {
+      expect(readTheme(d)).toBe("midnight");
+      expect(readSlide(d, s)!.elements[0]).toMatchObject({ x: 500, fill: "theme:accent1" });
+    }
+  });
+
+  it("loadDeck keeps the theme and each slide's layout", () => {
+    const d = new Y.Doc();
+    loadDeck(d, { theme: "forest", slides: [{ bg: "theme:bg", notes: "", layout: "title", elements: [] }] });
+    expect(readTheme(d)).toBe("forest");
+    expect(readDeck(d)[0].layout).toBe("title");
+    const e = new Y.Doc();
+    loadDeck(e, { slides: [{ bg: "#ffffff", notes: "", elements: [] }] });
+    expect(readTheme(e)).toBe("classic");
+    expect(readDeck(e)[0].layout).toBe("blank");
+  });
+});
+
+describe("addSlide with a layout", () => {
+  it("creates the layout's placeholders in one undoable step", () => {
+    const d = new Y.Doc(); ensureDeck(d); const h = createDeckHistory(d);
+    const id = addSlide(d, 0, "two-columns")!;
+    const s = readSlide(d, id)!;
+    expect(s.layout).toBe("two-columns");
+    expect(s.elements.map((e) => e.role)).toEqual(["title", "body", "body"]);
+    expect(s.elements.map((e) => e.z)).toEqual([0, 1, 2]);
+    h.undo();
+    expect(slideIds(d)).toHaveLength(1);
   });
 });

@@ -1,4 +1,6 @@
 import * as Y from "yjs";
+import { placeholders } from "./slide-layouts";
+import { DEFAULT_THEME } from "./slide-themes";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
 export const SLIDE_W = 1280;
@@ -8,6 +10,8 @@ export const MAX_ELEMENTS = 500;
 
 export type ElementType = "text" | "rect" | "ellipse" | "line" | "image";
 export type Align = "left" | "center" | "right";
+/** Placeholder role: drives the theme font and the "Click to add …" prompt when the box is empty. */
+export type ElementRole = "" | "title" | "subtitle" | "body";
 
 /** Plain snapshot of one element. Text lives in a shared Y.Text; `text` here is its current value. */
 export interface SlideElement {
@@ -24,9 +28,16 @@ export interface SlideElement {
   align: Align;
   text: string;
   blobId: string;
+  /** Degrees, 0 <= rot < 360. */
+  rot: number;
+  /** 0 (invisible) to 1. */
+  opacity: number;
+  role: ElementRole;
+  /** "" (follow the role), "theme:title", "theme:body" or a font family. */
+  font: string;
 }
 
-export interface SlideSnapshot { id: string; bg: string; notes: string; elements: SlideElement[] }
+export interface SlideSnapshot { id: string; bg: string; notes: string; layout: string; elements: SlideElement[] }
 
 /** Transaction origin of this client's own edits; only this origin is undoable. */
 export const LOCAL_EDIT = Symbol("slides-local-edit");
@@ -41,7 +52,22 @@ const slides = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>("slides");
 export const DEFAULTS: Omit<SlideElement, "id" | "type" | "text"> = {
   x: 160, y: 120, w: 400, h: 120, z: 0,
   fill: "#e2e8f0", stroke: "", color: "#0f172a", fontSize: 32, bold: false, italic: false, align: "left", blobId: "",
+  rot: 0, opacity: 1, role: "", font: "",
 };
+
+/** What a new element gets from the toolbar: theme references, so a theme switch restyles it. */
+const THEMED: Partial<Record<ElementType, Partial<SlideElement>>> = {
+  text: { color: "theme:text" },
+  rect: { fill: "theme:accent1" },
+  ellipse: { fill: "theme:accent1" },
+  line: { stroke: "theme:text" },
+};
+
+/** Any value to 0 <= degrees < 360; anything that is not a finite number is 0. */
+export function normaliseRotation(v: unknown): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return 0;
+  return ((v % 360) + 360) % 360;
+}
 
 export function slideIds(doc: Y.Doc): string[] {
   return order(doc).toArray();
@@ -53,6 +79,7 @@ export function ensureDeck(doc: Y.Doc): void {
   editDeckUntracked(doc, () => {
     const meta = doc.getMap<unknown>("meta");
     meta.set("version", 1); meta.set("width", SLIDE_W); meta.set("height", SLIDE_H);
+    meta.set("theme", DEFAULT_THEME); // set from the start, so setDeckTheme never converts colours in a new deck
     addSlide(doc);
   });
 }
@@ -62,9 +89,10 @@ function editDeckUntracked(doc: Y.Doc, fn: () => void): void {
   doc.transact(fn, "slides-init");
 }
 
-function newSlideMap(bg = "#ffffff", notes = "", elements: [string, Y.Map<unknown>][] = []): Y.Map<unknown> {
+function newSlideMap(bg = "theme:bg", notes = "", elements: [string, Y.Map<unknown>][] = [], layout = ""): Y.Map<unknown> {
   const m = new Y.Map<unknown>();
   m.set("bg", bg);
+  if (layout) m.set("layout", layout);
   const n = new Y.Text(); if (notes) n.insert(0, notes);
   m.set("notes", n);
   const els = new Y.Map<Y.Map<unknown>>();
@@ -75,13 +103,15 @@ function newSlideMap(bg = "#ffffff", notes = "", elements: [string, Y.Map<unknow
 
 const uid = () => crypto.randomUUID();
 
-export function addSlide(doc: Y.Doc, afterIndex?: number): string | null {
+/** Add a slide after `afterIndex` (default: at the end) with a layout's placeholders, as one step. */
+export function addSlide(doc: Y.Doc, afterIndex?: number, layout = "blank"): string | null {
   if (order(doc).length >= MAX_SLIDES) return null;
   const id = uid();
   doc.transact(() => {
-    slides(doc).set(id, newSlideMap());
+    slides(doc).set(id, newSlideMap(undefined, "", [], layout === "blank" ? "" : layout));
     const at = afterIndex === undefined ? order(doc).length : Math.min(afterIndex + 1, order(doc).length);
     order(doc).insert(at, [id]);
+    for (const p of placeholders(layout)) addElement(doc, id, p.type, p); // joins this transaction
   }, doc.getMap("meta").size === 0 ? "slides-init" : LOCAL_EDIT);
   return id;
 }
@@ -182,7 +212,8 @@ export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init:
     const spot = init.x === undefined && init.y === undefined
       ? freeSpot([...els.values()].map((e) => ({ x: num(e.get("x"), DEFAULTS.x), y: num(e.get("y"), DEFAULTS.y) })), DEFAULTS.x, DEFAULTS.y)
       : {};
-    const base = { ...DEFAULTS, ...spot, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...init, z };
+    const themed = Object.fromEntries(Object.entries(THEMED[type] ?? {}).filter(([k]) => !(k in init)));
+    const base = { ...DEFAULTS, ...spot, ...(type === "text" ? { fill: "", w: 560, h: 90 } : {}), ...(type === "line" ? { fill: "", stroke: "#0f172a", h: 0, w: 320 } : {}), ...themed, ...init, z };
     const e = new Y.Map<unknown>();
     e.set("type", type);
     for (const [k, v] of Object.entries(base)) if (k !== "text" && k !== "id" && k !== "type") e.set(k, v);
@@ -227,6 +258,38 @@ export function restack(doc: Y.Doc, slideId: string, id: string, where: "front" 
   editDeck(doc, () => e.set("z", where === "front" ? Math.max(...zs) + 1 : Math.min(...zs) - 1));
 }
 
+/** The deck's theme id; v1 decks have none and look like "classic". */
+export function readTheme(doc: Y.Doc): string {
+  const t = doc.getMap<unknown>("meta").get("theme");
+  return typeof t === "string" && t ? t : DEFAULT_THEME;
+}
+
+/** v1's literal defaults and the theme references they become on a deck's first theme choice. */
+const V1_DEFAULTS = { bg: "#ffffff", text: "#0f172a", fill: "#e2e8f0" } as const;
+
+/**
+ * Switch the deck's theme (one undoable step). The first time a v1 deck (no `meta.theme`) gets a
+ * theme, its untouched v1 default colours become theme references so the deck restyles; after
+ * that only `meta.theme` changes, and colours someone picked stay as they are.
+ */
+export function setDeckTheme(doc: Y.Doc, id: string): void {
+  const meta = doc.getMap<unknown>("meta");
+  editDeck(doc, () => {
+    if (!meta.has("theme")) {
+      slides(doc).forEach((s) => {
+        if (s.get("bg") === V1_DEFAULTS.bg) s.set("bg", "theme:bg");
+        (s.get("elements") as Y.Map<Y.Map<unknown>>).forEach((e) => {
+          const type = e.get("type");
+          if (type === "text" && e.get("color") === V1_DEFAULTS.text) e.set("color", "theme:text");
+          if ((type === "rect" || type === "ellipse") && e.get("fill") === V1_DEFAULTS.fill) e.set("fill", "theme:accent1");
+          if (type === "line" && e.get("stroke") === V1_DEFAULTS.text) e.set("stroke", "theme:text");
+        });
+      });
+    }
+    meta.set("theme", id);
+  });
+}
+
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown, d: string) => (typeof v === "string" ? v : d);
 
@@ -246,10 +309,14 @@ export function readSlide(doc: Y.Doc, id: string): SlideSnapshot | null {
       align: (["left", "center", "right"].includes(e.get("align") as string) ? e.get("align") : "left") as Align,
       text: (e.get("text") as Y.Text | undefined)?.toString() ?? "",
       blobId: str(e.get("blobId"), ""),
+      rot: normaliseRotation(e.get("rot")),
+      opacity: Math.min(1, Math.max(0, num(e.get("opacity"), 1))),
+      role: (["title", "subtitle", "body"].includes(e.get("role") as string) ? e.get("role") : "") as ElementRole,
+      font: str(e.get("font"), ""),
     });
   });
   elements.sort((a, b) => a.z - b.z || a.id.localeCompare(b.id));
-  return { id, bg: str(s.get("bg"), "#ffffff"), notes: (s.get("notes") as Y.Text | undefined)?.toString() ?? "", elements };
+  return { id, bg: str(s.get("bg"), "#ffffff"), notes: (s.get("notes") as Y.Text | undefined)?.toString() ?? "", layout: str(s.get("layout"), "blank") || "blank", elements };
 }
 
 export function readDeck(doc: Y.Doc): SlideSnapshot[] {
@@ -258,7 +325,8 @@ export function readDeck(doc: Y.Doc): SlideSnapshot[] {
 
 /** Undo and redo for this client's own edits to the whole deck; collaborators' changes are never touched. */
 export function createDeckHistory(doc: Y.Doc): Y.UndoManager {
-  return new Y.UndoManager([order(doc), slides(doc)], { trackedOrigins: new Set([LOCAL_EDIT]), captureTimeout: 400 });
+  // meta too: a theme switch is an undoable edit. Setup and imports write meta under untracked origins.
+  return new Y.UndoManager([order(doc), slides(doc), doc.getMap("meta")], { trackedOrigins: new Set([LOCAL_EDIT]), captureTimeout: 400 });
 }
 
 /** Clamp a rectangle so some of it stays on the slide. */
@@ -270,13 +338,14 @@ export function clampRect(r: { x: number; y: number; w: number; h: number }) {
 export type ImportedElement = Partial<SlideElement> & { type: ElementType };
 
 /** Plain deck content, as read from a .pptx. */
-export interface DeckContent { slides: { bg: string; notes: string; elements: ImportedElement[] }[] }
+export interface DeckContent { theme?: string; slides: { bg: string; notes: string; layout?: string; elements: ImportedElement[] }[] }
 
 /** Fill an empty deck from parsed content in one non-undoable step. Replaces the placeholder first slide. */
 export function loadDeck(doc: Y.Doc, content: DeckContent): void {
   doc.transact(() => {
     const meta = doc.getMap<unknown>("meta");
     meta.set("version", 1); meta.set("width", SLIDE_W); meta.set("height", SLIDE_H);
+    meta.set("theme", content.theme ?? DEFAULT_THEME); // set, so a later theme switch converts nothing in imported decks
     const arr = order(doc);
     arr.delete(0, arr.length);
     slides(doc).clear();
@@ -290,7 +359,7 @@ export function loadDeck(doc: Y.Doc, content: DeckContent): void {
         return [uid(), e];
       });
       const id = uid();
-      slides(doc).set(id, newSlideMap(s.bg || "#ffffff", s.notes, els));
+      slides(doc).set(id, newSlideMap(s.bg || "#ffffff", s.notes, els, s.layout ?? ""));
       arr.push([id]);
     }
     if (arr.length === 0) addSlideRaw(doc);

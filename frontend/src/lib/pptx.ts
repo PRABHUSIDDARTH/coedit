@@ -1,12 +1,16 @@
-import { DEFAULTS, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
+import { DEFAULT_THEME, getTheme, resolveColor, resolveFont } from "./slide-themes";
+import { DEFAULTS, normaliseRotation, SLIDE_H, SLIDE_W, type DeckContent, type ImportedElement, type SlideSnapshot } from "./slides";
 
 const PX_PER_INCH = SLIDE_W / (13.333); // 96
 const inch = (px: number) => px / PX_PER_INCH;
 const hex = (c: string) => c.replace("#", "").toUpperCase();
 
 /** Build a .pptx from a deck snapshot. `imageData` returns a data URL for a stored image, or null to leave it out. */
-export async function exportPptx(deck: SlideSnapshot[], title: string, imageData?: (blobId: string) => Promise<string | null>): Promise<Blob> {
+/** Theme references are written as the theme's literal colours and font names; PowerPoint has no link back to the theme. */
+export async function exportPptx(deck: SlideSnapshot[], title: string, imageData?: (blobId: string) => Promise<string | null>, themeId: string = DEFAULT_THEME): Promise<Blob> {
   const { default: PptxGenJS } = await import("pptxgenjs");
+  const theme = getTheme(themeId);
+  const col = (v: string) => hex(resolveColor(v, theme));
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_16x9"; // 10 x 5.625 in; we define our own 13.333 x 7.5 below
   pptx.defineLayout({ name: "COEDIT", width: 13.333, height: 7.5 });
@@ -14,22 +18,25 @@ export async function exportPptx(deck: SlideSnapshot[], title: string, imageData
   pptx.title = title;
   for (const s of deck) {
     const slide = pptx.addSlide();
-    slide.background = { color: hex(s.bg) };
+    slide.background = { color: col(s.bg) || "FFFFFF" };
     if (s.notes) slide.addNotes(s.notes);
     for (const e of s.elements) {
       const pos = { x: inch(e.x), y: inch(e.y), w: inch(e.w), h: inch(e.h) };
+      const look = { rotate: e.rot || undefined };
+      const transparency = e.opacity < 1 ? Math.round((1 - e.opacity) * 100) : undefined;
       if (e.type === "text") {
+        if (e.role && !e.text.trim()) continue; // an empty placeholder: only a prompt on the editing stage
         slide.addText(e.text, {
-          ...pos, fontSize: e.fontSize * 0.75, bold: e.bold, italic: e.italic, align: e.align, color: hex(e.color), fontFace: "Arial",
-          valign: "top", margin: 0, fill: e.fill ? { color: hex(e.fill) } : undefined,
+          ...pos, ...look, fontSize: e.fontSize * 0.75, bold: e.bold, italic: e.italic, align: e.align, color: col(e.color), transparency,
+          fontFace: resolveFont(e.font, theme, e.role).pptx, valign: "top", margin: 0, fill: e.fill ? { color: col(e.fill), transparency } : undefined,
         });
       } else if (e.type === "image") {
         const data = e.blobId && imageData ? await imageData(e.blobId) : null;
-        if (data) slide.addImage({ data, ...pos, sizing: { type: "contain", w: pos.w, h: pos.h } });
+        if (data) slide.addImage({ data, ...pos, ...look, transparency, sizing: { type: "contain", w: pos.w, h: pos.h } });
       } else if (e.type === "line") {
-        slide.addShape("line", { ...pos, h: 0, line: { color: hex(e.stroke || "#0f172a"), width: 3 } });
+        slide.addShape("line", { ...pos, ...look, h: 0, line: { color: col(e.stroke || "#0f172a"), width: 3, transparency } });
       } else if (e.type === "rect" || e.type === "ellipse") {
-        slide.addShape(e.type === "rect" ? "rect" : "ellipse", { ...pos, fill: e.fill ? { color: hex(e.fill) } : { type: "none" }, line: e.stroke ? { color: hex(e.stroke), width: 2 } : { type: "none" } });
+        slide.addShape(e.type === "rect" ? "rect" : "ellipse", { ...pos, ...look, fill: e.fill ? { color: col(e.fill), transparency } : { type: "none" }, line: e.stroke ? { color: col(e.stroke), width: 2, transparency } : { type: "none" } });
       }
     }
   }
@@ -117,6 +124,7 @@ export async function parsePptx(file: File): Promise<PptxResult> {
         if (off && ext) box = { x: Number(off.getAttribute("x")) * sx, y: Number(off.getAttribute("y")) * sy, w: Number(ext.getAttribute("cx")) * sx, h: Number(ext.getAttribute("cy")) * sy };
         else if (text) { box = { x: 80, y: 60 + stack * 120, w: SLIDE_W - 160, h: 100 }; stack++; } // a placeholder that inherits its place from the layout
         else continue;
+        const placed = { ...box, rot: normaliseRotation(Number(xfrm?.getAttribute("rot") ?? 0) / 60000) }; // OOXML: 60000ths of a degree
         const lnColor = solid(first(spPr, A, "ln"));
         const fill = solid(spPr);
         if (text) {
@@ -126,17 +134,17 @@ export async function parsePptx(file: File): Promise<PptxResult> {
           const ptSize = Number(rPr?.getAttribute("sz")) / 100 || 18;
           const algn = first(firstPara, A, "pPr")?.getAttribute("algn");
           const el: ImportedElement = {
-            type: "text", ...box, text, fill, stroke: lnColor,
+            type: "text", ...placed, text, fill, stroke: lnColor,
             fontSize: Math.max(8, Math.round((ptSize * 12700 * sx) )), bold: rPr?.getAttribute("b") === "1", italic: rPr?.getAttribute("i") === "1",
             color: solid(rPr) || DEFAULTS.color, align: algn === "ctr" ? "center" : algn === "r" ? "right" : "left",
           };
           elements.push(el);
         } else if (name === "cxnSp" || geom === "line" || geom === "straightConnector1") {
-          elements.push({ type: "line", ...box, h: 0, stroke: lnColor || "#0f172a", fill: "" });
-        } else if (geom === "ellipse") elements.push({ type: "ellipse", ...box, fill: fill || "", stroke: lnColor });
+          elements.push({ type: "line", ...placed, h: 0, stroke: lnColor || "#0f172a", fill: "" });
+        } else if (geom === "ellipse") elements.push({ type: "ellipse", ...placed, fill: fill || "", stroke: lnColor });
         else {
           if (geom !== "rect") drop(`a ${geom} shape (drawn as a rectangle)`);
-          elements.push({ type: "rect", ...box, fill: fill || "", stroke: lnColor });
+          elements.push({ type: "rect", ...placed, fill: fill || "", stroke: lnColor });
         }
       } else if (name === "pic") drop("a picture");
       else if (name === "graphicFrame") drop("a table, chart or diagram");

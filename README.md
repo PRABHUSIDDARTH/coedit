@@ -149,6 +149,13 @@ A chat panel answers questions from a workspace's documents, sheets and comments
 - **Database role:** row-level security on the search index only applies when the API connects as the `coedit_app` role, which `deploy/prod` now sets up (`DATABASE_URL` for the API, `MIGRATION_DATABASE_URL` for migrations); the development compose file still uses one owner role, where it does nothing. Existing installs must run `deploy/prod/scripts/create_app_role.sh` once ([DEPLOY.md](docs/DEPLOY.md#database-roles)). Tested against local PostgreSQL 16, not the production stack.
 - New direct dependencies: `pycrdt`, `onnxruntime`, `tokenizers`, `numpy`. The model weights (bge-small-en-v1.5, MIT per its model card; see docs/RAG.md) are downloaded separately and not committed.
 
+## Slide themes and templates
+
+A deck has one of six themes (classic, midnight, sunrise, forest, paper, bold) that sets its background, text colours, an accent palette and a title and body font; colours picked from the theme palette follow a theme switch, hand-picked ones stay. New slides can start from a layout (title, title and content, two columns, section header, title only, blank), and "New slides" offers Blank or five starter decks written for coedit (no images). Design: [docs/superpowers/specs/2026-12-20-slides-v2-design.md](docs/superpowers/specs/2026-12-20-slides-v2-design.md).
+
+- Theme fonts: Lora, Playfair Display, Source Serif 4 and Space Grotesk, all under the SIL Open Font License, plus the Inter and Sora the app already uses. They come through `next/font/google`, which downloads them when the web image is built and serves them from the app (no request to Google at runtime), and load only in the slides editor and the "New slides" dialog. No new npm dependency.
+- Exported .pptx files name the same fonts; PowerPoint substitutes a font that is not installed.
+
 ## Honest status
 
 - **Checked in a browser:** Canvas, on 2026-11-16/17, before this branch's changes: persists after reload, read-only for viewers, exports open, no console or CSP errors, stale-save conflicts ([record](docs/CANVAS_BROWSER_CHECK.md)). For docs and sheets, an earlier written audit records browser automation in one Chrome profile and a scripted second user, **not two people in two real browsers**. No browser check of the Fix mistakes panel or the survey screens is recorded.
