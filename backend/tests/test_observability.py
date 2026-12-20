@@ -125,3 +125,20 @@ async def test_a_span_has_the_route_and_status_and_never_the_url(monkeypatch):
     }
     assert format(span.context.trace_id, "032x") == "0af7651916cd43dd8448eb211c80319c"
     assert "SECRETTOKEN" not in repr(span.to_json()) and "hunter2" not in repr(span.to_json())
+
+
+def test_importing_the_council_pipeline_first_does_not_hit_a_circular_import() -> None:
+    """Registering the runs collector used to call collect() at import time, which read
+    pipeline._tasks while pipeline was still importing observability. It only broke when
+    pipeline was the first app module imported, so the shared pytest process hid it."""
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-c", "import app.council.pipeline"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-800:]
