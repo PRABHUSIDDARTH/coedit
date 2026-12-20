@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { placeholders } from "./slide-layouts";
 import { DEFAULT_THEME } from "./slide-themes";
+import type { Rect } from "./slide-arrange";
 import { isShapeKind, type ShapeKind } from "./slide-shapes";
 
 /** Slide canvas size in design pixels; the stage scales it to fit. */
@@ -249,6 +250,50 @@ export function updateElements(doc: Y.Doc, slideId: string, ids: string[], patch
       for (const [k, v] of Object.entries(patch)) if (e.get(k) !== v) e.set(k, v);
     }
   });
+}
+
+/** Move several elements together as one step; ids that no longer exist are skipped. */
+export function moveElements(doc: Y.Doc, slideId: string, ids: string[], dx: number, dy: number): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  editDeck(doc, () => {
+    for (const id of ids) {
+      const e = els.get(id);
+      if (e) { e.set("x", num(e.get("x"), DEFAULTS.x) + dx); e.set("y", num(e.get("y"), DEFAULTS.y) + dy); }
+    }
+  });
+}
+
+/** Write boxes for several elements as one step (align, distribute, multi-resize); missing ids are skipped. */
+export function setElementRects(doc: Y.Doc, slideId: string, rects: Record<string, Rect>): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  editDeck(doc, () => {
+    for (const [id, r] of Object.entries(rects)) {
+      const e = els.get(id);
+      if (!e) continue;
+      for (const k of ["x", "y", "w", "h"] as const) if (e.get(k) !== r[k]) e.set(k, r[k]);
+    }
+  });
+}
+
+/** Group existing elements under a fresh id (leaving any old group). Needs two or more; returns the id. */
+export function groupElements(doc: Y.Doc, slideId: string, ids: string[]): string | null {
+  const els = elementsOf(doc, slideId);
+  const present = [...new Set(ids)].filter((id) => els?.has(id));
+  if (!els || present.length < 2) return null;
+  const gid = uid();
+  editDeck(doc, () => present.forEach((id) => els.get(id)!.set("groupId", gid)));
+  return gid;
+}
+
+/** Dissolve every group the given elements belong to. */
+export function ungroupElements(doc: Y.Doc, slideId: string, ids: string[]): void {
+  const els = elementsOf(doc, slideId);
+  if (!els) return;
+  const gids = new Set(ids.map((id) => str(els.get(id)?.get("groupId"), "")).filter(Boolean));
+  if (gids.size === 0) return;
+  editDeck(doc, () => els.forEach((e) => { if (gids.has(str(e.get("groupId"), ""))) e.set("groupId", ""); }));
 }
 
 export function setElementText(doc: Y.Doc, slideId: string, id: string, text: string): void {
