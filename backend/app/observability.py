@@ -69,6 +69,10 @@ _UNMATCHED = "unmatched"
 class _PoolCollector:
     """Reads the SQLAlchemy pool at scrape time, so it costs nothing between scrapes."""
 
+    def describe(self):  # type: ignore[no-untyped-def]
+        # Without this, REGISTRY.register() calls collect() at import time to learn the names.
+        return []
+
     def collect(self):  # type: ignore[no-untyped-def]
         from app.db import engine  # late: importing db builds the engine
 
@@ -92,6 +96,10 @@ class _PoolCollector:
 
 
 class _RunsCollector:
+    def describe(self):  # type: ignore[no-untyped-def]
+        # collect() imports the pipeline, which imports this module: do not run it on register.
+        return []
+
     def collect(self):  # type: ignore[no-untyped-def]
         from app.council import pipeline
 

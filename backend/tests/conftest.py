@@ -10,6 +10,16 @@ import asyncpg
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+# The suite must not depend on the developer's shell: a provider key or base URL exported there
+# (ANTHROPIC_BASE_URL for a proxy, OPENAI_API_KEY, ...) changes what the adapters and the
+# "base URL must be unset" guards see. Dropped before anything imports Settings.
+for _name in [
+    n
+    for n in os.environ
+    if n.startswith(("ANTHROPIC_", "OPENAI_", "GOOGLE_", "GEMINI_")) or n.endswith("_BASE_URL")
+]:
+    del os.environ[_name]
+
 # Test-only secrets, set before app modules import Settings.
 os.environ.setdefault("APP_SECRET", "test-app-secret-0123456789abcdefghij")
 os.environ.setdefault("WS_TICKET_SECRET", "test-ws-secret-0123456789abcdefghijk")
