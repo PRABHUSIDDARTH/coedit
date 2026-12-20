@@ -1,0 +1,19 @@
+# Second compose file for the browser end-to-end run (e2e/run.sh). Used together with the root
+# docker-compose.yml, as its own project `coedit_e2e`: own database volume, own ports, own secrets
+# (e2e/.env.e2e, generated per run). Nothing here touches the `coedit` project or its volume.
+name: coedit_e2e
+
+services:
+  db:
+    ports: !override ["127.0.0.1:55433:5432"]
+  api:
+    env_file: !override ["./e2e/.env.e2e"]
+    ports: !override ["127.0.0.1:18000:8000"]
+  sync:
+    env_file: !override ["./e2e/.env.e2e"]
+    ports: !override ["127.0.0.1:11234:1234"]
+  web:
+    build:
+      args:
+        NEXT_PUBLIC_SYNC_URL: ws://127.0.0.1:11234
+    ports: !override ["127.0.0.1:15173:3000"]
