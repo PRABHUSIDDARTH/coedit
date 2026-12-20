@@ -17,8 +17,8 @@ import { seatForUser } from "@/lib/seats";
 import { alignRects, boundsOf, distributeRects, expandGroups, scaleRects, snapRect, type Guide, type Rect } from "@/lib/slide-arrange";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
-  addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
-  setElementRects, ungroupElements, normaliseRotation, readTheme, setDeckTheme, setElementText, setNotes, setSlideBg, SLIDE_H, SLIDE_W, TEXT_PLACEHOLDER, updateElements, type ElementPatch, type ElementType, type SlideElement,
+  addElement, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
+  setElementRects, ungroupElements, normaliseRotation, readTheme, setDeckTheme, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
 // Bigger grab handles on touch screens.
@@ -27,10 +27,11 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 import { cn } from "@/lib/utils";
 import { Present } from "./present";
+import { RichEditor } from "./rich-editor";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LAYOUTS } from "@/lib/slide-layouts";
 import { SHAPES } from "@/lib/slide-shapes";
-import { FONT_CHOICES, getTheme, resolveColor, THEME_TOKENS, THEMES, type SlideTheme } from "@/lib/slide-themes";
+import { FONT_CHOICES, getTheme, resolveColor, themeVars, THEME_TOKENS, THEMES, type SlideTheme } from "@/lib/slide-themes";
 import { slideFontsClass } from "./fonts";
 import { ElementView, SlideView, textStyle } from "./slide-view";
 import { ArrangeMenu } from "./arrange-menu";
@@ -120,19 +121,18 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   usePageMeta({ title: file.name, kind: "slides", peers: [{ id: me.id, name: me.display_name, seat: seatForUser(me.id) }, ...peers] });
 
   const scale = stageW / SLIDE_W;
-  // Save the edit box's text whenever it goes away, however that happens (a click on the stage, another
-  // slide, Present, a new box). React does not fire blur on an element it removes, so blur alone lost text.
   const slideId = slide?.id;
-  const editRef = useCallback((el: HTMLTextAreaElement | null) => {
-    if (!el || !slideId || !editing || readOnly) return;
-    return () => setElementText(doc, slideId, editing, el.value);
-  }, [doc, slideId, editing, readOnly]);
+  /** Enter edit mode: a v1 box gets its rich fragment first (one undo step), then the in-box editor opens. */
+  const startEditing = useCallback((id: string) => {
+    if (readOnly || !slideId) return;
+    if (ensureRich(doc, slideId, id)) setEditing(id);
+  }, [doc, slideId, readOnly]);
   const patch = useCallback((p: ElementPatch) => { if (slide && selIds.length && !readOnly) updateElements(doc, slide.id, selIds, p); }, [doc, slide, selIds, readOnly]);
 
   const add = (type: ElementType, init: Partial<SlideElement> = {}) => {
     if (!slide || readOnly) return;
     const id = addElement(doc, slide.id, type, init);
-    if (id) { selection.set([id]); if (type === "text") setEditing(id); }
+    if (id) { selection.set([id]); if (type === "text") startEditing(id); }
   };
 
   const imageUrl = useCallback((blobId: string) => downloadUrl(blobId, 1), []);
@@ -261,7 +261,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     if (readOnly) return;
     if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); duplicate(); return; }
     if (selIds.length && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); deleteElements(doc, slide.id, selIds); selection.clear(); }
-    else if (selected && sel && e.key === "Enter" && sel.type === "text") { e.preventDefault(); setEditing(sel.id); }
+    else if (selected && sel && e.key === "Enter" && sel.type === "text") { e.preventDefault(); startEditing(sel.id); }
     else if (selIds.length && e.key.startsWith("Arrow")) {
       e.preventDefault(); const s = e.shiftKey ? 10 : 1;
       moveElements(doc, slide.id, selIds, e.key === "ArrowRight" ? s : e.key === "ArrowLeft" ? -s : 0, e.key === "ArrowDown" ? s : e.key === "ArrowUp" ? -s : 0);
@@ -433,16 +433,13 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                   const e = shown(raw); const isSel = selIds.includes(e.id); const isEditing = e.id === editing;
                   return (
                     <div key={e.id}>
-                      {isEditing ? (
-                        <textarea ref={editRef} autoFocus aria-label="Edit text" defaultValue={e.text}
-                          // Typing replaces the placeholder; real text keeps the caret at its end (focus alone puts it at the start).
-                          onFocus={(ev) => { const t = ev.currentTarget; if (t.value === TEXT_PLACEHOLDER) t.select(); else t.setSelectionRange(t.value.length, t.value.length); }}
-                          onBlur={(ev) => { setElementText(doc, slide.id, e.id, ev.target.value); setEditing(null); }}
-                          onKeyDown={(ev) => { if (ev.key === "Escape") (ev.target as HTMLTextAreaElement).blur(); }}
-                          onPointerDown={(ev) => ev.stopPropagation()}
-                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: Math.max(e.h, 40), ...textStyle(e, theme), background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", resize: "none" }} />
+                      {isEditing && richFragment(doc, slide.id, e.id) ? (
+                        <RichEditor fragment={richFragment(doc, slide.id, e.id)!} provider={session.provider} editable={!readOnly}
+                          user={{ id: me.id, name: me.display_name, color: `var(--seat-${seatForUser(me.id)})` }}
+                          onExit={() => setEditing(null)} onClose={() => mirrorRichText(doc, slide.id, e.id)}
+                          style={{ position: "absolute", left: e.x, top: e.y, width: e.w, minHeight: Math.max(e.h, 40), boxSizing: "border-box", ...textStyle(e, theme), ...themeVars(theme), background: "rgba(255,255,255,0.85)", outline: "2px solid #3b82f6", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} />
                       ) : (
-                        <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (!readOnly && e.type === "text") setEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
+                        <div onPointerDown={(ev) => begin(ev, raw, "move")} onDoubleClick={() => { if (e.type === "text") startEditing(e.id); }} style={{ cursor: readOnly ? "default" : "move", touchAction: "none" }}>
                           <ElementView e={e} theme={theme} imageUrl={imageUrl} prompts={!readOnly} />
                           {/* A wider hit area so thin lines can be picked up. */}
                           <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />

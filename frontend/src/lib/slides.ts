@@ -240,6 +240,23 @@ export function ensureRich(doc: Y.Doc, slideId: string, id: string): Y.XmlFragme
   return frag;
 }
 
+/** The element's live `rich` fragment, or null (v1 box, missing element). */
+export function richFragment(doc: Y.Doc, slideId: string, id: string): Y.XmlFragment | null {
+  const f = elementsOf(doc, slideId)?.get(id)?.get("rich");
+  return f instanceof Y.XmlFragment ? f : null;
+}
+
+/** Origin of the plain-text copy kept for older clients: not undoable, not an edit of its own. */
+export const MIRROR_ORIGIN = Symbol("slides-text-mirror");
+
+/** Copy a rich box's plain text into its `text` Y.Text so a client that only knows `text` shows the current words. */
+export function mirrorRichText(doc: Y.Doc, slideId: string, id: string): void {
+  const e = elementsOf(doc, slideId)?.get(id); const f = e?.get("rich"); const t = e?.get("text");
+  if (!(f instanceof Y.XmlFragment) || !(t instanceof Y.Text)) return;
+  const next = plainOf(readRich(f));
+  if (t.toString() !== next) doc.transact(() => setText(t, next), MIRROR_ORIGIN);
+}
+
 export function addElement(doc: Y.Doc, slideId: string, type: ElementType, init: Partial<SlideElement> = {}): string | null {
   const els = elementsOf(doc, slideId);
   if (!els || els.size >= MAX_ELEMENTS) return null;

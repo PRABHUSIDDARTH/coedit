@@ -96,3 +96,12 @@ export function safeColour(v: unknown, fallback = ""): string {
 export function safeFont(v: unknown): string {
   return v === "theme:title" || v === "theme:body" || (typeof v === "string" && FONT_CHOICES.includes(v)) ? v : "";
 }
+
+/** CSS for a colour stored in a deck: a `theme:` token becomes a variable (see `themeVars`), a hex stays. Used where a library writes the style itself. */
+export function cssColour(v: string): string {
+  return v.startsWith("theme:") && (THEME_TOKENS as string[]).includes(v.slice(6)) ? `var(--slide-${v.slice(6)})` : safeColour(v);
+}
+/** The variables `cssColour` refers to, for the element that holds an editor. */
+export function themeVars(theme: SlideTheme): Record<string, string> {
+  return Object.fromEntries(THEME_TOKENS.map((t) => [`--slide-${t}`, theme.colors[t]]));
+}

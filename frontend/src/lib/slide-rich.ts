@@ -1,11 +1,11 @@
 import { Extension, getSchema, type Extensions } from "@tiptap/core";
 import Highlight from "@tiptap/extension-highlight";
 import TextAlign from "@tiptap/extension-text-align";
-import { Color, FontSize, TextStyle } from "@tiptap/extension-text-style";
+import { FontSize, TextStyle } from "@tiptap/extension-text-style";
 import StarterKit from "@tiptap/starter-kit";
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
-import { safeColour } from "./slide-themes";
+import { cssColour, safeColour } from "./slide-themes";
 
 /** A ProseMirror JSON node. Anything that did not come from our own editor goes through `sanitiseRich` first. */
 export interface RichNode { type: string; attrs?: Record<string, unknown>; content?: RichNode[]; text?: string; marks?: { type: string; attrs?: Record<string, unknown> }[] }
@@ -23,10 +23,36 @@ const Indent = Extension.create({
   },
 });
 
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    runColor: { setColor: (color: string) => ReturnType; unsetColor: () => ReturnType };
+  }
+}
+
+/** Text colour as a textStyle attribute, like TipTap's Color, but a `theme:` token is drawn through a CSS variable so the editing box matches the stage. */
+const RunColor = Extension.create({
+  name: "runColor",
+  addGlobalAttributes() {
+    return [{ types: ["textStyle"], attributes: { color: { default: null, parseHTML: (el) => safeColour(el.style.color) || null, renderHTML: (a) => (a.color ? { style: `color: ${cssColour(String(a.color))}` } : {}) } } }];
+  },
+  addCommands() {
+    return {
+      setColor: (color) => ({ chain }) => chain().setMark("textStyle", { color }).run(),
+      unsetColor: () => ({ chain }) => chain().setMark("textStyle", { color: null }).removeEmptyTextStyle().run(),
+    };
+  },
+});
+
+const RunHighlight = Highlight.extend({
+  addAttributes() {
+    return { color: { default: null, parseHTML: (el) => el.getAttribute("data-color"), renderHTML: (a) => (a.color ? { "data-color": a.color, style: `background-color: ${cssColour(String(a.color))}; color: inherit` } : {}) } };
+  },
+});
+
 export const RICH_EXTENSIONS: Extensions = [
   // History comes from Yjs (Collaboration). Slides have no headings, quotes or code.
   StarterKit.configure({ undoRedo: false, heading: false, blockquote: false, codeBlock: false, code: false, horizontalRule: false, link: { openOnClick: false, autolink: false, linkOnPaste: false, protocols: ["mailto"] } }),
-  TextStyle, Color, FontSize, Highlight.configure({ multicolor: true }),
+  TextStyle, RunColor, FontSize, RunHighlight.configure({ multicolor: true }),
   TextAlign.configure({ types: ["paragraph"], defaultAlignment: null }),
   Indent,
 ];
