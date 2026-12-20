@@ -219,13 +219,14 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     smtp_starttls: bool = True  # off only for a local mail sink; production refuses that
     mail_from: str = ""
-    # Block accounts whose address is unverified from creating or sharing. None = on in production.
+    # Block accounts whose address is unverified from creating or sharing. None = on in production
+    # when mail can be delivered (MAIL_BACKEND=smtp); without a mailer nobody could get past it.
     require_verified_email: bool | None = None
 
     @property
     def verification_required(self) -> bool:
         if self.require_verified_email is None:
-            return self.app_env == "production"
+            return self.app_env == "production" and self.mail_backend == "smtp"
         return self.require_verified_email
 
     @model_validator(mode="after")
@@ -235,6 +236,11 @@ class Settings(BaseSettings):
                 raise ValueError("MAIL_BACKEND=smtp needs SMTP_HOST and MAIL_FROM")
             if self.app_env == "production" and not self.smtp_starttls:
                 raise ValueError("SMTP_STARTTLS=0 is not allowed in production")
+        elif self.app_env == "production" and self.require_verified_email:
+            raise ValueError(
+                "REQUIRE_VERIFIED_EMAIL=1 needs MAIL_BACKEND=smtp: without a mailer nobody "
+                "could verify an address"
+            )
         elif self.app_env == "production" and self.registration == "open":
             raise ValueError(
                 "MAIL_BACKEND=outbox cannot send mail: set MAIL_BACKEND=smtp (or close "

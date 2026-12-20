@@ -9,11 +9,45 @@ export const PASSWORD = "e2e-Password-123";
 
 export interface Account { email: string; name: string }
 
-/** Sign up through the API on `request`'s own cookie jar. */
-export async function register(request: APIRequestContext, label: string): Promise<Account> {
+export interface Mail { to: string; subject: string; text: string }
+const SINK = process.env.E2E_MAIL_URL ?? "http://127.0.0.1:12526";
+
+/** Every message the API has mailed to `to` (the stack's mail sink keeps them in memory). */
+export async function mailsFor(to: string): Promise<Mail[]> {
+  const r = await fetch(`${SINK}/messages?to=${encodeURIComponent(to)}`);
+  expect(r.status, "the mail sink answers").toBe(200);
+  return (await r.json()) as Mail[];
+}
+
+/** Waits for the `nth` (1-based) mail to `to` that carries a link to `path`, and returns its token. */
+export async function linkToken(to: string, path: string, nth = 1): Promise<string> {
+  const carrying = async () => (await mailsFor(to)).filter((m) => m.text.includes(`${path}?token=`));
+  await expect.poll(async () => (await carrying()).length, { message: `mail to ${to} with a ${path} link`, timeout: 20_000 }).toBeGreaterThanOrEqual(nth);
+  const mail = (await carrying())[nth - 1];
+  const token = new RegExp(`${path}\\?token=([A-Za-z0-9_-]+)`).exec(mail.text)?.[1];
+  expect(token, `a token in the mail to ${to}`).toBeTruthy();
+  return token as string;
+}
+
+/** Sign up through the API on `request`'s own cookie jar, leaving the address unverified. */
+export async function signUp(request: APIRequestContext, label: string): Promise<Account> {
   const acc = { email: `${uniq(label)}@example.com`, name: label };
   const r = await request.post("/api/auth/register", { headers: H, data: { email: acc.email, password: PASSWORD, display_name: acc.name } });
   expect(r.status(), await r.text()).toBe(201);
+  return acc;
+}
+
+/** Opens the verification link from the mail sink, as the person would. */
+export async function verifyAddress(request: APIRequestContext, email: string): Promise<void> {
+  const token = await linkToken(email, "/verify");
+  const r = await request.post("/api/auth/verify", { headers: H, data: { token } });
+  expect(r.status(), await r.text()).toBe(204);
+}
+
+/** Sign up through the API and verify the address, so the account may create and share. */
+export async function register(request: APIRequestContext, label: string): Promise<Account> {
+  const acc = await signUp(request, label);
+  await verifyAddress(request, acc.email);
   return acc;
 }
 

@@ -119,6 +119,29 @@ def test_production_smtp_needs_a_host_and_a_sender_and_tls() -> None:
 
 def test_verification_is_required_by_default_only_in_production() -> None:
     assert Settings(app_env="development").verification_required is False
-    prod = _settings(app_env="production")
+    prod = _settings(app_env="production")  # smtp configured
     assert prod.verification_required is True
     assert Settings(app_env="development", require_verified_email=True).verification_required
+
+
+def test_production_without_working_mail_does_not_lock_people_out() -> None:
+    """Closed or invite-only production with the default outbox cannot deliver a verification link,
+    so the rule must not turn itself on: people could never get past it."""
+    prod = Settings(app_env="production", registration="closed", mail_backend="outbox")
+    assert prod.verification_required is False
+
+
+def test_asking_for_verification_without_a_mailer_is_refused_at_startup() -> None:
+    with pytest.raises(ValidationError, match="REQUIRE_VERIFIED_EMAIL"):
+        Settings(
+            app_env="production",
+            registration="closed",
+            mail_backend="outbox",
+            require_verified_email=True,
+        )
+
+
+def test_the_rule_can_be_turned_off_explicitly_even_with_mail() -> None:
+    assert (
+        _settings(app_env="production", require_verified_email=False).verification_required is False
+    )

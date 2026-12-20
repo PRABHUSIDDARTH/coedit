@@ -165,6 +165,15 @@ A deck has one of six themes (classic, midnight, sunrise, forest, paper, bold) t
 - **Not deployed:** it runs locally with Docker Compose.
 - **docLM (early preview):** a `suggest_edits` adapter has been trained and measured (see [docLM](#doclm-experimental-local-edit-suggestions) below); "Fix mistakes" in documents uses it (v2; v3 is not deployed). Its suggestions can be wrong. The held-out tasks were drafted and reviewed by AI agents only, with no human review.
 
+- **Email (verification, password reset):** off unless `MAIL_BACKEND=smtp` is set ([docs/DEPLOY.md](docs/DEPLOY.md#email)). With it on, new accounts must verify their address before they can create or share, "Forgot password?" mails a one-hour link that ends every session, and a changed email must be confirmed from the new address. Existing accounts count as verified. The flows pass a browser run (`make e2e`) against a local mail sink; **delivery through a real provider is untested**, and there is no bounce handling.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MAIL_BACKEND` | `outbox` | `smtp` sends; `outbox` keeps mail in memory (tests, local development: nothing is delivered) |
+| `SMTP_HOST` `SMTP_PORT` `SMTP_USERNAME` `SMTP_PASSWORD` `SMTP_STARTTLS` | `587`, STARTTLS on | The provider's submission server; STARTTLS off is refused in production |
+| `MAIL_FROM` | empty | Required with `smtp` |
+| `REQUIRE_VERIFIED_EMAIL` | on in production when `MAIL_BACKEND=smtp`, otherwise off | Block unverified accounts from creating and sharing |
+
 Missing features in Docs, Sheets and Slides are listed in [docs/FEATURE_GAPS.md](docs/FEATURE_GAPS.md); known limitations are below.
 
 ## Known limitations

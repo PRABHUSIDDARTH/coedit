@@ -19,6 +19,15 @@ lines = {
     "RATE_LIMIT_IP_MAX": "1000",
     "RATE_LIMIT_EMAIL_MAX": "1000",
     "COUNCIL_FAKE": "0",
+    # mail goes to the throwaway sink (e2e/mailsink.py); the rule is on, as in production, so the
+    # specs exercise it: helpers.register verifies each account through the sink
+    "MAIL_BACKEND": "smtp",
+    "SMTP_HOST": "mailsink",
+    "SMTP_PORT": "2525",
+    "SMTP_STARTTLS": "0",
+    "MAIL_FROM": "Coedit <no-reply@coedit.test>",
+    "REQUIRE_VERIFIED_EMAIL": "1",
+    "WEB_ORIGIN": "http://127.0.0.1:15173",
 }
 out.write_text("".join(f"{k}={v}\n" for k, v in lines.items()))
 out.chmod(0o600)
