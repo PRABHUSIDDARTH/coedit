@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { exportPptx, parsePptx } from "./pptx";
+import { getTheme } from "./slide-themes";
 import type { SlideSnapshot } from "./slides";
 
 const el = (o: Partial<SlideSnapshot["elements"][number]> & { id: string; type: SlideSnapshot["elements"][number]["type"] }) =>
@@ -34,5 +35,38 @@ describe("pptx round trip", () => {
     await expect(parsePptx(new File(["nope"], "x.pptx"))).rejects.toThrow(/not a valid/);
     const zip = new JSZip(); zip.file("hello.txt", "x");
     await expect(parsePptx(new File([await zip.generateAsync({ type: "blob" })], "x.pptx"))).rejects.toThrow(/not a PowerPoint/);
+  });
+
+  it("writes theme references as the theme's literal colours and fonts", async () => {
+    const sunrise = getTheme("sunrise");
+    const themed: SlideSnapshot[] = [{ id: "t", bg: "theme:bg", notes: "", layout: "blank", elements: [
+      el({ id: "r", type: "rect", fill: "theme:accent2", x: 100, y: 100, w: 200, h: 100 }),
+      el({ id: "x", type: "text", text: "Hello", color: "theme:text", font: "theme:title", x: 100, y: 300, w: 600, h: 100 }),
+    ] }];
+    const blob = await exportPptx(themed, "Deck", undefined, "sunrise");
+    const { content } = await parsePptx(new File([blob], "d.pptx"));
+    expect(content.slides[0].bg).toBe(sunrise.colors.bg);
+    expect(content.slides[0].elements.find((e) => e.type === "rect")!.fill).toBe(sunrise.colors.accent2);
+    expect(content.slides[0].elements.find((e) => e.type === "text")!.color).toBe(sunrise.colors.text);
+    const xml = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
+    expect(xml).toContain('typeface="Playfair Display"');
+  });
+
+  it("round-trips rotation", async () => {
+    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "blank", elements: [el({ id: "r", type: "rect", fill: "#00ff00", rot: 30 })] }], "Deck");
+    const { content } = await parsePptx(new File([blob], "d.pptx"));
+    expect(Math.abs(content.slides[0].elements[0].rot! - 30)).toBeLessThan(0.5);
+  });
+
+  it("writes opacity as fill alpha", async () => {
+    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "blank", elements: [el({ id: "r", type: "rect", fill: "#00ff00", opacity: 0.4 })] }], "Deck");
+    const xml = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
+    expect(xml).toContain('<a:alpha val="40000"/>');
+  });
+
+  it("skips empty placeholders", async () => {
+    const blob = await exportPptx([{ id: "s", bg: "#ffffff", notes: "", layout: "title", elements: [el({ id: "p", type: "text", text: "", role: "title" })] }], "Deck");
+    const { content } = await parsePptx(new File([blob], "d.pptx"));
+    expect(content.slides[0].elements).toEqual([]);
   });
 });
