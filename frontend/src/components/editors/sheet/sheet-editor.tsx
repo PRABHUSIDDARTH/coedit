@@ -2,6 +2,7 @@
 
 import { BarChart3, Calendar, ChevronDown, DollarSign, Download, Eye, Hash, Percent, Redo2, Tag, Type, Undo2 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import { useMe } from "@/api/auth";
 import { COLUMN_TYPES, type ColumnType } from "@/api/sheetTypes";
 import type { FileEntry } from "@/api/workspaces";
@@ -13,11 +14,13 @@ import { usePeers } from "@/lib/collab/awareness";
 import { useCollab, type CollabSession } from "@/lib/collab/session";
 import { rowsToCsv } from "@/lib/csv";
 import { downloadText, withExtension } from "@/lib/download";
-import { cellKey, columnName, COLS, ROWS, SheetEngine } from "@/lib/formula";
+import { cellKey, columnName, COLS, parseKey, ROWS, SheetEngine } from "@/lib/formula";
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatColor, seatForUser } from "@/lib/seats";
 import { applyCells, bindSheet, createSheetHistory, editSheet, readCharts, writeCell } from "@/lib/sheet";
-import { rangeLabel, rangeOf } from "@/lib/sheet-range";
+import { copyPayload, parseSheetPayload, parseTsv, planPaste, SHEET_MIME, toTsv } from "@/lib/sheet-clipboard";
+import { inRange, rangeLabel, rangeOf, type Range } from "@/lib/sheet-range";
+import { shiftFormula } from "@/lib/sheet-refs";
 import { cn } from "@/lib/utils";
 import { ChartPanel } from "./chart-panel";
 import { alignsRight, formatCell, STATUS_TONE } from "./format";
@@ -40,15 +43,15 @@ interface CellApi {
 }
 
 /** One grid cell. Memoised: dragging a block re-renders only the cells whose state changed. */
-const Cell = memo(function Cell({ r, c, display, t, inBlock, active, editValue, ownColor, peer, api }: {
-  r: number; c: number; display: string; t: ColumnType; inBlock: boolean; active: boolean; editValue: string | null; ownColor: string; peer: Peer | undefined; api: React.RefObject<CellApi | null>;
+const Cell = memo(function Cell({ r, c, display, t, inBlock, active, cut, editValue, ownColor, peer, api }: {
+  r: number; c: number; display: string; t: ColumnType; inBlock: boolean; active: boolean; cut: boolean; editValue: string | null; ownColor: string; peer: Peer | undefined; api: React.RefObject<CellApi | null>;
 }) {
   const key = cellKey(c, r);
   const shown = formatCell(display, t);
   const err = shown.startsWith("#");
   return (
-    <td role="gridcell" aria-selected={inBlock} onMouseDown={(e) => api.current?.down(r, c, e)} onMouseOver={() => api.current?.over(r, c)} onDoubleClick={() => api.current?.dbl(r, c)}
-      style={active ? { outline: `2px solid ${ownColor}`, outlineOffset: -2 } : peer ? { outline: `2px solid ${seatColor(peer.seat)}`, outlineOffset: -2 } : undefined}
+    <td role="gridcell" aria-selected={inBlock} data-cut={cut || undefined} onMouseDown={(e) => api.current?.down(r, c, e)} onMouseOver={() => api.current?.over(r, c)} onDoubleClick={() => api.current?.dbl(r, c)}
+      style={active ? { outline: `2px solid ${ownColor}`, outlineOffset: -2 } : cut ? { outline: `2px dashed ${ownColor}`, outlineOffset: -2 } : peer ? { outline: `2px solid ${seatColor(peer.seat)}`, outlineOffset: -2 } : undefined}
       className={cn("relative h-8 max-w-0 truncate border-b border-r border-border bg-panel px-2", inBlock && !active && "bg-azure/10", alignsRight(t, shown) && "text-right font-mono text-[13px]", err && "text-danger")}>
       {editValue !== null ? (
         <input autoFocus aria-label={`Edit ${key}`} className={cn("absolute inset-0 z-10 w-full select-text bg-panel px-2 font-mono text-[13px] text-ink outline-none", alignsRight(t, shown) && "text-right")}
@@ -111,6 +114,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const range = useMemo(() => rangeOf(anchor, head), [anchor, head]);
   const isBlock = range.c0 !== range.c1 || range.r0 !== range.r1;
   const dragging = useRef(false);
+  // A cut keeps its source on screen (dashed) until the paste lands; `payload` proves the clipboard still holds this very cut.
+  const [cutRange, setCutRange] = useState<Range | null>(null);
+  const pendingCut = useRef<{ range: Range; payload: string } | null>(null);
   const [edit, setEdit] = useState<{ pos: Pos; value: string } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const readOnly = session.readOnly;
@@ -146,6 +152,70 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   };
   const startEdit = (pos: Pos, value: string) => { if (!readOnly) setEdit({ pos, value }); };
 
+  const dropCut = () => { pendingCut.current = null; setCutRange(null); };
+  const warn = (dropped: number, offGrid: number) => {
+    const parts: string[] = [];
+    if (dropped) parts.push(`${dropped} ${dropped === 1 ? "cell did not fit on the sheet and was" : "cells did not fit on the sheet and were"} left out`);
+    if (offGrid) parts.push(`${offGrid} ${offGrid === 1 ? "reference became" : "references became"} #REF!`);
+    if (parts.length) toast.warning(parts.join(". "));
+  };
+  const inField = (e: React.SyntheticEvent) => (e.target as Element).closest("input, textarea") !== null;
+  const copyOut = (e: React.ClipboardEvent, cut: boolean) => {
+    if (edit || inField(e) || !e.clipboardData) return;
+    const rawRows: string[][] = [];
+    const shown: string[][] = [];
+    for (let r = range.r0; r <= range.r1; r++) {
+      const raw: string[] = [];
+      const text: string[] = [];
+      for (let c = range.c0; c <= range.c1; c++) { raw.push(engine.raw(cellKey(c, r))); text.push(engine.display(cellKey(c, r))); }
+      rawRows.push(raw); shown.push(text);
+    }
+    const payload = copyPayload(file.id, { origin: { c0: range.c0, r0: range.r0 }, rows: rawRows });
+    e.clipboardData.setData("text/plain", toTsv(shown));
+    e.clipboardData.setData(SHEET_MIME, payload);
+    e.preventDefault();
+    if (cut && !readOnly) { pendingCut.current = { range, payload }; setCutRange(range); } else dropCut();
+  };
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (readOnly || edit || inField(e) || !e.clipboardData) return;
+    const raw = e.clipboardData.getData(SHEET_MIME);
+    const parsed = raw ? parseSheetPayload(raw) : null;
+    const rows = parsed ? [] : parseTsv(e.clipboardData.getData("text/plain"));
+    if (!parsed && rows.length === 0) return;
+    e.preventDefault();
+    const plan = planPaste(parsed?.block ?? null, rows, { row: range.r0, col: range.c0 }, range);
+    const clears: string[] = [];
+    const cut = pendingCut.current;
+    if (cut && raw && raw === cut.payload) {
+      const written = new Set(plan.writes.map(([k]) => k));
+      for (let r = cut.range.r0; r <= cut.range.r1; r++) for (let c = cut.range.c0; c <= cut.range.c1; c++) if (!written.has(cellKey(c, r))) clears.push(cellKey(c, r));
+      dropCut();
+    }
+    applyCells(session.doc, cells, plan.writes, clears);
+    let endRow = range.r0; let endCol = range.c0;
+    for (const [k] of plan.writes) { const at = parseKey(k); if (at) { endRow = Math.max(endRow, at.row); endCol = Math.max(endCol, at.col); } }
+    setAnchor({ row: range.r0, col: range.c0 }); setHead({ row: endRow, col: endCol });
+    warn(plan.dropped, plan.offGrid);
+  };
+  /** Ctrl+D / Ctrl+R: copy the cell above (or to the left) into a single cell, or a block's first row (or column) over the rest. */
+  const copyFill = (dir: "down" | "right") => {
+    if (readOnly) return;
+    const writes: [string, string][] = [];
+    let off = 0;
+    const put = (r: number, c: number, from: string, dr: number, dc: number) => { const sh = shiftFormula(from, dr, dc); off += sh.offGrid; writes.push([cellKey(c, r), sh.text]); };
+    if (!isBlock) {
+      if (dir === "down" && anchor.row > 0) put(anchor.row, anchor.col, engine.raw(cellKey(anchor.col, anchor.row - 1)), 1, 0);
+      if (dir === "right" && anchor.col > 0) put(anchor.row, anchor.col, engine.raw(cellKey(anchor.col - 1, anchor.row)), 0, 1);
+    } else if (dir === "down") {
+      for (let c = range.c0; c <= range.c1; c++) for (let r = range.r0 + 1; r <= range.r1; r++) put(r, c, engine.raw(cellKey(c, range.r0)), r - range.r0, 0);
+    } else {
+      for (let r = range.r0; r <= range.r1; r++) for (let c = range.c0 + 1; c <= range.c1; c++) put(r, c, engine.raw(cellKey(range.c0, r)), 0, c - range.c0);
+    }
+    if (writes.length === 0) return;
+    applyCells(session.doc, cells, writes);
+    warn(0, off);
+  };
+
   const undo = () => { if (!readOnly) history.undo(); };
   const redo = () => { if (!readOnly) history.redo(); };
 
@@ -153,6 +223,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     if (edit) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+    const k = e.key.toLowerCase();
+    if ((k === "d" || k === "r") && !e.altKey && !e.shiftKey && (e.ctrlKey || (k === "d" && e.metaKey))) { e.preventDefault(); copyFill(k === "d" ? "down" : "right"); return; }
     const go = (dr: number, dc: number) => { e.preventDefault(); move(dr, dc); };
     if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.startsWith("Arrow")) {
       e.preventDefault();
@@ -163,7 +235,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     else if (e.key === "ArrowRight" || (e.key === "Tab" && !e.shiftKey)) go(0, 1); else if (e.key === "ArrowLeft" || (e.key === "Tab" && e.shiftKey)) go(0, -1);
     else if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); setHead(anchor); startEdit(sel, engine.raw(selKey)); }
     else if ((e.key === "Delete" || e.key === "Backspace") && !readOnly) { e.preventDefault(); clearBlock(); }
-    else if (e.key === "Escape") { if (isBlock) setHead(anchor); }
+    else if (e.key === "Escape") { if (pendingCut.current) dropCut(); else if (isBlock) setHead(anchor); }
     else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { e.preventDefault(); setHead(anchor); startEdit(sel, e.key); }
   };
   const api = useRef<CellApi | null>(null);
@@ -221,7 +293,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
       </div>
 
       <div className="flex min-h-0 flex-1">
-      <div ref={grid} tabIndex={0} onKeyDown={onGridKey} role="grid" aria-label={`${file.name} spreadsheet`} aria-rowcount={ROWS + 1} aria-colcount={COLS}
+      <div ref={grid} tabIndex={0} onKeyDown={onGridKey} onCopy={(e) => copyOut(e, false)} onCut={(e) => copyOut(e, true)} onPaste={onPaste} role="grid" aria-label={`${file.name} spreadsheet`} aria-rowcount={ROWS + 1} aria-colcount={COLS}
         className="min-h-0 min-w-0 flex-1 select-none overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
         <table className="w-full border-separate border-spacing-0 text-sm" style={{ minWidth: COLS * 120 + 48 }}>
           <thead className="sticky top-0 z-20">
@@ -259,7 +331,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
                   const active = anchor.row === r && anchor.col === c;
                   return (
                     <Cell key={c} r={r} c={c} display={engine.display(key)} t={typeOf(c)} api={api} ownColor={ownColor} peer={peerAt(key)}
-                      inBlock={r >= range.r0 && r <= range.r1 && c >= range.c0 && c <= range.c1} active={active} editValue={edit && edit.pos.row === r && edit.pos.col === c ? edit.value : null} />
+                      inBlock={inRange(range, r, c)} active={active} cut={cutRange !== null && inRange(cutRange, r, c)} editValue={edit && edit.pos.row === r && edit.pos.col === c ? edit.value : null} />
                   );
                 })}
               </tr>
