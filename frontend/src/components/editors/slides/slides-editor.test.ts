@@ -674,3 +674,56 @@ describe("tables in the editor", () => {
     box.readOnly = false;
   });
 });
+
+describe("cropping an image in the editor", () => {
+  const SCALE = 800 / 1280;
+  const stage = () => document.querySelector<HTMLElement>('[data-testid="stage"]')!;
+  const ptr = (el: Element, type: string, x: number, y: number) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x * SCALE, clientY: y * SCALE })); });
+  const image = () => elements().find((e) => e.type === "image")!;
+  const edge = (e: string) => document.querySelector<HTMLElement>(`[data-crop-edge="${e}"]`)!;
+  const select = async () => { await ptr(document.querySelector(`[data-element="${image().id}"]`)!, "pointerdown", 0, 0); await ptr(stage(), "pointerup", 0, 0); };
+  beforeEach(async () => {
+    addElement(box.doc, readDeck(box.doc)[0].id, "image", { blobId: "b", x: 100, y: 100, w: 400, h: 200 });
+    await act(async () => {});
+  });
+
+  it("shows a Crop button for a selected image only, and four edge handles once it is on", async () => {
+    expect(button("Crop")).toBeNull();
+    await select();
+    expect(button("Crop").getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelectorAll("[data-crop-edge]")).toHaveLength(0);
+    await click(button("Crop"));
+    expect(button("Crop").getAttribute("aria-pressed")).toBe("true");
+    expect([...document.querySelectorAll("[data-crop-edge]")].map((e) => e.getAttribute("data-crop-edge")).sort()).toEqual(["b", "l", "r", "t"]);
+  });
+  it("dragging the left edge crops the picture and moves the box edge, as one undo step", async () => {
+    await select(); await click(button("Crop"));
+    await new Promise((r) => setTimeout(r, 450));
+    await ptr(edge("l"), "pointerdown", 100, 200);
+    await ptr(stage(), "pointermove", 200, 200); await ptr(stage(), "pointerup", 200, 200);
+    expect(image()).toMatchObject({ x: 200, w: 300, h: 200 });
+    expect(image().crop.l).toBeCloseTo(0.25);
+    await click(button("Undo"));
+    expect(image()).toMatchObject({ x: 100, w: 400 });
+    expect(image().crop.l).toBe(0);
+  });
+  it("Reset crop shows the whole picture again", async () => {
+    await select(); await click(button("Crop"));
+    await ptr(edge("r"), "pointerdown", 500, 200); await ptr(stage(), "pointermove", 400, 200); await ptr(stage(), "pointerup", 400, 200);
+    expect(image().w).toBe(300);
+    await click(button("Reset crop"));
+    expect(image()).toMatchObject({ x: 100, w: 400, h: 200 });
+    expect(image().crop.r).toBe(0);
+  });
+  it("a viewer gets no crop controls", async () => {
+    await act(async () => root.unmount());
+    box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+    addElement(box.doc, readDeck(box.doc)[0].id, "image", { blobId: "b" });
+    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+    await select();
+    expect(button("Crop")?.disabled ?? true).toBe(true);
+    expect(document.querySelectorAll("[data-crop-edge]")).toHaveLength(0);
+    box.readOnly = false;
+  });
+});

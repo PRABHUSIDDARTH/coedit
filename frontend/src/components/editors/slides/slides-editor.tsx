@@ -17,7 +17,7 @@ import { seatForUser } from "@/lib/seats";
 import { alignRects, boundsOf, distributeRects, expandGroups, scaleRects, snapRect, type Guide, type Rect } from "@/lib/slide-arrange";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
-  addElement, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
+  addElement, editDeck, setCrop, addTable, insertTableCol, insertTableRow, removeTableCol, removeTableRow, setCellText, setTableHeader, ensureRich, mirrorRichText, richFragment, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
   setElementRects, ungroupElements, normaliseRotation, readTheme, setDeckTheme, setNotes, setSlideBg, SLIDE_H, SLIDE_W, updateElements, type ElementPatch, type ElementType, type SlideElement,
 } from "@/lib/slides";
 
@@ -31,6 +31,7 @@ import type { Editor as TipTapEditor } from "@tiptap/core";
 import { FormatBar } from "./format-bar";
 import { RichEditor } from "./rich-editor";
 import { TableEditor } from "./table-editor";
+import { cropEdge, resetCrop, type CropBox, type CropEdge } from "@/lib/slide-crop";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LAYOUTS } from "@/lib/slide-layouts";
 import { SHAPES } from "@/lib/slide-shapes";
@@ -90,6 +91,8 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const index = Math.max(0, Math.min(rawIndex, deck.length - 1));
   const [editingId, setEditing] = useState<string | null>(null);
   const [richEd, setRichEd] = useState<TipTapEditor | null>(null);
+  const [cropFor, setCropFor] = useState<string | null>(null); // the image in crop mode
+  const [cropDrag, setCropDrag] = useState<{ id: string; edge: CropEdge; startX: number; startY: number; orig: CropBox; live: CropBox } | null>(null);
   const [cell, setCell] = useState({ r: 0, c: 0 }); // the active table cell, for the inspector and Tab
   const [presenting, setPresenting] = useState(false);
   const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number; guides: Guide[] } | null>(null);
@@ -183,7 +186,22 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     const box = stageRef.current?.getBoundingClientRect();
     return { x: (e.clientX - (box?.left ?? 0)) / scale, y: (e.clientY - (box?.top ?? 0)) / scale };
   };
+  const beginCrop = (e: React.PointerEvent, el: SlideElement, edge: CropEdge) => {
+    if (readOnly) return;
+    e.stopPropagation(); e.preventDefault();
+    capture(e.currentTarget as HTMLElement, e.pointerId);
+    const orig: CropBox = { x: el.x, y: el.y, w: el.w, h: el.h, rot: el.rot, crop: el.crop };
+    setCropDrag({ id: el.id, edge, startX: e.clientX, startY: e.clientY, orig, live: orig });
+  };
   const moveGesture = (e: React.PointerEvent) => {
+    if (cropDrag) {
+      // Project the pointer movement onto the picture's own axes, so a rotated image crops along its edges.
+      const dx = (e.clientX - cropDrag.startX) / scale, dy = (e.clientY - cropDrag.startY) / scale;
+      const a = (cropDrag.orig.rot * Math.PI) / 180, lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
+      const d = cropDrag.edge === "l" ? lx : cropDrag.edge === "r" ? -lx : cropDrag.edge === "t" ? ly : -ly;
+      setCropDrag({ ...cropDrag, live: cropEdge(cropDrag.orig, cropDrag.edge, d) });
+      return;
+    }
     if (marquee) { const p = toSlide(e); setMarquee({ ...marquee, x1: p.x, y1: p.y }); return; }
     if (!gesture) return;
     const { g } = gesture; const dx = (e.clientX - g.startX) / scale, dy = (e.clientY - g.startY) / scale; const o = g.origs[0];
@@ -214,7 +232,16 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     const scaled = scaleRects(g.origs.map((x) => ({ x: x.x, y: x.y, w: x.w, h: x.h })), b, next);
     setGesture({ g, rects: Object.fromEntries(g.origs.map((x, i) => [x.id, { x: Math.round(scaled[i].x), y: Math.round(scaled[i].y), w: Math.round(scaled[i].w), h: Math.round(scaled[i].h) }])), rot: o.rot, guides });
   };
+  const writeCrop = (id: string, box: CropBox) => {
+    if (!slide) return;
+    // One undo step: the box edge and the crop move together.
+    editDeck(doc, () => {
+      setElementRects(doc, slide.id, { [id]: { x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.w), h: Math.round(box.h) } });
+      setCrop(doc, slide.id, [id], box.crop);
+    });
+  };
   const endGesture = () => {
+    if (cropDrag) { writeCrop(cropDrag.id, cropDrag.live); setCropDrag(null); return; }
     if (marquee && slide) {
       const r = { x: Math.min(marquee.x0, marquee.x1), y: Math.min(marquee.y0, marquee.y1), w: Math.abs(marquee.x1 - marquee.x0), h: Math.abs(marquee.y1 - marquee.y0) };
       const dragged = r.w * scale > 3 || r.h * scale > 3;
@@ -284,7 +311,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   };
 
   if (!slide) return <div className="p-6 text-sm text-ink-3" aria-busy="true">{synced ? "Preparing the deck…" : "Opening deck…"}</div>;
-  const shown = (e: SlideElement) => (gesture?.rects[e.id] ? { ...e, ...gesture.rects[e.id], rot: gesture.g.kind === "rotate" ? gesture.rot : e.rot } : e);
+  const shown = (e: SlideElement) => cropDrag?.id === e.id ? { ...e, ...cropDrag.live } : (gesture?.rects[e.id] ? { ...e, ...gesture.rects[e.id], rot: gesture.g.kind === "rotate" ? gesture.rot : e.rot } : e);
   const liveBounds = boundsOf(selEls.map(shown));
   const writeRects = (out: Rect[]) => setElementRects(doc, slide.id, Object.fromEntries(selEls.map((e, i) => [e.id, { x: Math.round(out[i].x), y: Math.round(out[i].y), w: Math.round(out[i].w), h: Math.round(out[i].h) }])));
   const onAlign = (mode: Parameters<typeof alignRects>[1], to: "selection" | "slide") => writeRects(alignRects(selEls.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })), mode, to));
@@ -316,6 +343,13 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                     </div>
                   )}
                 </>
+              )}
+              {sel.type === "image" && selEls.length === 1 && (
+                <div className="flex gap-1">
+                  <Button type="button" size="sm" variant={cropFor === sel.id ? "default" : "outline"} aria-label="Crop" aria-pressed={cropFor === sel.id} disabled={readOnly} onClick={() => setCropFor(cropFor === sel.id ? null : sel.id)}>Crop</Button>
+                  <Button type="button" size="sm" variant="outline" aria-label="Reset crop" disabled={readOnly || !(sel.crop.l || sel.crop.t || sel.crop.r || sel.crop.b)}
+                    onClick={() => writeCrop(sel.id, resetCrop({ x: sel.x, y: sel.y, w: sel.w, h: sel.h, rot: sel.rot, crop: sel.crop }))}>Reset crop</Button>
+                </div>
               )}
               {sel.type === "table" && sel.table && selEls.length === 1 && (() => {
                 const at = { r: Math.min(cell.r, sel.table.rows.length - 1), c: Math.min(cell.c, sel.table.colW.length - 1) };
@@ -488,13 +522,26 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                           <div style={{ position: "absolute", left: e.x, top: e.y - (e.type === "line" ? 10 : 0), width: e.w, height: e.type === "line" ? 20 : e.h }} data-element={e.id} />
                         </div>
                       )}
+                      {cropFor === e.id && selected === e.id && !readOnly && e.type === "image" && (
+                        <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, pointerEvents: "none", transform: e.rot ? `rotate(${e.rot}deg)` : undefined }}>
+                          {(["l", "t", "r", "b"] as CropEdge[]).map((edge) => {
+                            const horiz = edge === "l" || edge === "r", thick = 8 / scale, len = 36 / scale;
+                            return (
+                              <div key={edge} role="presentation" data-crop-edge={edge} title="Drag to crop" onPointerDown={(ev) => beginCrop(ev, raw, edge)}
+                                style={{ pointerEvents: "auto", position: "absolute", touchAction: "none", background: "#111", border: `${1 / scale}px solid #fff`, cursor: horiz ? "ew-resize" : "ns-resize",
+                                  width: horiz ? thick : len, height: horiz ? len : thick,
+                                  left: edge === "l" ? -thick / 2 : edge === "r" ? e.w - thick / 2 : e.w / 2 - len / 2, top: edge === "t" ? -thick / 2 : edge === "b" ? e.h - thick / 2 : e.h / 2 - len / 2 }} />
+                            );
+                          })}
+                        </div>
+                      )}
                       {isSel && !isEditing && (
                         <div style={{ position: "absolute", left: e.x, top: e.y, width: e.w, height: e.h, outline: "2px solid #3b82f6", pointerEvents: "none", transform: e.rot ? `rotate(${e.rot}deg)` : undefined }} />
                       )}
                     </div>
                   );
                 })}
-                {liveBounds && !editing && !readOnly && (
+                {liveBounds && !editing && !readOnly && !(cropFor && cropFor === selected) && (
                   <div data-handles style={{ position: "absolute", left: 0, top: 0, width: SLIDE_W, height: SLIDE_H, pointerEvents: "none", ...(selected && selEls[0].rot ? { transform: `rotate(${shown(selEls[0]).rot}deg)`, transformOrigin: `${liveBounds.x + liveBounds.w / 2}px ${liveBounds.y + liveBounds.h / 2}px` } : {}) }}>
                     {selEls.length > 1 && <div style={{ position: "absolute", left: liveBounds.x, top: liveBounds.y, width: liveBounds.w, height: liveBounds.h, outline: `${1 / scale}px dashed #3b82f6`, pointerEvents: "none" }} />}
                     {selected && (
