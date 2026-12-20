@@ -858,6 +858,16 @@ describe("the Present menu", () => {
     await choose("From current slide");
     expect(document.querySelector('[aria-live="polite"]')!.textContent).toBe("2 / 2");
   });
+  it("leaves keyboard focus in the presentation, not on the menu button it came from", async () => {
+    await choose("Present");
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"][aria-label="Presenting"]'));
+  });
+  it("the presenter view also keeps keyboard focus", async () => {
+    await choose("Presenter view");
+    await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"][aria-label="Presenter view"]'));
+  });
   it("Presenter view opens the audience window and shows the presenter's screen", async () => {
     await choose("Presenter view");
     expect(open).toHaveBeenCalledTimes(1);

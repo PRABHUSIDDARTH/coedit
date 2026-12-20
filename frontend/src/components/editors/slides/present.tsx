@@ -38,6 +38,8 @@ export function Present({ slides, theme, start, onExit, imageUrl, state, onState
   useEffect(() => {
     const el = root.current;
     el?.focus();
+    // A menu that opened this may still hold focus for a moment as it closes; take it back once it has gone.
+    const refocus = setTimeout(() => { if (!el?.contains(document.activeElement)) el?.focus(); }, 60);
     void el?.requestFullscreen?.().catch(() => undefined);
     const measure = () => setSize({ w: window.innerWidth, h: window.innerHeight });
     measure();
@@ -45,6 +47,7 @@ export function Present({ slides, theme, start, onExit, imageUrl, state, onState
     const onFs = () => { if (!document.fullscreenElement) onExit(); };
     document.addEventListener("fullscreenchange", onFs);
     return () => {
+      clearTimeout(refocus);
       window.removeEventListener("resize", measure);
       document.removeEventListener("fullscreenchange", onFs);
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);

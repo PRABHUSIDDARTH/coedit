@@ -20,7 +20,13 @@ export function PresenterView({ slides, theme, state, onState, onExit, imageUrl 
   const root = useRef<HTMLDivElement>(null);
   const startedAt = useRef(0);
   const [elapsed, setElapsed] = useState(0);
-  useEffect(() => { root.current?.focus(); }, []);
+  useEffect(() => {
+    const el = root.current;
+    el?.focus();
+    // A menu that opened this may still hold focus for a moment as it closes; take it back once it has gone.
+    const t = setTimeout(() => { if (!el?.contains(document.activeElement)) el?.focus(); }, 60);
+    return () => clearTimeout(t);
+  }, []);
   useEffect(() => {
     startedAt.current = Date.now();
     const t = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 500);

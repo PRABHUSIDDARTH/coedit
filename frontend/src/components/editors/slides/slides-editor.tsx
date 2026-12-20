@@ -490,7 +490,8 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" size="sm" aria-label="Present"><Play className="size-4" /> Present <ChevronDown className="size-3" /></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          {/* The presentation takes focus when it opens; the menu must not hand it back to its button, or Escape and the arrow keys would miss. */}
+          <DropdownMenuContent align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
             <DropdownMenuItem onSelect={() => setPresentMode({ kind: "single", start: 0 })}>Present</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setPresentMode({ kind: "single", start: index })}>From current slide</DropdownMenuItem>
             <DropdownMenuItem onSelect={openPresenter}>Presenter view</DropdownMenuItem>
