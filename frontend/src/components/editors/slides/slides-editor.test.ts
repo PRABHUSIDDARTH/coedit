@@ -316,6 +316,70 @@ describe("slides editor", () => {
       expect(elements().map((e) => e.x)).toEqual([200]);
       expect(props()).toContain("rect");
     });
+
+    describe("arranging", () => {
+      const openArrange = async () => { await act(async () => { button("Arrange").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }); };
+      const item = (text: string) => [...document.querySelectorAll('[role^="menuitem"]')].find((m) => m.textContent?.trim() === text)!;
+      const three = async () => {
+        const ids = [100, 300, 500].map((x, i) => addElement(box.doc, sid(), "rect", { x, y: 100 + i * 100, w: 50, h: 50 })!);
+        await act(async () => {}); await new Promise((r) => setTimeout(r, 450));
+        await key("a", { ctrlKey: true }); return ids;
+      };
+
+      it("aligns the selection left in one undo step", async () => {
+        await three();
+        await openArrange(); await click(item("Align left"));
+        expect(elements().map((e) => e.x)).toEqual([100, 100, 100]);
+        await click(button("Undo"));
+        expect(elements().map((e) => e.x)).toEqual([100, 300, 500]);
+      });
+
+      it("aligns to the slide when asked, and distributes evenly", async () => {
+        await three();
+        await openArrange(); await click(item("Slide"));
+        await openArrange(); await click(item("Align centre"));
+        expect(elements().map((e) => e.x)).toEqual([615, 615, 615]);
+        await openArrange(); await click(item("Selection"));
+        updateElements(box.doc, sid(), elements().map((e) => e.id), { x: 0 });
+        updateElements(box.doc, sid(), [elements()[1].id], { x: 40 }); updateElements(box.doc, sid(), [elements()[2].id], { x: 300 });
+        await act(async () => {});
+        await openArrange(); await click(item("Distribute horizontally"));
+        expect(elements().map((e) => e.x)).toEqual([0, 150, 300]);
+      });
+
+      it("disables Distribute with fewer than three selected, and the menu for viewers", async () => {
+        const [a, b] = await addTwo();
+        await clickEl(a); await clickEl(b, true);
+        await openArrange();
+        expect(item("Distribute horizontally").getAttribute("aria-disabled")).toBe("true");
+        await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+        await act(async () => root.unmount());
+        box.doc = new Y.Doc(); ensureDeck(box.doc); box.readOnly = true;
+        const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+        await act(async () => root.render(createElement(SlidesEditor, { file: { id: "f1", name: "Deck", kind: "slides" } as never, workspaceId: "w1" })));
+        expect(button("Arrange").disabled).toBe(true);
+        box.readOnly = false;
+      });
+    });
+
+    describe("snapping", () => {
+      const guide = () => document.querySelector('[data-guide="x"]');
+      it("snaps an edge to a nearby element and shows a guide until release", async () => {
+        const [, b] = await addTwo(); // a spans x 100..150
+        await ptr(hit(b), "pointerdown", 0, 0); await ptr(stage(), "pointermove", -146, 0);
+        expect(guide()).not.toBeNull();
+        await ptr(stage(), "pointerup", -146, 0);
+        expect(elements().find((e) => e.id === b)!.x).toBe(150);
+        expect(guide()).toBeNull();
+      });
+      it("does not snap while Alt is held", async () => {
+        const [, b] = await addTwo();
+        await ptr(hit(b), "pointerdown", 0, 0); await ptr(stage(), "pointermove", -146, 0, false, true);
+        expect(guide()).toBeNull();
+        await ptr(stage(), "pointerup", -146, 0);
+        expect(elements().find((e) => e.id === b)!.x).toBe(154);
+      });
+    });
   });
 });
 

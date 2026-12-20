@@ -14,7 +14,7 @@ import { useCollab, type CollabSession } from "@/lib/collab/session";
 import { downloadBlob, withExtension } from "@/lib/download";
 import { takePendingImport } from "@/lib/pendingImport";
 import { seatForUser } from "@/lib/seats";
-import { boundsOf, expandGroups, scaleRects, type Rect } from "@/lib/slide-arrange";
+import { alignRects, boundsOf, distributeRects, expandGroups, scaleRects, snapRect, type Guide, type Rect } from "@/lib/slide-arrange";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements, type ClipboardPayload } from "@/lib/slide-clipboard";
 import {
   addElement, addSlide, clampRect, createDeckHistory, deleteElements, deleteSlide, duplicateSlide, ensureDeck, groupElements, loadDeck, MAX_ELEMENTS, moveElements, moveSlide, slideIds, readDeck, restack,
@@ -32,6 +32,7 @@ import { LAYOUTS } from "@/lib/slide-layouts";
 import { FONT_CHOICES, getTheme, resolveColor, THEME_TOKENS, THEMES, type SlideTheme } from "@/lib/slide-themes";
 import { slideFontsClass } from "./fonts";
 import { ElementView, SlideView, textStyle } from "./slide-view";
+import { ArrangeMenu } from "./arrange-menu";
 import { elementsInRect, useSelection } from "./use-selection";
 
 type Handle = "nw" | "ne" | "sw" | "se";
@@ -83,7 +84,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   const index = Math.max(0, Math.min(rawIndex, deck.length - 1));
   const [editing, setEditing] = useState<string | null>(null);
   const [presenting, setPresenting] = useState(false);
-  const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number } | null>(null);
+  const [gesture, setGesture] = useState<{ g: Gesture; rects: Record<string, Rect>; rot: number; guides: Guide[] } | null>(null);
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number; shift: boolean } | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
@@ -151,7 +152,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     if (origs.length === 0) return;
     setGesture({
       g: { kind, ids, startX: e.clientX, startY: e.clientY, origs, bounds: boundsOf(origs)! },
-      rects: Object.fromEntries(origs.map((o) => [o.id, { x: o.x, y: o.y, w: o.w, h: o.h }])), rot: origs[0].rot,
+      rects: Object.fromEntries(origs.map((o) => [o.id, { x: o.x, y: o.y, w: o.w, h: o.h }])), rot: origs[0].rot, guides: [],
     });
   };
   const toSlide = (e: React.PointerEvent) => {
@@ -172,8 +173,14 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     }
     const b = g.bounds;
     const r = { ...b };
-    if (g.kind === "move") { r.x = b.x + dx; r.y = b.y + dy; }
-    else {
+    let guides: Guide[] = [];
+    if (g.kind === "move") {
+      r.x = b.x + dx; r.y = b.y + dy;
+      if (!e.altKey && slide) { // snap to the slide and to the elements that are not moving; Alt turns it off
+        const snap = snapRect(r, slide.elements.filter((x) => !g.ids.includes(x.id)), 6 / scale);
+        r.x += snap.dx; r.y += snap.dy; guides = snap.guides;
+      }
+    } else {
       if (g.kind.includes("e")) r.w = b.w + dx;
       if (g.kind.includes("w")) { r.x = b.x + dx; r.w = b.w - dx; }
       if (g.kind.includes("s")) r.h = b.h + dy;
@@ -181,7 +188,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
     }
     const next = clampRect({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) });
     const scaled = scaleRects(g.origs.map((x) => ({ x: x.x, y: x.y, w: x.w, h: x.h })), b, next);
-    setGesture({ g, rects: Object.fromEntries(g.origs.map((x, i) => [x.id, { x: Math.round(scaled[i].x), y: Math.round(scaled[i].y), w: Math.round(scaled[i].w), h: Math.round(scaled[i].h) }])), rot: o.rot });
+    setGesture({ g, rects: Object.fromEntries(g.origs.map((x, i) => [x.id, { x: Math.round(scaled[i].x), y: Math.round(scaled[i].y), w: Math.round(scaled[i].w), h: Math.round(scaled[i].h) }])), rot: o.rot, guides });
   };
   const endGesture = () => {
     if (marquee && slide) {
@@ -251,6 +258,9 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
   if (!slide) return <div className="p-6 text-sm text-ink-3" aria-busy="true">{synced ? "Preparing the deck…" : "Opening deck…"}</div>;
   const shown = (e: SlideElement) => (gesture?.rects[e.id] ? { ...e, ...gesture.rects[e.id], rot: gesture.g.kind === "rotate" ? gesture.rot : e.rot } : e);
   const liveBounds = boundsOf(selEls.map(shown));
+  const writeRects = (out: Rect[]) => setElementRects(doc, slide.id, Object.fromEntries(selEls.map((e, i) => [e.id, { x: Math.round(out[i].x), y: Math.round(out[i].y), w: Math.round(out[i].w), h: Math.round(out[i].h) }])));
+  const onAlign = (mode: Parameters<typeof alignRects>[1], to: "selection" | "slide") => writeRects(alignRects(selEls.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })), mode, to));
+  const onDistribute = (axis: "horizontal" | "vertical") => writeRects(distributeRects(selEls.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })), axis));
   const tool = (label: string, Icon: React.ElementType, onClick: () => void, disabled = false) => (
     <Button type="button" variant="ghost" size="sm" aria-label={label} title={label} disabled={disabled || readOnly} onClick={onClick}><Icon className="size-4" /></Button>
   );
@@ -335,6 +345,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
+        <ArrangeMenu selected={selEls.length} disabled={readOnly} onAlign={onAlign} onDistribute={onDistribute} />
         <input ref={imageInput} type="file" hidden accept={IMAGE_TYPES.join(",")} aria-label="Choose an image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addImage(f); }} />
         <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => downloadBlob(b, withExtension(file.name, ".pptx"))).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
@@ -414,6 +425,9 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
                     ))}
                   </>
                 )}
+                {gesture?.guides.map((g, i) => (
+                  <div key={i} data-guide={g.axis} style={{ position: "absolute", pointerEvents: "none", background: "#f43f5e", ...(g.axis === "x" ? { left: g.at - 0.5 / scale, top: 0, width: 1 / scale, height: SLIDE_H } : { top: g.at - 0.5 / scale, left: 0, height: 1 / scale, width: SLIDE_W }) }} />
+                ))}
                 {marquee && (
                   <div data-marquee style={{ position: "absolute", left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0), border: `${1 / scale}px dashed #3b82f6`, background: "rgba(59,130,246,0.08)", pointerEvents: "none" }} />
                 )}
