@@ -26,7 +26,7 @@ const HANDLE = typeof window !== "undefined" && window.matchMedia?.("(pointer: c
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 import { cn } from "@/lib/utils";
-import { animSteps, ANIM_KINDS, MOTION_MS, TRANSITION_KINDS, type AnimKind, type TransitionKind } from "@/lib/slide-motion";
+import { animSteps, ANIM_KINDS, leftOutOfPptx, MOTION_MS, TRANSITION_KINDS, type AnimKind, type TransitionKind } from "@/lib/slide-motion";
 import { Present } from "./present";
 import { PresenterSession } from "./presenter-view";
 import { useDeck } from "./use-deck";
@@ -486,7 +486,7 @@ function Surface({ session, file, synced, status, workspaceId }: { session: Coll
         </DropdownMenu>
         <ArrangeMenu selected={selEls.length} disabled={readOnly} onAlign={onAlign} onDistribute={onDistribute} />
         <input ref={imageInput} type="file" hidden accept={IMAGE_TYPES.join(",")} aria-label="Choose an image" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addImage(f); }} />
-        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => downloadBlob(b, withExtension(file.name, ".pptx"))).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
+        <Button type="button" variant="ghost" size="sm" aria-label="Export as PowerPoint" title="Export as .pptx" onClick={() => void exportPptx(deck, file.name, fetchImageData, theme.id).then((b) => { downloadBlob(b, withExtension(file.name, ".pptx")); const left = leftOutOfPptx(deck); if (left.length) toast.info(`Left out of the .pptx: ${left.join(", ")}`); }).catch(() => toast.error("Could not export this deck."))}><Download className="size-4" /></Button>
         <span className="ml-auto text-xs text-ink-3" role="status">{readOnly ? "View only" : status === "connected" ? "Saved live" : status}</span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" size="sm" aria-label="Present"><Play className="size-4" /> Present <ChevronDown className="size-3" /></Button></DropdownMenuTrigger>

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { addElement, addSlide, setAnim, removeTableRow, addTable, deleteElements, ensureDeck, readDeck, readTheme, TEXT_PLACEHOLDER, updateElements } from "@/lib/slides";
 import { CLIPBOARD_MIME } from "@/lib/slide-clipboard";
+import { exportPptx } from "@/lib/pptx";
+import { setTransition } from "@/lib/slides";
 import type { Editor } from "@tiptap/core";
 import { getTheme } from "@/lib/slide-themes";
 
@@ -17,6 +19,7 @@ vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "
 vi.mock("@/api/workspaces", () => ({ useUpload: () => ({ isPending: false, mutateAsync: box.upload }), downloadUrl: () => "" }));
 vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
 vi.mock("@/lib/pptx", () => ({ exportPptx: vi.fn() }));
+vi.mock("@/lib/download", async (orig) => ({ ...(await orig<typeof import("@/lib/download")>()), downloadBlob: vi.fn() }));
 const toasts = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("./fonts", () => ({ slideFontsClass: "" })); // next/font runs only in the Next build
@@ -899,5 +902,26 @@ describe("the Present menu", () => {
     await choose("Presenter view");
     expect(document.querySelector('[aria-label="Presenter view"]')).not.toBeNull();
     box.readOnly = false;
+  });
+});
+
+describe("exporting a deck with motion", () => {
+  const exportDeck = async () => { vi.mocked(exportPptx).mockResolvedValue(new Blob()); await click(button("Export as PowerPoint")); await settle(); };
+  beforeEach(() => { toasts.info.mockClear(); });
+
+  it("says nothing extra for a deck without transitions or animations", async () => {
+    await exportDeck();
+    expect(toasts.info).not.toHaveBeenCalled();
+  });
+  it("names transitions when the deck has one", async () => {
+    setTransition(box.doc, [readDeck(box.doc)[0].id], { kind: "fade", ms: 400 }); await act(async () => {});
+    await exportDeck();
+    expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: transitions");
+  });
+  it("names both when the deck has both", async () => {
+    const sid = readDeck(box.doc)[0].id;
+    setTransition(box.doc, [sid], { kind: "zoom", ms: 400 }); setAnim(box.doc, sid, [addElement(box.doc, sid, "rect")!], "fade"); await act(async () => {});
+    await exportDeck();
+    expect(toasts.info).toHaveBeenCalledWith("Left out of the .pptx: transitions, animations");
   });
 });
