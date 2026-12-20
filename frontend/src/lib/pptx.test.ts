@@ -189,6 +189,27 @@ describe("rich text export", () => {
   });
 });
 
+describe("final review fixes", () => {
+  const run = (text: string, marks?: RichNode["marks"]): RichNode => ({ type: "text", text, ...(marks ? { marks } : {}) });
+  const doc = (...c: RichNode[]) => ({ type: "doc", content: [{ type: "paragraph", content: c }] }) as RichDoc;
+  const trip = async (r: RichDoc) => {
+    const e = { ...DEFAULTS, id: "1", type: "text" as const, text: "", rich: r };
+    const blob = await exportPptx([{ id: "a", bg: "#ffffff", notes: "", layout: "blank", elements: [e] }], "Deck");
+    return { blob, ...(await parsePptx(new File([blob], "d.pptx"))) };
+  };
+  it("exports a three-digit hex colour as the colour it names, not black", async () => {
+    const { blob } = await trip(doc(run("x", [{ type: "textStyle", attrs: { color: "#f00" } }])));
+    const slide = await (await JSZip.loadAsync(blob)).file("ppt/slides/slide1.xml")!.async("string");
+    expect(slide).toContain('srgbClr val="FF0000"');
+  });
+  it("does not make a whole imported box bold because its first run is", async () => {
+    const { content } = await trip(doc(run("A", [{ type: "bold" }]), run(" b")));
+    const el = content.slides[0].elements.find((e) => e.type === "text")!;
+    expect(el.bold).toBeFalsy();
+    expect(flattenRich(el.rich!)[0].runs.map((r) => r.bold)).toEqual([true, false]);
+  });
+});
+
 describe("rich text import", () => {
   const p = (text: string, marks?: RichNode["marks"], attrs?: Record<string, unknown>): RichNode =>
     ({ type: "paragraph", ...(attrs ? { attrs } : {}), content: text ? [{ type: "text", text, ...(marks ? { marks } : {}) }] : [] });

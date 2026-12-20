@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { expandGroups } from "./slide-arrange";
-import { plainOf, readRich, richFromText, type RichDoc } from "./slide-rich";
-import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
+import { plainOf, readRich, richFromText, writeRich, type RichDoc } from "./slide-rich";
+import { groupElements, moveElements, setElementRects, ungroupElements, deleteElements, addElement, addSlide, CASCADE_STEP, createDeckHistory, richFragment, DEFAULTS, freeSpot, loadDeck, normaliseRotation, readTheme, setDeckTheme, TEXT_PLACEHOLDER, deleteSlide, duplicateSlide, ensureDeck, moveSlide, readDeck, readSlide, setElementText, setText, ensureRich, slideIds, updateElements } from "./slides";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a)); Y.applyUpdate(a, Y.encodeStateAsUpdate(b)); };
 
@@ -270,7 +270,7 @@ describe("rich text in a box", () => {
   const first = (d: Y.Doc) => { const sid = slideIds(d)[0]; return { sid, el: () => readSlide(d, sid)!.elements[0] }; };
   const withText = (text: string) => { const d = new Y.Doc(); ensureDeck(d); const { sid, el } = first(d); const id = addElement(d, sid, "text", { text })!; return { d, sid, id, el }; };
 
-  it("upgrades a v1 box once, keeping its text, and undoes in one step", async () => {
+  it("upgrades a v1 box once, keeping its text, and the upgrade is not an undo step", async () => {
     const { d, sid, id, el } = withText("Hello\nWorld");
     expect(el().rich).toBeNull();
     const h = createDeckHistory(d);
@@ -281,8 +281,21 @@ describe("rich text in a box", () => {
     expect(el().rich).not.toBeNull();
     expect(el().text).toBe("Hello\nWorld");
     h.undo();
-    expect(el().rich).toBeNull();
+    expect(el().rich).not.toBeNull();
     expect(el().text).toBe("Hello\nWorld");
+  });
+  it("undoing outside edit mode never removes a rich fragment that someone else has typed into", async () => {
+    const a = withText("Old"); const b = new Y.Doc();
+    const h = createDeckHistory(a.d);
+    await new Promise((r) => setTimeout(r, 450));
+    ensureRich(a.d, a.sid, a.id);
+    Y.applyUpdate(b, Y.encodeStateAsUpdate(a.d));
+    const f = richFragment(b, a.sid, a.id)!;
+    b.transact(() => writeRich(f, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "B wrote a lot" }] }] }), "tiptap");
+    sync(a.d, b);
+    h.undo();
+    sync(a.d, b);
+    expect(readSlide(b, a.sid)!.elements[0].text).toBe("B wrote a lot");
   });
   it("converges when two clients upgrade the same box at once", () => {
     const a = withText("Same"); const b = new Y.Doc();

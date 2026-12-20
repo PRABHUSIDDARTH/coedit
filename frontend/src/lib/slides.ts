@@ -229,14 +229,15 @@ function attachRich(e: Y.Map<unknown>, rich: RichDoc): Y.XmlFragment {
   return e.get("rich") as Y.XmlFragment;
 }
 
-/** The element's rich fragment, creating it from its plain text on first use (one undo step). Null for a missing or non-text element. */
+/** The element's rich fragment, creating it from its plain text on first use (not an undo step). Null for a missing or non-text element. */
 export function ensureRich(doc: Y.Doc, slideId: string, id: string): Y.XmlFragment | null {
   const e = elementsOf(doc, slideId)?.get(id);
   if (!e || e.get("type") !== "text") return null;
   const have = e.get("rich");
   if (have instanceof Y.XmlFragment) return have;
   let frag: Y.XmlFragment | null = null;
-  editDeck(doc, () => { frag = attachRich(e, richFromText((e.get("text") as Y.Text | undefined)?.toString() ?? "")); });
+  // Untracked on purpose: undoing the upgrade would delete a fragment a collaborator may since have typed into.
+  doc.transact(() => { frag = attachRich(e, richFromText((e.get("text") as Y.Text | undefined)?.toString() ?? "")); }, MIRROR_ORIGIN);
   return frag;
 }
 

@@ -7,7 +7,10 @@ const inch = (px: number) => px / PX_PER_INCH;
 /** Our shape ids and PowerPoint's preset geometry names. */
 const PRESET: Record<string, string> = { roundRect: "roundRect", triangle: "triangle", diamond: "diamond", rightArrow: "rightArrow", chevron: "chevron", star: "star5", speech: "wedgeRoundRectCallout" };
 const SHAPE_OF_PRESET = Object.fromEntries(Object.entries(PRESET).map(([k, v]) => [v, k])) as Record<string, string>;
-const hex = (c: string) => c.replace("#", "").toUpperCase();
+const hex = (c: string) => { const h = c.replace("#", "").toUpperCase(); return h.length === 3 ? [...h].map((d) => d + d).join("") : h; };
+
+/** True when there is no rich doc, or every run of it carries the mark: only then may the whole box be bold or italic. */
+const allRuns = (rich: RichDoc | null | undefined, k: "bold" | "italic") => !rich || flattenRich(rich).every((p) => p.runs.every((r) => r[k]));
 
 /** Rich text as pptxgenjs text runs: character marks on each run, paragraph settings repeated on the runs of that paragraph. */
 function richRuns(doc: RichDoc, col: (v: string) => string) {
@@ -216,11 +219,12 @@ export async function parsePptx(file: File): Promise<PptxResult> {
           const rPr = run ? first(run, A, "rPr") : null;
           const ptSize = Number(rPr?.getAttribute("sz")) / 100 || 18;
           const algn = first(firstPara, A, "pPr")?.getAttribute("algn");
+          const rich = readRichText(paras, sx, drop);
           const el: ImportedElement = {
             type: "text", ...placed, text, fill, stroke: lnColor,
-            fontSize: Math.max(8, Math.round((ptSize * 12700 * sx) )), bold: rPr?.getAttribute("b") === "1", italic: rPr?.getAttribute("i") === "1",
+            fontSize: Math.max(8, Math.round((ptSize * 12700 * sx) )), bold: rPr?.getAttribute("b") === "1" && allRuns(rich, "bold"), italic: rPr?.getAttribute("i") === "1" && allRuns(rich, "italic"),
             color: solid(rPr) || DEFAULTS.color, align: algn === "ctr" ? "center" : algn === "r" ? "right" : "left",
-            rich: readRichText(paras, sx, drop) ?? undefined,
+            rich: rich ?? undefined,
           };
           elements.push(el);
         } else if (name === "cxnSp" || geom === "line" || geom === "straightConnector1") {
