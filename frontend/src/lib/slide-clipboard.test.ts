@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { CLIPBOARD_MIME, parseClipboard, pasteElements, serializeElements } from "./slide-clipboard";
 import { plainOf } from "./slide-rich";
-import { addElement, CASCADE_STEP, createDeckHistory, ensureDeck, groupElements, MAX_ELEMENTS, readSlide, slideIds } from "./slides";
+import { addElement, addTable, setCellText, CASCADE_STEP, createDeckHistory, ensureDeck, groupElements, MAX_ELEMENTS, readSlide, slideIds } from "./slides";
 
 const deck = () => { const d = new Y.Doc(); ensureDeck(d); return { d, s: slideIds(d)[0] }; };
 
@@ -102,5 +102,50 @@ describe("slide clipboard", () => {
   it("strips a javascript: link from pasted rich text", () => {
     const raw = JSON.stringify({ version: 1, elements: [{ type: "text", text: "x", rich: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x", marks: [{ type: "link", attrs: { href: "javascript:alert(1)" } }] }] }] } }] });
     expect(parseClipboard(raw)!.elements[0].rich!.content[0].content![0].marks).toBeUndefined();
+  });
+});
+
+describe("tables and crops on the clipboard", () => {
+  const withTable = () => {
+    const a = deck(); const id = addTable(a.d, a.s, 3, 2)!;
+    setCellText(a.d, a.s, id, 0, 0, "H"); setCellText(a.d, a.s, id, 2, 1, "z");
+    return { a, id, el: () => readSlide(a.d, a.s)!.elements };
+  };
+  const tableOf = (d: Y.Doc, s: string) => readSlide(d, s)!.elements.filter((e) => e.type === "table");
+
+  it("keeps a table's text, header flag and widths, and writes it as tab-separated text", () => {
+    const { a, el } = withTable();
+    const { json, text } = serializeElements(el());
+    expect(text).toBe("H\t\n\t\n\tz");
+    const b = deck();
+    pasteElements(b.d, b.s, parseClipboard(json)!);
+    const t = tableOf(b.d, b.s)[0].table!;
+    expect(t.rows).toEqual([["H", ""], ["", ""], ["", "z"]]);
+    expect(t.header).toBe(true);
+    expect(t.colW).toEqual([0.5, 0.5]);
+    expect(a.d).not.toBe(b.d);
+  });
+  it("pastes twice into independent tables and never touches the source", () => {
+    const { a, el } = withTable();
+    const payload = parseClipboard(serializeElements(el()).json)!;
+    pasteElements(a.d, a.s, payload); pasteElements(a.d, a.s, payload);
+    const [src, one, two] = tableOf(a.d, a.s);
+    setCellText(a.d, a.s, one.id, 0, 0, "changed");
+    expect(tableOf(a.d, a.s).map((t) => t.table!.rows[0][0])).toEqual(["H", "changed", "H"]);
+    expect(src.id).not.toBe(two.id);
+  });
+  it("bounds a hostile table and turns non-string cells into empty text", () => {
+    const big = { version: 1, elements: [{ type: "table", table: { rows: Array.from({ length: 10_000 }, () => [1, { a: 1 }, "ok"]), header: true } }] };
+    const p = parseClipboard(JSON.stringify(big))!;
+    expect(p.elements[0].table!.rows).toHaveLength(20);
+    expect(p.elements[0].table!.rows[0]).toEqual(["", "", "ok"]);
+    expect(parseClipboard(JSON.stringify({ version: 1, elements: [{ type: "table", table: "no" }] }))!.elements[0].table).toBeNull();
+  });
+  it("clamps a crop and keeps a good one", () => {
+    const p = parseClipboard(JSON.stringify({ version: 1, elements: [{ type: "image", crop: { l: 9, t: 0.1 } }, { type: "image", crop: { l: 0.2, r: 0.1, t: 0, b: 0 } }] }))!;
+    expect(p.elements[0].crop).toEqual({ l: 0.95, t: 0.1, r: 0, b: 0 });
+    expect(p.elements[1].crop).toEqual({ l: 0.2, t: 0, r: 0.1, b: 0 });
+    const a = deck(); pasteElements(a.d, a.s, p);
+    expect(readSlide(a.d, a.s)!.elements[1].crop.l).toBe(0.2);
   });
 });
