@@ -87,7 +87,8 @@ describe("rewriting references (rows)", () => {
   });
   it("strings, sheet-qualified references and plain text are untouched", () => {
     expect(at2('="A3"&A3')).toBe('="A3"&A4');
-    expect(at2("=Sheet1!A3+A3")).toBe("=Sheet1!A3+A4");
+    expect(at2("=Sheet1!A3+A3")).toBe("=Sheet1!A4+A4");
+    expect(at2("=Sheet2!A3+A3")).toBe("=Sheet2!A3+A4");
     expect(at2("A3 is here")).toBe("A3 is here");
     expect(at2("=#REF!+A3")).toBe("=#REF!+A4");
   });
@@ -221,5 +222,20 @@ describe("describeOp", () => {
     expect(describeOp(colOp("delete", 2, 2))).toBe("deleted columns C-D");
     expect(describeOp(rowOp("delete", 2, 3))).toBe("deleted rows 3-5");
     expect(describeOp(rowOp("delete", 4, 1))).toBe("deleted row 5");
+  });
+});
+
+describe("references past row 200", () => {
+  const f = (raw: string, op: StructureOp) => Object.values(run({ A9: raw }, op))[0];
+  it("survive structural changes and move only where the change moves them", () => {
+    expect(f("=SUM(C1:C500)", colOp("insert", 1))).toBe("=SUM(D1:D500)");
+    expect(f("=SUM(C1:C500)", colOp("insert", 5))).toBe("=SUM(C1:C500)");
+    expect(f("=SUM(A1:A500)", rowOp("delete", 1))).toBe("=SUM(A1:A499)");
+    expect(f("=SUM(A1:A500)", rowOp("insert", 1))).toBe("=SUM(A1:A501)");
+    expect(f("=SUM(A1:A1000)", rowOp("delete", 0))).toBe("=SUM(A1:A999)");
+    expect(f("=A250", rowOp("insert", 0))).toBe("=A251");
+    expect(f("=A250", rowOp("delete", 0))).toBe("=A249");
+    expect(f("=SUM(1:500)", rowOp("delete", 1))).toBe("=SUM(1:499)");
+    expect(ok(input({ cells: { B1: "=SUM(A1:A500)" } }), colOp("insert", 5)).offGrid).toBe(0);
   });
 });

@@ -94,12 +94,13 @@ export function setRowHeight(doc: Y.Doc, row: number, px: number | null): void {
   editSheet(doc, () => (px === null ? heightsOf(doc).delete(key) : heightsOf(doc).set(key, clampPx(px, HEIGHT))));
 }
 
-/** Everything a structural change reads, copied out of the shared maps (sizes that are not numbers are left out). */
+/** Everything a structural change reads, copied out of the shared maps (values of the wrong type, which only a broken peer writes, are left out). */
 export function readStructureInput(doc: Y.Doc): StructureInput {
+  const texts = (m: Y.Map<string>) => new Map([...m].filter(([, v]) => typeof v === "string"));
   const nums = (m: Y.Map<number>) => new Map([...m].filter(([, v]) => typeof v === "number" && Number.isFinite(v)));
   return {
-    cells: new Map(doc.getMap<string>("cells")),
-    types: new Map(doc.getMap<string>("columnTypes")),
+    cells: texts(doc.getMap<string>("cells")),
+    types: texts(doc.getMap<string>("columnTypes")),
     widths: nums(widthsOf(doc)),
     heights: nums(heightsOf(doc)),
     charts: readCharts(doc).map((c) => ({ id: c.id, range: c.range })),

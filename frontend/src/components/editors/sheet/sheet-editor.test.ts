@@ -693,3 +693,30 @@ it("the shortcuts do nothing while a cell is being edited", async () => {
   await act(async () => { (document.querySelector('input[aria-label="Edit A1"]') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true, cancelable: true })); });
   expect(cellsNow()).toEqual({ A1: "a", A2: "b" });
 });
+
+// ---- review findings ----
+it("leaves the zoom keys alone with Cmd, and says what a shortcut delete removed", async () => {
+  seed({ A1: "a", A2: "b" });
+  await mount();
+  await down("A2"); await mouse(window, "mouseup");
+  await press("-", { metaKey: true });
+  await press("=", { metaKey: true, shiftKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b" });
+  await press("-", { ctrlKey: true });
+  expect(cellsNow()).toEqual({ A1: "a" });
+  expect(toasts.info).toHaveBeenCalledWith("You deleted row 2. Ctrl+Z undoes it.");
+});
+it("keeps the browser's own right-click menu in the cell editor and for viewers", async () => {
+  await mount();
+  await act(async () => { tdAt("A1").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+  await act(async () => { document.querySelector('input[aria-label="Edit A1"]')!.dispatchEvent(e); });
+  expect(e.defaultPrevented).toBe(false);
+});
+it("does not take the browser's menu from a viewer", async () => {
+  box.readOnly = true;
+  await mount();
+  const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+  await act(async () => { tdAt("A1").dispatchEvent(e); });
+  expect(e.defaultPrevented).toBe(false);
+});

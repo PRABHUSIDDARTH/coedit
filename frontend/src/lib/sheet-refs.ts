@@ -11,20 +11,22 @@ type Unit =
   | { kind: "rows"; a: RowEnd; b: RowEnd };
 
 const colOk = (c: number) => Number.isInteger(c) && c >= 0 && c < COLS;
-const rowOk = (r: number) => Number.isInteger(r) && r >= 0 && r < ROWS;
+/** A row a reference may move to: on the grid, or anywhere below it if it already pointed past the grid (`A1:A500` is a way to say "the whole column"). */
+const rowFits = (row: number, from: number) => Number.isInteger(row) && row >= 0 && (row < ROWS || from >= ROWS);
 const colText = (col: number, abs: boolean, lower: boolean) => {
   const c = String.fromCharCode(65 + col);
   return (abs ? "$" : "") + (lower ? c.toLowerCase() : c);
 };
-const cellOut = (col: number, row: number, r: { absCol: boolean; absRow: boolean; lower: boolean }): string | null =>
-  colOk(col) && rowOk(row) ? `${colText(col, r.absCol, r.lower)}${r.absRow ? "$" : ""}${row + 1}` : null;
+const cellOut = (col: number, row: number, r: { row: number; absCol: boolean; absRow: boolean; lower: boolean }): string | null =>
+  colOk(col) && rowFits(row, r.row) ? `${colText(col, r.absCol, r.lower)}${r.absRow ? "$" : ""}${row + 1}` : null;
 
 /**
  * The scanner both formula rewriters share. Walks a formula and hands each reference (a cell, `A1:B2`,
  * whole columns `A:B`, whole rows `1:3`) to `handle`, which returns its new text, `null` for `#REF!`
  * (counted in `offGrid`), or `undefined` to leave it as written. Strings and function names are never
  * touched, and text that is not a formula comes back unchanged. A scanner, not one big regex, so a
- * long formula stays linear. With `skipQualified`, a reference after `!` (`Sheet1!A1`) is left alone.
+ * long formula stays linear. With `skipQualified`, a reference to another sheet (`Sheet2!A1`) is left
+ * alone; `Sheet1!` is this sheet (the engine's name for it) and is handled like any other.
  */
 function scanFormula(raw: string, handle: (u: Unit) => string | null | undefined, skipQualified: boolean): { text: string; offGrid: number } {
   const lead = raw.length - raw.trimStart().length;
@@ -40,11 +42,11 @@ function scanFormula(raw: string, handle: (u: Unit) => string | null | undefined
   const isDigit = (ch: string | undefined) => ch !== undefined && ch >= "0" && ch <= "9";
   const after = (j: number) => !(isWord(s[j]) || s[j] === "(");
 
-  /** Row digits [1-9]\d{0,2} at j; returns [row index, end] or null. */
+  /** Row digits [1-9]\d{0,6} at j; returns [row index, end] or null. */
   const rowAt = (j: number): [number, number] | null => {
     if (!isDigit(s[j]) || s[j] === "0") return null;
     let k = j + 1;
-    while (k < j + 3 && isDigit(s[k])) k++;
+    while (k < j + 7 && isDigit(s[k])) k++;
     if (isDigit(s[k])) return null;
     return [Number(s.slice(j, k)) - 1, k];
   };
@@ -81,7 +83,7 @@ function scanFormula(raw: string, handle: (u: Unit) => string | null | undefined
       continue;
     }
     const prev = s[i - 1];
-    if (skipQualified && prev === "!" && (ch === "$" || isLetter(ch))) {
+    if (skipQualified && prev === "!" && (ch === "$" || isLetter(ch)) && !/(^|[^A-Za-z0-9_.])'?sheet1'?!$/i.test(s.slice(Math.max(0, i - 12), i))) {
       const q1 = cellAt(i);
       if (q1) {
         const q2 = s[q1.end] === ":" ? cellAt(q1.end + 1) : null;
@@ -170,7 +172,7 @@ export function shiftFormula(raw: string, dRow: number, dCol: number, move?: Ran
     }
     const ra = u.a.abs ? u.a.row : u.a.row + dRow;
     const rb = u.b.abs ? u.b.row : u.b.row + dRow;
-    return rowOk(ra) && rowOk(rb) ? `${u.a.abs ? "$" : ""}${ra + 1}:${u.b.abs ? "$" : ""}${rb + 1}` : null;
+    return rowFits(ra, u.a.row) && rowFits(rb, u.b.row) ? `${u.a.abs ? "$" : ""}${ra + 1}:${u.b.abs ? "$" : ""}${rb + 1}` : null;
   }, false);
 }
 
@@ -185,8 +187,8 @@ export type RefUnit =
  * Rewrite the references in a formula with a visitor that sees whole references (a range at once, not
  * each end alone): it returns a unit of the same kind with the new numbers, `null` for `#REF!`, or
  * `undefined` to keep the reference as written. `$` flags and letter case stay with their position; a
- * result off the grid (column outside A-Z, row outside 1-200) becomes `#REF!`. References after `!`
- * (`Sheet1!A1`) are left alone: there is one sheet.
+ * result off the grid (column outside A-Z, a row pushed past 200) becomes `#REF!`. References to other
+ * sheets are left alone.
  */
 export function rewriteReferences(raw: string, visit: (ref: RefUnit) => RefUnit | null | undefined): { text: string; offGrid: number } {
   return scanFormula(raw, (u) => {
@@ -210,6 +212,6 @@ export function rewriteReferences(raw: string, visit: (ref: RefUnit) => RefUnit 
     }
     const r = visit({ kind: "rows", r0: u.a.row, r1: u.b.row });
     if (r === undefined) return undefined;
-    return r && r.kind === "rows" && rowOk(r.r0) && rowOk(r.r1) ? `${u.a.abs ? "$" : ""}${r.r0 + 1}:${u.b.abs ? "$" : ""}${r.r1 + 1}` : null;
+    return r && r.kind === "rows" && rowFits(r.r0, u.a.row) && rowFits(r.r1, u.b.row) ? `${u.a.abs ? "$" : ""}${r.r0 + 1}:${u.b.abs ? "$" : ""}${r.r1 + 1}` : null;
   }, true);
 }

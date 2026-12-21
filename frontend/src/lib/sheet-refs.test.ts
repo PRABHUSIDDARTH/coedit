@@ -126,10 +126,13 @@ describe("rewriteReferences", () => {
     expect(rewriteReferences("=SUM(A1:B2)", (u) => (u.kind === "range" ? { ...u, r1: 200 } : undefined)).text).toBe("=SUM(#REF!)");
     expect(rewriteReferences("=SUM(A:B)", (u) => (u.kind === "cols" ? { kind: "cols", c0: 0, c1: 26 } : undefined)).text).toBe("=SUM(#REF!)");
   });
-  it("leaves strings, function names and sheet-qualified references alone", () => {
+  it("leaves strings, function names and references to other sheets alone; Sheet1! is this sheet", () => {
     expect(down('="A1"&A1').text).toBe('="A1"&A2');
-    expect(down("=Sheet1!A1+A1").text).toBe("=Sheet1!A1+A2");
-    expect(down("=Sheet1!A1:B2+A1").text).toBe("=Sheet1!A1:B2+A2");
+    expect(down("=Sheet1!A1+A1").text).toBe("=Sheet1!A2+A2");
+    expect(down("=sheet1!A1:B2").text).toBe("=sheet1!A2:B3");
+    expect(down("='Sheet1'!A1").text).toBe("='Sheet1'!A2");
+    expect(down("=Sheet2!A1+A1").text).toBe("=Sheet2!A1+A2");
+    expect(down("=MySheet1!A1:B2").text).toBe("=MySheet1!A1:B2");
     expect(down("=LOG10(A1)").text).toBe("=LOG10(A2)");
   });
   it("does not shortcut when the visitor changes nothing, and does not touch non-formulas", () => {
@@ -142,5 +145,15 @@ describe("rewriteReferences", () => {
     const t = performance.now();
     rewriteReferences(raw, (u) => (u.kind === "cell" ? { ...u, row: u.row } : undefined));
     expect(performance.now() - t).toBeLessThan(100);
+  });
+});
+
+describe("references that were already past the grid", () => {
+  it("are shifted like any other, not turned into #REF!", () => {
+    expect(shiftFormula("=SUM(A1:A500)", 0, 1)).toEqual({ text: "=SUM(B1:B500)", offGrid: 0 });
+    expect(shiftFormula("=SUM(A1:A1000)", 1, 0)).toEqual({ text: "=SUM(A2:A1001)", offGrid: 0 });
+    expect(shiftFormula("=A250", 1, 0).text).toBe("=A251");
+    expect(shiftFormula("=SUM(1:500)", 1, 0).text).toBe("=SUM(2:501)");
+    expect(shiftFormula("=A200", 1, 0).text).toBe("=#REF!"); // pushed off from inside the grid, as before
   });
 });

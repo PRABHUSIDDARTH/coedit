@@ -366,3 +366,14 @@ test("the engine follows a structure change that rewrites thousands of keys, qui
   expect(c.engine.raw("B10")).toBe("=A10*2");
   expect(c.engine.display("B1")).toBe("");
 });
+
+test("a value in the shared cells that is not text does not stop row and column changes", () => {
+  const d = new Y.Doc();
+  const cells = d.getMap<string>("cells");
+  cells.set("A1", "1"); cells.set("B2", 5 as unknown as string); cells.set("C3", "x");
+  const p = planStructure(readStructureInput(d), { axis: "row", kind: "insert", at: 0, count: 1 });
+  if ("refused" in p) throw new Error(p.refused);
+  applyStructure(d, p);
+  expect(cells.get("A2")).toBe("1");
+  expect(cells.get("C4")).toBe("x");
+});

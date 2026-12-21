@@ -197,7 +197,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     if (edit) commit(); // what is being typed is written first, so it moves with the rest
     dropCut();
     const plan = planStructure(readStructureInput(session.doc), op);
-    if ("refused" in plan) { toast.error(plan.refused); return; }
+    if ("refused" in plan) { toast.error(plan.refused); return false; }
     applyStructure(session.doc, plan);
     const n = Math.min(op.count, op.axis === "row" ? ROWS : COLS);
     if (op.kind === "insert") {
@@ -212,6 +212,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     if (gone) parts.push(`${gone} ${gone === 1 ? "chart was" : "charts were"} removed because the data ${gone === 1 ? "it" : "they"} showed was deleted`);
     if (plan.offGrid) parts.push(`${plan.offGrid} ${plan.offGrid === 1 ? "reference became" : "references became"} #REF!`);
     if (parts.length) toast.warning(parts.join(". "));
+    return true;
   };
   /** Which rows and columns a right-click means: a block it lands in keeps the block, anything else moves the selection first. */
   const onContextTarget = (e: React.MouseEvent) => {
@@ -219,7 +220,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     const td = el.closest<HTMLElement>("td[data-r]");
     const rowTh = el.closest<HTMLElement>("th[data-row-header]");
     const colTh = el.closest<HTMLElement>("th[data-col-header]");
-    if (readOnly || edit || !(td || rowTh || colTh)) { e.preventDefault(); setMenu(null); return; }
+    if (readOnly || edit) return; // the trigger is off: the browser's own menu (paste, copy) stays
+    if (!(td || rowTh || colTh)) { e.preventDefault(); setMenu(null); return; }
     if (td) {
       const r = Number(td.dataset.r), c = Number(td.dataset.c);
       const rg: Range = inRange(range, r, c) ? range : { r0: r, r1: r, c0: c, c1: c };
@@ -328,7 +330,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
     const k = e.key.toLowerCase();
-    const mod = (e.ctrlKey || e.metaKey) && !e.getModifierState("AltGraph");
+    // Ctrl only: Cmd+- and Cmd+= are how a Mac user zooms the browser.
+    const mod = e.ctrlKey && !e.metaKey && !e.getModifierState("AltGraph");
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
       // Open the menu where the active cell is, by sending the same event a right-click would.
       e.preventDefault();
@@ -342,7 +345,9 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
       const rows = !e.altKey; // Alt switches from rows to columns
       const at = rows ? range.r0 : range.c0;
       const count = rows ? range.r1 - range.r0 + 1 : range.c1 - range.c0 + 1;
-      runStructure({ axis: rows ? "row" : "col", kind: e.shiftKey ? "insert" : "delete", at, count });
+      const op: StructureOp = { axis: rows ? "row" : "col", kind: e.shiftKey ? "insert" : "delete", at, count };
+      // A key press can be a slip (Ctrl+- also zooms out), so a delete by key says what went.
+      if (runStructure(op) && op.kind === "delete") toast.info(`You ${describeOp(op)}. Ctrl+Z undoes it.`);
       return;
     }
     if ((k === "d" || k === "r") && !e.altKey && !e.shiftKey && (e.ctrlKey || (k === "d" && e.metaKey))) { e.preventDefault(); copyFill(k === "d" ? "down" : "right"); return; }

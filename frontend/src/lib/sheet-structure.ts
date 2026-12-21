@@ -35,16 +35,16 @@ export function planStructure(input: StructureInput, op: StructureOp): Structure
   const insert = op.kind === "insert";
   const d1 = op.at + count - 1; // last index of a deleted band
 
-  /** New index of one row or column; null when it is deleted or pushed off the grid. */
+  /** New index of one row or column; null when it is deleted or pushed off the grid. An index already past the grid (only a reference can have one) just moves. */
   const mapIndex = (i: number): number | null => {
-    if (insert) { const j = i >= op.at ? i + count : i; return j < size ? j : null; }
+    if (insert) { const j = i >= op.at ? i + count : i; return j < size || i >= size ? j : null; }
     return i < op.at ? i : i <= d1 ? null : i - count;
   };
   /** New ends of a span (lo <= hi). Null when it is gone: wholly deleted, or pushed wholly off the grid. */
   const mapSpan = (lo: number, hi: number): [number, number] | null => {
     if (insert) {
       const [nl, nh] = hi < op.at ? [lo, hi] : lo >= op.at ? [lo + count, hi + count] : [lo, hi + count];
-      return nl >= size ? null : [nl, Math.min(nh, size - 1)];
+      return nl >= size && lo < size ? null : [nl, hi < size ? Math.min(nh, size - 1) : nh];
     }
     if (hi < op.at) return [lo, hi];
     if (lo > d1) return [lo - count, hi - count];
