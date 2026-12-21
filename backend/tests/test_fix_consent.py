@@ -30,6 +30,8 @@ URL = "/api/fix/consent"
 @pytest.fixture
 def production(provider: Other, monkeypatch: pytest.MonkeyPatch) -> Other:
     monkeypatch.setattr(get_settings(), "app_env", "production")
+    # these tests are about consent: their users are unverified, and production turns that rule on
+    monkeypatch.setattr(get_settings(), "require_verified_email", False)
     return provider
 
 
@@ -190,6 +192,8 @@ async def test_with_doclm_there_is_nothing_to_agree_to(
     world: World, server: DocLM, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(get_settings(), "app_env", "production")
+    # these tests are about consent: their users are unverified, and production turns that rule on
+    monkeypatch.setattr(get_settings(), "require_verified_email", False)
     got = await config(world)
     assert got["fix_notice"] is None and got["fix_consent_required"] is False
     assert (await ask(world)).status_code == 200  # stays on the operator's own server
@@ -201,6 +205,8 @@ async def test_the_doclm_fallback_needs_the_record_as_well(
 ) -> None:
     """The request flag alone is enough in development, never in production."""
     monkeypatch.setattr(get_settings(), "app_env", "production")
+    # these tests are about consent: their users are unverified, and production turns that rule on
+    monkeypatch.setattr(get_settings(), "require_verified_email", False)
     monkeypatch.setattr(get_settings(), "doclm_fallback", "openai")
     server.status = 500
     await saved_key(world)

@@ -159,3 +159,18 @@ async def enforce(request: Request, scope: str, email: str) -> None:
             "Too many attempts. Try again later.",
             headers={"Retry-After": str(wait)},
         )
+
+
+async def enforce_ip(request: Request, scope: str) -> None:
+    """The per-address half of `enforce`, for public routes with no email to key on (a mailed
+    token is the credential): 429 with Retry-After when this address is over its limit."""
+    s = get_settings()
+    wait = await ahit(
+        f"{scope}:ip:{client_ip(request)}", s.rate_limit_ip_max, float(s.rate_limit_window_seconds)
+    )
+    if wait:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many attempts. Try again later.",
+            headers={"Retry-After": str(wait)},
+        )

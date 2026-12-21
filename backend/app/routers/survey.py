@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.council import pipeline
 from app.council.adapters import AdapterFactory, get_adapter_factory
 from app.council.survey import LABEL, job, outputs
-from app.deps import CurrentUser, DbSession, require_role
+from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import CouncilRun, Role, RunStatus, SurveyArtifact, SurveyRun, User
 from app.routers.council import (
     STAGE_SEAT_COST_CAP_USD,
@@ -194,7 +194,7 @@ async def rerun_survey_stages(
     workspace_id: uuid.UUID,
     run_id: uuid.UUID,
     body: ResumeIn,
-    user: CurrentUser,
+    user: VerifiedUser,
     db: DbSession,
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
     seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],
@@ -244,7 +244,7 @@ async def resume_survey(
     workspace_id: uuid.UUID,
     run_id: uuid.UUID,
     body: ResumeIn,
-    user: CurrentUser,
+    user: VerifiedUser,
     db: DbSession,
     factory: Annotated[AdapterFactory, Depends(get_adapter_factory)],
     seat_factory: Annotated[SeatFactory, Depends(get_seat_factory)],

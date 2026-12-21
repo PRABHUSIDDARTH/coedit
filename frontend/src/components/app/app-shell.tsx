@@ -1,5 +1,6 @@
 "use client";
 
+import { VerifyBanner } from "@/components/app/verify-banner";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useUi } from "@/stores/ui";
 import { CommandPalette } from "./palette";
@@ -22,6 +23,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </Sheet>
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
+        <VerifyBanner />
         <main id="app-main" className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">{children}</main>
       </div>
       <CommandPalette />

@@ -28,6 +28,8 @@ AGREE = "/api/rag/consent"
 async def team(world: World, model: Scripted, monkeypatch) -> World:
     """Production, hosted answers ON, both people have a key, and nobody has consented."""
     monkeypatch.setattr(get_settings(), "app_env", "production")
+    # these tests are about consent: their users are unverified, and production turns that rule on
+    monkeypatch.setattr(get_settings(), "require_verified_email", False)
     await with_key(world.owner)
     await with_key(world.viewer)
     await allow_hosted(world.owner, world.workspace_id)

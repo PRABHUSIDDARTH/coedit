@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.deps import CurrentUser, DbSession, require_role
+from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import File, FileKind, FileVersion, Role, User
 from app.routers.files import load_file
 from app.routers.folders import folder_in_workspace
@@ -128,7 +128,7 @@ def _version_out(version: FileVersion, author: str) -> VersionOut:
 
 @router.post("/upload", response_model=FileOut, status_code=status.HTTP_201_CREATED)
 async def upload_file(
-    user: CurrentUser,
+    user: VerifiedUser,
     db: DbSession,
     file: UploadFile,
     workspace_id: Annotated[uuid.UUID, Form()],
@@ -170,7 +170,7 @@ async def upload_file(
 
 @router.post("/{file_id}/versions", response_model=VersionOut, status_code=status.HTTP_201_CREATED)
 async def upload_version(
-    file_id: uuid.UUID, user: CurrentUser, db: DbSession, file: UploadFile
+    file_id: uuid.UUID, user: VerifiedUser, db: DbSession, file: UploadFile
 ) -> VersionOut:
     row = await load_file(db, user, file_id, Role.editor)
     if row.kind is not FileKind.blob:

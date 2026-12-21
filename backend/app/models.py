@@ -69,6 +69,33 @@ class User(Base):
     # Browser session tokens carry the value they were issued under; "sign out everywhere"
     # bumps it, which invalidates all of them (app/security.py).
     session_version: Mapped[int] = mapped_column(server_default="0", default=0)
+    # None until the address is proven (a mailed link, or a password reset). Rows that existed when
+    # migration 0032 ran were marked verified, so the column only gates accounts created after it.
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
+
+
+class EmailToken(Base):
+    """A one-time link sent by mail: verify an address, reset a password, or confirm a new address.
+    Only the SHA-256 of the token is stored; see app/services/email_tokens.py."""
+
+    __tablename__ = "email_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    new_email: Mapped[str | None] = mapped_column(Text, default=None)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Role(enum.StrEnum):

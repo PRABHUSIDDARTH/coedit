@@ -7,8 +7,9 @@ from pydantic import BaseModel, ConfigDict, EmailStr
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.council import pipeline
-from app.deps import CurrentUser, DbSession, require_role
+from app.deps import CurrentUser, DbSession, VerifiedUser, require_role
 from app.models import CouncilRun, File, FileKind, Folder, Membership, Role, User, Workspace
 from app.schemas import Name
 
@@ -91,7 +92,7 @@ async def list_workspaces(user: CurrentUser, db: DbSession) -> list[WorkspaceOut
 
 
 @router.post("", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
-async def create_workspace(body: WorkspaceIn, user: CurrentUser, db: DbSession) -> WorkspaceOut:
+async def create_workspace(body: WorkspaceIn, user: VerifiedUser, db: DbSession) -> WorkspaceOut:
     ws = Workspace(id=uuid.uuid4(), name=body.name, owner_id=user.id)
     db.add(ws)
     await db.flush()
@@ -225,11 +226,13 @@ async def list_members(
     "/{workspace_id}/members", response_model=MemberOut, status_code=status.HTTP_201_CREATED
 )
 async def add_member(
-    workspace_id: uuid.UUID, body: MemberIn, user: CurrentUser, db: DbSession
+    workspace_id: uuid.UUID, body: MemberIn, user: VerifiedUser, db: DbSession
 ) -> MemberOut:
     await require_role(db, user, workspace_id, Role.owner)
     target = await db.scalar(select(User).where(User.email == body.email))
-    if target is None:
+    # An address nobody has proved is not handed a workspace: someone could have registered it
+    # first. It looks exactly like an address with no account, so nothing extra is revealed.
+    if target is None or (get_settings().verification_required and not target.email_verified):
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "No account with that email. Ask them to register first."
         )

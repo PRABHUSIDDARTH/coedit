@@ -137,7 +137,10 @@ async def test_signing_in_is_not_affected(client, setting) -> None:
 async def test_the_signup_page_can_ask_without_signing_in(setting, values, expected) -> None:
     setting(**values)
     async with new_client() as anonymous:
-        assert (await anonymous.get("/api/auth/config")).json() == expected
+        assert (await anonymous.get("/api/auth/config")).json() == {
+            **expected,
+            "mail_enabled": False,
+        }
 
 
 # --- register and login rate limits ------------------------------------------------------

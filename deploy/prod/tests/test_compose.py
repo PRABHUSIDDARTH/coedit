@@ -118,6 +118,21 @@ class ProductionCompose(unittest.TestCase):
         self.assertEqual({k: api.get(k) for k in expected}, expected)
         self.assertEqual(services["web"]["build"]["args"]["NEXT_PUBLIC_ADMIN_PREVIEW"], "0")
 
+    def test_mail_settings_reach_the_api_and_default_to_no_mailer(self) -> None:
+        """Without them in the env file the API has no mailer, so the verified-email rule stays off
+        rather than locking out people who could never receive the link."""
+        api = self.services()["api"]["environment"]
+        self.assertEqual(api["MAIL_BACKEND"], "outbox")
+        self.assertEqual(api["REQUIRE_VERIFIED_EMAIL"], "")
+        mailed = self.services(
+            MAIL_BACKEND="smtp", SMTP_HOST="smtp.example.com", MAIL_FROM="Coedit <no-reply@example.com>",
+            SMTP_USERNAME="u", SMTP_PASSWORD="p", SMTP_PORT="2587",
+        )["api"]["environment"]
+        self.assertEqual(mailed["MAIL_BACKEND"], "smtp")
+        self.assertEqual(mailed["SMTP_HOST"], "smtp.example.com")
+        self.assertEqual(mailed["SMTP_PORT"], "2587")
+        self.assertEqual(mailed["SMTP_STARTTLS"], "1")
+
     def test_fixed_settings_cannot_be_changed_from_the_env_file(self) -> None:
         api = self.services(
             APP_ENV="development", COUNCIL_ALLOW_LOCAL_PROVIDERS="1", NEXUSCLOUD_ALLOW_PRIVATE="1"

@@ -77,7 +77,7 @@ by Docker bypass `ufw` and ordinary `INPUT` rules, so never add `ports:` to anot
 | In `.env` | Effect |
 |---|---|
 | `REGISTRATION_INVITE_CODES` | The sign-up form shows an "Invite code" field. `openssl rand -hex 16`; 16 characters or more, comma-separated. **A code works any number of times until you remove it**, so remove it once people have joined. |
-| `REGISTRATION_ALLOWLIST` | Exact addresses that need no code. **Addresses are not verified**: whoever knows a listed one can register it first. Domains and wildcards are refused for that reason. |
+| `REGISTRATION_ALLOWLIST` | Exact addresses that need no code. **Addresses are not verified unless mail is set up ([Email](#email))**: whoever knows a listed one can register it first. Domains and wildcards are refused for that reason. |
 | neither | Nobody new can register. |
 
 Apply a change with `dc up -d --no-build api`. Closing registration removes no account, and there
@@ -108,6 +108,50 @@ system and Docker, 3–5 GB for images and build cache, 1–2 GB for databases, 
 tight, and building the images on a 20 GB disk may not fit; check `df -h`, and `docker builder
 prune` removes the build cache. With the 100 GB boot volume suggested below you may raise the cap,
 but mind the single-upload and bucket limits under [Backups](#backups).
+
+## Email
+
+Coedit sends two kinds of mail: an **address verification** link (on sign-up) and **password
+reset** and **new-address confirmation** links. It speaks plain SMTP with the standard library, so
+any provider that offers SMTP works (an SMTP relay from your mail host, Amazon SES, Mailgun,
+Postmark, Brevo and others). **Nothing here was tested against a real provider**; the mail flows
+are tested against a local sink only.
+
+| In `.env` | Meaning |
+|---|---|
+| `MAIL_BACKEND=smtp` | Turns mail on. Empty means no mail: nobody is verified and "Forgot password?" mails nothing. |
+| `SMTP_HOST`, `SMTP_PORT` | Your provider's submission host and port (usually 587). |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | The provider's credentials. Treat the password like the other secrets in `.env`. |
+| `MAIL_FROM` | `Coedit <no-reply@your-domain>`. Must be an address your provider is allowed to send as. |
+| `SMTP_STARTTLS=1` | The default. `0` is refused with `APP_ENV=production`. |
+| `REQUIRE_VERIFIED_EMAIL` | Empty: the rule is on when `MAIL_BACKEND=smtp`. `0` switches it off while keeping mail on. `1` without `MAIL_BACKEND=smtp` stops the API from starting. |
+
+With mail on, an account must verify its address before it can create a workspace, file, folder or
+upload, add a member, or start a council, Ask or Fix run. Reading, signing out and verifying are
+always allowed. **Accounts that existed before this was turned on count as verified.**
+`REGISTRATION=open` refuses to start without `MAIL_BACKEND=smtp`.
+
+Apply it with `dc up -d --no-build api`. A message is sent after the answer goes out; a send that
+fails is logged by class only (never the address, never the provider's text) and the person can ask
+again with "Resend email" or "Forgot password?".
+
+### Checklist before you rely on it
+
+1. **SPF**: a TXT record on your sending domain that lists your provider.
+2. **DKIM**: the provider's DKIM records published, and the provider showing the domain as verified.
+3. **DMARC**: start with `v=DMARC1; p=none; rua=mailto:<an address you read>`, read the reports for a
+   week, then tighten to `quarantine`.
+4. `MAIL_FROM` uses that same domain, so the three line up.
+5. **Test delivery**: register with an address at a large provider you own (Gmail, Outlook), check
+   that the verification mail arrives in the inbox and not in spam, that the link opens, that
+   "Forgot password?" mails a working link, and that an address with no account gets no mail.
+   Send the same to a plain-text-only client if you can.
+6. Check the provider's own sending limits against your expected sign-ups, and that a bounce does
+   not repeat: Coedit does **not** handle bounces or complaints.
+
+Links expire (verification and new-address 24 hours, reset 1 hour) and work once; asking again
+cancels the earlier link. A password reset or a confirmed address change signs the account out
+everywhere.
 
 ## Staying inside the free tier
 

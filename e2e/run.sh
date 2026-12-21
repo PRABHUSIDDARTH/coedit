@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 PROJECT=coedit_e2e
 dc() { docker compose -p "$PROJECT" --env-file e2e/.env.e2e -f docker-compose.yml -f e2e/docker-compose.e2e.yml "$@"; }
 
-for p in 55433 18000 11234 15173; do
+for p in 55433 18000 11234 15173 12526; do
   if ss -ltn "sport = :$p" | grep -q LISTEN; then echo "port $p is in use; stop what uses it first" >&2; exit 2; fi
 done
 python3 e2e/make_env.py

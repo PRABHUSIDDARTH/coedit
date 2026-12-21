@@ -9,6 +9,9 @@ import { PageHead } from "@/components/admin/bits";
 import { DriveStorage } from "@/components/app/drive-storage";
 import { MembersPanel } from "@/components/app/members-panel";
 import { WorkspaceAdmin } from "@/components/app/workspace-admin";
+import { EmailSection } from "@/components/settings/email-section";
+import { PasswordSection } from "@/components/settings/password-section";
+import { ProfileSection } from "@/components/settings/profile-section";
 import { ProviderKeys } from "@/components/council/keys";
 import { HostedAnswersToggle } from "@/components/rag/hosted-toggle";
 import { EmptyState } from "@/components/states/states";
@@ -59,7 +62,11 @@ function SettingsPage() {
 
         <TabsContent value="profile">
           <dl className="grid max-w-md gap-4"><Fact label="Name" value={me.data?.display_name ?? "…"} /><Fact label="Email" value={me.data?.email ?? "…"} /><Fact label="Member since" value={me.data ? new Date(me.data.created_at).toLocaleDateString("en", { dateStyle: "medium" }) : "…"} /></dl>
-          <p className="mt-6 max-w-md text-sm text-ink-3">Changing your name, email or password isn&apos;t available yet.</p>
+          <div className="mt-8 grid max-w-3xl gap-10">
+            <section aria-labelledby="set-name"><h3 id="set-name" className="mb-3 text-sm font-medium text-ink">Change name</h3><ProfileSection /></section>
+            <section aria-labelledby="set-email"><h3 id="set-email" className="mb-3 text-sm font-medium text-ink">Change email</h3><EmailSection /></section>
+            <section aria-labelledby="set-password"><h3 id="set-password" className="mb-3 text-sm font-medium text-ink">Change password</h3><PasswordSection /></section>
+          </div>
         </TabsContent>
 
         <TabsContent value="workspace">

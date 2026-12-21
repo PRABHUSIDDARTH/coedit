@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { PASSWORD, makeFile, makeWorkspace, uniq, watch } from "./helpers";
+import { PASSWORD, makeFile, makeWorkspace, uniq, verifyAddress, watch } from "./helpers";
 
 test("sign up in the UI, write in a doc, reload, sign out, sign back in", async ({ page, request }) => {
   const w = watch(page);
@@ -10,6 +10,7 @@ test("sign up in the UI, write in a doc, reload, sign out, sign back in", async 
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: /create|sign up|get started/i }).click();
   await page.waitForURL(/\/app/);
+  await verifyAddress(page.request, email); // an unverified account may not create a workspace
 
   const ws = await makeWorkspace(page.request);
   const doc = await makeFile(page.request, ws.id, "doc", "Notes");

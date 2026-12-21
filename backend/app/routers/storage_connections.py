@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 
 from app.config import get_settings
-from app.deps import CurrentUser, DbSession
+from app.deps import CurrentUser, DbSession, VerifiedUser
 from app.models import FileVersion, OAuthState, StorageConnection
 from app.services import crypto, gdrive_oauth, quota, storage, storage_drive
 
@@ -169,7 +169,7 @@ async def move_back(user: CurrentUser, db: DbSession) -> MoveBackOut:
 
 
 @router.post("/connect", response_model=ConnectOut)
-async def connect(user: CurrentUser, db: DbSession) -> ConnectOut:
+async def connect(user: VerifiedUser, db: DbSession) -> ConnectOut:
     if not gdrive_oauth.configured():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Google Drive is not set up on this server")
     state, verifier, challenge = gdrive_oauth.new_pkce()

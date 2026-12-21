@@ -210,6 +210,44 @@ class Settings(BaseSettings):
     rag_daily_questions: int = Field(default=50, ge=1, le=10_000)
     rag_max_output_tokens: int = Field(default=700, ge=100, le=2_000)
 
+    # Mail (docs/superpowers/specs/2026-12-21-account-email-design.md). "outbox" keeps messages in
+    # memory (tests, local development); "smtp" sends through any SMTP server.
+    mail_backend: Literal["smtp", "outbox"] = "outbox"
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_starttls: bool = True  # off only for a local mail sink; production refuses that
+    mail_from: str = ""
+    # Block accounts whose address is unverified from creating or sharing. None = on in production
+    # when mail can be delivered (MAIL_BACKEND=smtp); without a mailer nobody could get past it.
+    require_verified_email: bool | None = None
+
+    @property
+    def verification_required(self) -> bool:
+        if self.require_verified_email is None:
+            return self.app_env == "production" and self.mail_backend == "smtp"
+        return self.require_verified_email
+
+    @model_validator(mode="after")
+    def _mail_settings_are_usable(self) -> "Settings":
+        if self.mail_backend == "smtp":
+            if not self.smtp_host.strip() or not self.mail_from.strip():
+                raise ValueError("MAIL_BACKEND=smtp needs SMTP_HOST and MAIL_FROM")
+            if self.app_env == "production" and not self.smtp_starttls:
+                raise ValueError("SMTP_STARTTLS=0 is not allowed in production")
+        elif self.app_env == "production" and self.require_verified_email:
+            raise ValueError(
+                "REQUIRE_VERIFIED_EMAIL=1 needs MAIL_BACKEND=smtp: without a mailer nobody "
+                "could verify an address"
+            )
+        elif self.app_env == "production" and self.registration == "open":
+            raise ValueError(
+                "MAIL_BACKEND=outbox cannot send mail: set MAIL_BACKEND=smtp (or close "
+                "registration with REGISTRATION=closed) in production"
+            )
+        return self
+
     @model_validator(mode="after")
     def _database_url_from_parts(self) -> "Settings":
         if not self.database_url.strip():
@@ -331,6 +369,8 @@ class Settings(BaseSettings):
         "registration",
         "app_env",
         "rate_limit_register_ip_max",
+        "mail_backend",
+        "require_verified_email",
         mode="before",
     )
     @classmethod
