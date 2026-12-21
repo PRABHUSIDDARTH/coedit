@@ -110,3 +110,14 @@ File and component names beyond those above, the exact visual of the resize hand
 
 - **Concurrency: accepted, and peers are told.** A structural change can race with a peer's concurrent typing and lose that cell's value (Yjs resolves conflicts per cell, so two inserts at different rows also interleave). The design states this plainly; it is not mitigated by blocking. Instead, after an operation the actor's client publishes a short note ("Ranges Check inserted 2 rows above row 7", "... deleted column C") in its awareness state with an incrementing counter; every other open client shows it once as a toast, so a peer can re-check what they were typing. Awareness is ephemeral: a peer who is offline or joins later is not told, and viewers are told too. The module boundary (`lib/sheet-structure.ts`) keeps a later move to stable ids contained.
 - **Charts:** the owner did not object to removing a chart whose whole range is deleted (one undo step, counted in the toast); this stays as written unless they say otherwise.
+
+## Changed by the final review
+
+Where this differs from the text above, this is what ships.
+
+- `Sheet1!` is this sheet (the formula engine's name for it), so those references are rewritten. Other sheet names are left alone.
+- A reference that already pointed past row 200 moves with a change but does not become `#REF!`.
+- The row and column shortcuts use Ctrl only. Cmd+- and Cmd+= stay the browser's zoom.
+- A delete by shortcut tells the person who did it, with how to undo.
+- The cell editor and viewers keep the browser's own right-click menu.
+- The toast other editors see names the person from awareness; the note itself does not carry the name.
