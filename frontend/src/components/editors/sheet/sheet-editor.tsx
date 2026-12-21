@@ -149,6 +149,8 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
   const readOnly = session.readOnly;
   const selKey = cellKey(sel.col, sel.row);
 
+  // Who this is, for the others: their markers, avatars and notes name people from this field.
+  useEffect(() => { session.provider.setAwarenessField("user", { id: me.id, name: me.display_name }); }, [session, me.id, me.display_name]);
   useEffect(() => { session.provider.setAwarenessField("cell", selKey); }, [session, selKey]);
   usePageMeta({ title: file.name, kind: "sheet", peers: [{ id: me.id, name: me.display_name, seat: seatForUser(me.id) }, ...peers] });
 
@@ -204,7 +206,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
     } else {
       moveTo(op.axis === "row" ? { row: Math.min(op.at, ROWS - 1), col: anchor.col } : { row: anchor.row, col: Math.min(op.at, COLS - 1) });
     }
-    publishStructureNote(session.provider, `${me.display_name} ${describeOp({ ...op, count: n })}`);
+    publishStructureNote(session.provider, describeOp({ ...op, count: n }));
     const parts: string[] = [];
     const gone = plan.charts.removed.length;
     if (gone) parts.push(`${gone} ${gone === 1 ? "chart was" : "charts were"} removed because the data ${gone === 1 ? "it" : "they"} showed was deleted`);
@@ -471,7 +473,7 @@ function Surface({ session, file, synced, status }: { session: CollabSession; fi
                           {!readOnly && <ChevronDown className="ml-auto size-3 shrink-0 text-ink-3" aria-hidden />}
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-40">
+                      <DropdownMenuContent align="start" className="w-52">
                         <DropdownMenuRadioGroup value={t} onValueChange={(v) => editSheet(session.doc, () => { if (v === "text") typeMap.delete(columnName(c)); else typeMap.set(columnName(c), v); })}>
                           {COLUMN_TYPES.map((ct) => { const I = ICONS[ct]; return <DropdownMenuRadioItem key={ct} value={ct}><I /> {cap(ct)}</DropdownMenuRadioItem>; })}
                         </DropdownMenuRadioGroup>

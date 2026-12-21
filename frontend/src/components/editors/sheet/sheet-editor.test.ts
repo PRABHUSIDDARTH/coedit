@@ -601,7 +601,8 @@ it("publishes a note for the other editors, and shows theirs as a toast once", a
   await ctx(tdAt("A1"));
   await choose(/Insert row above/);
   const note = aw.fields.find(([k]) => k === "structure")![1] as { n: number; text: string };
-  expect(note.text).toBe("T inserted 1 row above row 1");
+  expect(note.text).toBe("inserted 1 row above row 1"); // the receiver adds the name, from awareness
+  expect(aw.fields.find(([k]) => k === "user")![1]).toEqual({ id: "u1", name: "T" });
   aw.states = new Map([[2, { user: { name: "Ana" }, structure: { n: 1, text: "deleted column C" } }]]);
   await act(async () => aw.handlers.forEach((f) => f()));
   aw.states = new Map([[2, { user: { name: "Ana" }, structure: { n: 2, text: "deleted column C" } }]]);
