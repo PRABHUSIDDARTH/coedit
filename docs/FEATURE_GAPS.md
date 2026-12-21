@@ -23,7 +23,7 @@ A short, prioritised list, not full parity. Written 2026-11-29 against commit `0
 | 8 | **Select a range; copy, cut and paste** (Sheets) | Excel | **Shipped, with limits**: drag, shift+click or shift+arrows select one rectangle (label like `B2:D6`); Delete clears it; copy, cut and paste keep formulas and shift their references (a reference pushed off the grid becomes `#REF!`, with a toast); tab-separated text goes to and from Excel and Google Sheets; each operation is one undo step | Missing: several separate ranges, whole row or column selection, rewriting formulas elsewhere when cells are cut (Excel does), chart from a selection | beta |
 | 9 | **Drag to fill values, series and formulas** (Sheets) | Excel fill handle | **Shipped, with limits**: a corner handle (mouse) and Ctrl+D / Ctrl+R; numbers continue as a series, text like `Q1` or `Item 7` steps, formulas shift their references, anything else repeats; up and left work too | Dates and times repeat. Missing: dates as a series, auto-scroll while dragging past the edge, a keyboard route for the handle | beta |
 | 10 | **Undo and redo** (Sheets) | Excel | **Done** on the branch `claude/project-thread-84k6xl` (not yet merged): Ctrl/Cmd+Z, redo, toolbar buttons, own edits only | **S**: an undo manager on the shared cells that undoes only your own changes | beta, do first |
-| 11 | **Insert, delete and resize rows and columns; bigger grid** (Sheets) | Excel | **Missing.** Fixed at 26 columns × 100 rows; a larger CSV is cut off | **L, highest risk**: cells are stored by address (such as `B7`), so inserting a row must move cells and formula references while others edit. **Design this before building** | beta |
+| 11 | **Insert, delete and resize rows and columns; bigger grid** (Sheets) | Excel | **Done** on the branch `feat/sheets-rows-cols` (not yet merged): insert and delete from the cell menu, column header menu and Ctrl+Shift+= / Ctrl+-, drag or arrow-key resize, 26 columns × 200 rows; formulas, chart ranges, column types and sizes follow in one undo step; other editors are told. Limits: columns stop at Z; a concurrent edit can race a structural change; slide-chart snapshots keep their range | **L, highest risk** | beta |
 | 12 | **Cell and number formatting** (Sheets) | Excel | **Partial.** One type per column (text, number, currency in USD, percent, date, status). No bold, colour, alignment, per-cell format or decimal places | **M** | beta |
 | 13 | **Sort, filter and freeze** (Sheets) | Excel | **Missing.** Only the letter row and number column stay in view | **M**: sorting rewrites shared cells; filtering should be per person | beta |
 | 14 | **Open and save Office files and PDF** | .docx, .xlsx, .pptx | **Partial.** Imports `.md` and `.csv` (2 MB); exports `.md` from docs, `.csv` from sheets, PNG or SVG from the canvas. `.pptx` for slides (branch above); no .docx or .xlsx and no print layout | **L**: new libraries (note them in the README), fidelity testing, safe parsing of uploads | later |
@@ -38,7 +38,7 @@ A short, prioritised list, not full parity. Written 2026-11-29 against commit `0
 In a suggested build order:
 
 1. **Sheets basics:** undo (10), range with copy and paste (8) and drag to fill (9): all three done.
-2. **Rows and columns (11):** write the design first; it decides how cells are stored, which formatting and sorting depend on.
+2. **Rows and columns (11):** done. Cells are still stored by address, kept behind `lib/sheet-structure.ts` so a move to stable ids is contained.
 3. **Sheets everyday use:** formatting (12), sort, filter and freeze (13).
 4. **Docs basics:** tables (3), text formatting and links (2), find and replace (4).
 5. **Working safely together:** comments (5), version history (6).
@@ -80,6 +80,3 @@ Found by search and checked to load on 2026-11-29. The list relies on the pages'
 | Slides | [basics](https://support.google.com/docs/answer/2763168) · [themes and layouts](https://support.google.com/docs/answer/1705254) · [presenting](https://support.google.com/docs/answer/1696787) |
 
 No official page was found in these searches for table editing in documents; its place in the list is judgment alone.
-
-## Status: rows and columns (item 11) — built on `feat/sheets-rows-cols`, not yet merged
-Insert and delete rows and columns (context menu, column header menu, Ctrl+Shift+= / Ctrl+-, Alt for columns), drag and keyboard resize, a 26 x 200 grid; formulas, chart ranges, column types, widths and heights follow in one undo step; other editors get a toast. Limits: columns stay A-Z, no virtualisation, a concurrent edit can race a structural change, slide-chart snapshots keep their range, no hide/freeze. The final whole-branch review has not been run yet.
