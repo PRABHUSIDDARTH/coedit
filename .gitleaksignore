@@ -20,3 +20,10 @@ bd1a266d52cda6a269d2df8866df2b0e52c55921:backend/app/rag/onnx_embedder.py:generi
 6a3f997e3cb5f4adde0384aca17c7fb1cbd93172:backend/app/rag/onnx_embedder.py:generic-api-key:45
 # A deliberately wrong ticket secret in a sync metrics test (replaced by "x".repeat(40) afterwards).
 bd575ab7557fe0bfcc0135757f98b173b411d7c1:sync/test/metrics.test.ts:generic-api-key:65
+
+# Made-up link tokens in the reset and verify page tests (commit 40a2f5c3): they match no account
+# and configure no deployment.
+40a2f5c3bafdc5f64394fad9979e0502ac31b3ac:frontend/src/components/auth/reset-form.test.ts:generic-api-key:33
+40a2f5c3bafdc5f64394fad9979e0502ac31b3ac:frontend/src/components/auth/reset-form.test.ts:generic-api-key:41
+40a2f5c3bafdc5f64394fad9979e0502ac31b3ac:frontend/src/components/auth/token-page.test.ts:generic-api-key:23
+40a2f5c3bafdc5f64394fad9979e0502ac31b3ac:frontend/src/components/auth/token-page.test.ts:generic-api-key:33
