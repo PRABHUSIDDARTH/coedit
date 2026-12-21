@@ -8,8 +8,10 @@ import { SHEET_MIME } from "@/lib/sheet-clipboard";
 import SheetEditor from "./sheet-editor";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 const box = vi.hoisted(() => ({ doc: null as unknown as Y.Doc, readOnly: false }));
 const fmt = vi.hoisted(() => ({ calls: 0 }));
+const aw = vi.hoisted(() => ({ fields: [] as [string, unknown][], states: new Map<number, Record<string, unknown>>(), handlers: new Set<() => void>() }));
 const toasts = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("./format", async (importOriginal) => {
@@ -17,7 +19,7 @@ vi.mock("./format", async (importOriginal) => {
   return { ...m, formatCell: (...a: Parameters<typeof m.formatCell>) => { fmt.calls++; return m.formatCell(...a); } };
 });
 vi.mock("@/lib/collab/session", () => ({
-  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: { awareness: { setLocalStateField: vi.fn() }, setAwarenessField: vi.fn() }, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
+  useCollab: () => ({ session: { fileId: "f1", doc: box.doc, provider: { awareness: { clientID: 1, setLocalStateField: vi.fn(), getStates: () => aw.states, on: (_: string, f: () => void) => aw.handlers.add(f), off: (_: string, f: () => void) => aw.handlers.delete(f) }, setAwarenessField: (k: string, v: unknown) => aw.fields.push([k, v]) }, readOnly: box.readOnly }, synced: true, status: "connected", error: null }),
 }));
 vi.mock("@/lib/collab/awareness", () => ({ usePeers: () => [] }));
 vi.mock("@/api/auth", () => ({ useMe: () => ({ data: { id: "u1", display_name: "T" } }) }));
@@ -25,7 +27,7 @@ vi.mock("@/hooks/use-page-meta", () => ({ usePageMeta: () => {} }));
 
 let root: Root;
 const mount = async () => { const h = document.createElement("div"); document.body.append(h); root = createRoot(h); await act(async () => root.render(createElement(SheetEditor, { file: { id: "f1", name: "S", kind: "sheet" } as never }))); };
-beforeEach(() => { box.doc = new Y.Doc(); box.readOnly = false; Object.values(toasts).forEach((f) => f.mockClear()); });
+beforeEach(() => { box.doc = new Y.Doc(); box.readOnly = false; aw.fields = []; aw.states = new Map(); aw.handlers.clear(); Object.values(toasts).forEach((f) => f.mockClear()); });
 afterEach(async () => { await act(async () => root.unmount()); document.body.innerHTML = ""; });
 
 it("opens the Charts strip by itself when the sheet already has charts, so a collaborator's charts are seen", async () => {
@@ -349,11 +351,11 @@ it("a drag that stays inside the selection writes nothing, and one that comes ba
   expect(dump()).toEqual({ A1: "1", A2: "2" });
 });
 it("fills to the last row and no further", async () => {
-  seed({ A98: "1", A99: "2" });
+  seed({ A198: "1", A199: "2" });
   await mount();
-  await down("A98"); await over("A99");
-  await dragHandle("A100");
-  expect(dump()).toMatchObject({ A100: "3" });
+  await down("A198"); await over("A199");
+  await dragHandle("A200");
+  expect(dump()).toMatchObject({ A200: "3" });
   expect(Object.keys(dump()).length).toBe(3);
 });
 it("shows no fill handle to a viewer", async () => {
@@ -377,4 +379,344 @@ it("keeps the Charts panel working after a fill", async () => {
   await down("A5"); await over("A6");
   await dragHandle("A8");
   expect(document.querySelector('section[aria-label="Charts"] svg')).not.toBeNull();
+});
+
+it("shows 200 rows", async () => {
+  await mount();
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(200);
+});
+
+// ---- sizes ----
+const table = () => document.querySelector("table") as HTMLTableElement;
+const sep = (id: string) => document.querySelector(`[role="separator"][data-resize="${id}"]`) as HTMLElement;
+const widths = () => box.doc.getMap<number>("colWidths");
+const heights = () => box.doc.getMap<number>("rowHeights");
+const mouseAt = (el: Element | Window, type: string, clientX: number, clientY = 0) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 })); });
+
+it("lays the table out with a column per letter and takes stored widths and heights", async () => {
+  widths().set("B", 200); heights().set("3", 60);
+  await mount();
+  expect(table().className).toMatch(/table-fixed/);
+  expect(table().querySelectorAll("colgroup col")).toHaveLength(27);
+  expect(table().style.getPropertyValue("--col-B")).toBe("200px");
+  expect(table().style.getPropertyValue("--col-A")).toBe("");
+  const rowEl = (i: number) => document.querySelectorAll("tbody tr")[i] as HTMLElement;
+  expect(rowEl(2).style.height).toBe("60px");
+  expect(rowEl(0).style.height).toBe("32px");
+});
+it("re-renders when a peer changes a width", async () => {
+  await mount();
+  await act(async () => { widths().set("C", 333); });
+  expect(table().style.getPropertyValue("--col-C")).toBe("333px");
+  await act(async () => { widths().delete("C"); });
+  expect(table().style.getPropertyValue("--col-C")).toBe("");
+});
+it("ignores widths and heights in the shared maps that are not sane numbers", async () => {
+  const w = widths(); w.set("A", NaN); w.set("B", -5); w.set("C", 1e9); w.set("D", "wide" as unknown as number); w.set("E", Infinity);
+  heights().set("1", 0); heights().set("2", "tall" as unknown as number); heights().set("3", 99999);
+  await mount();
+  for (const k of ["--col-A", "--col-B", "--col-C", "--col-D", "--col-E"]) expect(["", "120px"]).toContain(table().style.getPropertyValue(k));
+  for (let i = 0; i < 3; i++) expect((document.querySelectorAll("tbody tr")[i] as HTMLElement).style.height).toBe("32px");
+});
+it("drags a column's width without re-rendering the cells, and writes once on release", async () => {
+  await mount();
+  const h = sep("col-B");
+  const before = fmt.calls;
+  await mouseAt(h, "mousedown", 100);
+  await mouseAt(window, "mousemove", 130);
+  await mouseAt(window, "mousemove", 160);
+  expect(table().style.getPropertyValue("--col-B")).toBe("180px");
+  expect(fmt.calls).toBe(before);
+  expect(widths().has("B")).toBe(false);
+  await mouseAt(window, "mouseup", 160);
+  expect(widths().get("B")).toBe(180);
+  await press("z", { ctrlKey: true });
+  expect(widths().has("B")).toBe(false);
+});
+it("clamps a dragged size, and drags a row's height too", async () => {
+  await mount();
+  await mouseAt(sep("col-A"), "mousedown", 500); await mouseAt(window, "mousemove", 0); await mouseAt(window, "mouseup", 0);
+  expect(widths().get("A")).toBe(40);
+  await mouseAt(sep("row-2"), "mousedown", 0, 100); await mouseAt(window, "mousemove", 0, 150); await mouseAt(window, "mouseup", 0, 150);
+  expect(heights().get("2")).toBe(82);
+  await mouseAt(sep("row-4"), "mousedown", 0, 0); await mouseAt(window, "mousemove", 0, 5000); await mouseAt(window, "mouseup", 0, 5000);
+  expect(heights().get("4")).toBe(400);
+});
+it("double-click puts a size back to the default", async () => {
+  widths().set("B", 300); heights().set("2", 90);
+  await mount();
+  await act(async () => { sep("col-B").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  await act(async () => { sep("row-2").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  expect(widths().has("B")).toBe(false);
+  expect(heights().has("2")).toBe(false);
+});
+it("arrow keys on a focused handle resize by 10, clamp, and do not move the selection", async () => {
+  widths().set("B", 595);
+  await mount();
+  const key = (el: Element, k: string) => act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); });
+  await key(sep("col-A"), "ArrowRight");
+  expect(widths().get("A")).toBe(130);
+  await key(sep("col-A"), "ArrowLeft"); await key(sep("col-A"), "ArrowLeft");
+  expect(widths().get("A")).toBe(110);
+  await key(sep("col-B"), "ArrowRight");
+  expect(widths().get("B")).toBe(600);
+  await key(sep("row-1"), "ArrowDown");
+  expect(heights().get("1")).toBe(42);
+  expect(label()).toBe("A1");
+  expect(sep("col-A").getAttribute("aria-valuenow")).toBe("110");
+  expect(sep("col-A").getAttribute("aria-orientation")).toBe("vertical");
+  expect(sep("row-1").getAttribute("aria-orientation")).toBe("horizontal");
+});
+it("a viewer sees sizes but has no handles", async () => {
+  widths().set("B", 200);
+  box.readOnly = true;
+  await mount();
+  expect(document.querySelectorAll('[role="separator"]')).toHaveLength(0);
+  expect(table().style.getPropertyValue("--col-B")).toBe("200px");
+});
+it("the handle sits beside the column's type button, not inside it", async () => {
+  await mount();
+  const btn = document.querySelector('button[aria-label^="Column B"]')!;
+  expect(btn.contains(sep("col-B"))).toBe(false);
+  expect(btn.closest("th")!.contains(sep("col-B"))).toBe(true);
+});
+
+// ---- insert and delete ----
+const ctx = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 })); });
+const menuItems = () => [...document.querySelectorAll('[role="menuitem"]')] as HTMLElement[];
+const item = (text: RegExp) => menuItems().find((i) => text.test(i.textContent ?? ""))!;
+const choose = (text: RegExp) => act(async () => { item(text).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
+const cellsNow = () => Object.fromEntries([...box.doc.getMap<string>("cells")].sort());
+const rowHeader = (n: number) => document.querySelectorAll("tbody tr")[n - 1].querySelector("th") as HTMLElement;
+
+it("a right-click does not start a drag or collapse a block, and opens the menu on the block", async () => {
+  await mount();
+  await down("B2"); await over("C3"); await mouse(window, "mouseup");
+  expect(label()).toBe("B2:C3");
+  await mouse(tdAt("B3"), "mousedown", { button: 2 });
+  await ctx(tdAt("B3"));
+  expect(label()).toBe("B2:C3");
+  expect(menuItems().map((i) => i.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/Insert 2 rows above/), expect.stringMatching(/Delete 2 columns/)]));
+});
+it("a right-click outside the block moves the selection there first", async () => {
+  await mount();
+  await down("B2"); await over("C3"); await mouse(window, "mouseup");
+  await ctx(tdAt("E5"));
+  expect(label()).toBe("E5");
+  expect(menuItems().map((i) => i.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/Insert row above/), expect.stringMatching(/Delete column$/)]));
+});
+it("Insert rows above shifts cells and formulas by the selection's height, selects the new band, and one undo restores", async () => {
+  seed({ A1: "1", A2: "2", A3: "=A1+A2", B3: "=SUM(A1:A2)" });
+  await mount();
+  await down("A2"); await over("A3"); await mouse(window, "mouseup");
+  await ctx(tdAt("A2"));
+  await choose(/Insert 2 rows above/);
+  expect(cellsNow()).toEqual({ A1: "1", A4: "2", A5: "=A1+A4", B5: "=SUM(A1:A4)" });
+  expect(label()).toBe("A2:Z3");
+  await press("z", { ctrlKey: true });
+  expect(cellsNow()).toEqual({ A1: "1", A2: "2", A3: "=A1+A2", B3: "=SUM(A1:A2)" });
+});
+it("Insert row below puts the new row after the last selected one", async () => {
+  seed({ A1: "x", A2: "y", A3: "z" });
+  await mount();
+  await down("A2"); await over("A2"); await mouse(window, "mouseup");
+  await ctx(tdAt("A2"));
+  await choose(/Insert row below/);
+  expect(cellsNow()).toEqual({ A1: "x", A2: "y", A4: "z" });
+  expect(label()).toBe("A3:Z3");
+});
+it("Delete row removes the band, turns references into it into #REF!, and selects where it was", async () => {
+  seed({ A1: "1", A2: "2", A3: "3", B1: "=A2", B2: "=A3" });
+  await mount();
+  await down("A2"); await mouse(window, "mouseup");
+  await ctx(tdAt("A2"));
+  await choose(/Delete row/);
+  expect(cellsNow()).toEqual({ A1: "1", A2: "3", B1: "=#REF!" });
+  expect(label()).toBe("A2");
+  expect(toasts.warning).toHaveBeenCalledWith(expect.stringMatching(/1 reference became #REF!/));
+});
+it("columns: insert left and delete move cells, column types and widths", async () => {
+  seed({ A1: "a", B1: "b", C1: "=B1" });
+  box.doc.getMap<string>("columnTypes").set("B", "number");
+  box.doc.getMap<number>("colWidths").set("B", 200);
+  await mount();
+  await down("B1"); await mouse(window, "mouseup");
+  await ctx(tdAt("B1"));
+  await choose(/Insert column left/);
+  expect(cellsNow()).toEqual({ A1: "a", C1: "b", D1: "=C1" });
+  expect(box.doc.getMap<string>("columnTypes").get("C")).toBe("number");
+  expect(box.doc.getMap<number>("colWidths").get("C")).toBe(200);
+  expect(label()).toBe("B1:B200");
+  await ctx(tdAt("C1"));
+  await choose(/Delete column/);
+  expect(cellsNow()).toEqual({ A1: "a", C1: "=#REF!" });
+  expect(box.doc.getMap<number>("colWidths").has("C")).toBe(false);
+});
+it("commits an open cell edit first", async () => {
+  seed({ A1: "1" });
+  await mount();
+  await down("B2"); await act(async () => { tdAt("B2").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  const input = document.querySelector('input[aria-label="Edit B2"]') as HTMLInputElement;
+  await act(async () => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!; set.call(input, "typed"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => { input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); }); // a right-click elsewhere blurs the editor first
+  await ctx(rowHeader(5));
+  await choose(/Insert row above/);
+  expect(cellsNow()).toMatchObject({ B2: "typed" });
+});
+it("a pending cut is cancelled by an insert elsewhere", async () => {
+  seed({ A1: "1", B5: "2" });
+  await mount();
+  await down("A1"); await mouse(window, "mouseup");
+  await fire("cut", clip());
+  expect(document.querySelectorAll("td[data-cut]")).toHaveLength(1);
+  await ctx(rowHeader(5));
+  await choose(/Insert row below/);
+  expect(document.querySelectorAll("td[data-cut]")).toHaveLength(0);
+});
+it("refuses an insert that would push content off the sheet, with a message, and changes nothing", async () => {
+  seed({ A200: "last", A1: "x" });
+  await mount();
+  await down("A1"); await mouse(window, "mouseup");
+  await ctx(tdAt("A1"));
+  await choose(/Insert row above/);
+  expect(cellsNow()).toEqual({ A1: "x", A200: "last" });
+  expect(toasts.error).toHaveBeenCalledWith(expect.stringMatching(/1 cell/));
+});
+it("removes a chart whose data was deleted, says so, and undo brings it back", async () => {
+  seed({ A1: "h", A2: "1", A3: "2" });
+  addSheetChart(box.doc, { kind: "bar", stacked: false, title: "", legend: true, range: "A2:A3", header: false, seriesIn: "cols" });
+  await mount();
+  await down("A2"); await over("A3"); await mouse(window, "mouseup");
+  await ctx(tdAt("A2"));
+  await choose(/Delete 2 rows/);
+  expect(box.doc.getArray("charts").length).toBe(0);
+  expect(toasts.warning).toHaveBeenCalledWith(expect.stringMatching(/1 chart was removed/));
+  await press("z", { ctrlKey: true });
+  expect(box.doc.getArray("charts").length).toBe(1);
+});
+it("publishes a note for the other editors, and shows theirs as a toast once", async () => {
+  seed({ A1: "x" });
+  await mount();
+  await down("A1"); await mouse(window, "mouseup");
+  await ctx(tdAt("A1"));
+  await choose(/Insert row above/);
+  const note = aw.fields.find(([k]) => k === "structure")![1] as { n: number; text: string };
+  expect(note.text).toBe("inserted 1 row above row 1"); // the receiver adds the name, from awareness
+  expect(aw.fields.find(([k]) => k === "user")![1]).toEqual({ id: "u1", name: "T" });
+  aw.states = new Map([[2, { user: { name: "Ana" }, structure: { n: 1, text: "deleted column C" } }]]);
+  await act(async () => aw.handlers.forEach((f) => f()));
+  aw.states = new Map([[2, { user: { name: "Ana" }, structure: { n: 2, text: "deleted column C" } }]]);
+  await act(async () => aw.handlers.forEach((f) => f()));
+  await act(async () => aw.handlers.forEach((f) => f()));
+  expect(toasts.info).toHaveBeenCalledTimes(1);
+  expect(toasts.info).toHaveBeenCalledWith("Ana deleted column C");
+});
+it("a viewer gets no menu", async () => {
+  seed({ A1: "x" });
+  box.readOnly = true;
+  await mount();
+  await ctx(tdAt("A1"));
+  expect(menuItems()).toHaveLength(0);
+});
+it("right-click on a row header offers the row items only", async () => {
+  await mount();
+  await ctx(rowHeader(4));
+  expect(menuItems().map((i) => i.textContent)).toEqual(["Insert row above", "Insert row below", "Delete row"]);
+  expect(label()).toBe("A4");
+});
+
+// ---- header items, keys ----
+const openHeader = (letter: string) => act(async () => { document.querySelector(`button[aria-label^="Column ${letter}"]`)!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })); });
+
+it("the column header menu inserts and deletes at that column", async () => {
+  seed({ A1: "a", B1: "b", C1: "c" });
+  await mount();
+  await openHeader("B");
+  expect(menuItems().map((i) => i.textContent)).toEqual(expect.arrayContaining(["Insert column left", "Insert column right", "Delete column"]));
+  await choose(/Insert column right/);
+  expect(cellsNow()).toEqual({ A1: "a", B1: "b", D1: "c" });
+  await openHeader("A");
+  await choose(/Delete column/);
+  expect(cellsNow()).toEqual({ A1: "b", C1: "c" });
+});
+it("the column header menu acts on the whole selection when the column is in it", async () => {
+  seed({ A1: "a", B1: "b", C1: "c", D1: "d" });
+  await mount();
+  await down("B1"); await over("C1"); await mouse(window, "mouseup");
+  await openHeader("C");
+  expect(item(/Delete/).textContent).toBe("Delete 2 columns");
+  await choose(/Delete 2 columns/);
+  expect(cellsNow()).toEqual({ A1: "a", B1: "d" });
+});
+it("the column header menu acts on its own column when the selection is elsewhere", async () => {
+  seed({ A1: "a", B1: "b", C1: "c" });
+  await mount();
+  await down("A1"); await over("A3"); await mouse(window, "mouseup");
+  await openHeader("C");
+  expect(item(/Delete/).textContent).toBe("Delete column");
+  await choose(/Delete column/);
+  expect(cellsNow()).toEqual({ A1: "a", B1: "b" });
+});
+it("Shift+F10 and the menu key open the cell menu from the keyboard", async () => {
+  await mount();
+  await down("C3"); await mouse(window, "mouseup");
+  await press("F10", { shiftKey: true });
+  expect(menuItems().length).toBeGreaterThan(0);
+  expect(menuItems().map((i) => i.textContent)).toContain("Insert row above");
+});
+it("Ctrl+Shift+= inserts a row above, Alt adds columns; Ctrl+- deletes the row, Alt the column", async () => {
+  seed({ A1: "a", A2: "b", B2: "c" });
+  await mount();
+  await down("A2"); await mouse(window, "mouseup");
+  await press("+", { ctrlKey: true, shiftKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A3: "b", B3: "c" });
+  await press("-", { ctrlKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b", B2: "c" });
+  await down("B2"); await mouse(window, "mouseup");
+  await press("=", { ctrlKey: true, shiftKey: true, altKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b", C2: "c" });
+  await press("-", { ctrlKey: true, altKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b", B2: "c" }); // the blank column that was just inserted is the selection, and it is deleted
+});
+it("the shortcuts do nothing for a viewer or while typing in a cell", async () => {
+  seed({ A1: "a", A2: "b" });
+  box.readOnly = true;
+  await mount();
+  await press("+", { ctrlKey: true, shiftKey: true });
+  await press("-", { ctrlKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b" });
+});
+it("the shortcuts do nothing while a cell is being edited", async () => {
+  seed({ A1: "a", A2: "b" });
+  await mount();
+  await down("A1"); await act(async () => { tdAt("A1").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  await act(async () => { (document.querySelector('input[aria-label="Edit A1"]') as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true, cancelable: true })); });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b" });
+});
+
+// ---- review findings ----
+it("leaves the zoom keys alone with Cmd, and says what a shortcut delete removed", async () => {
+  seed({ A1: "a", A2: "b" });
+  await mount();
+  await down("A2"); await mouse(window, "mouseup");
+  await press("-", { metaKey: true });
+  await press("=", { metaKey: true, shiftKey: true });
+  expect(cellsNow()).toEqual({ A1: "a", A2: "b" });
+  await press("-", { ctrlKey: true });
+  expect(cellsNow()).toEqual({ A1: "a" });
+  expect(toasts.info).toHaveBeenCalledWith("You deleted row 2. Ctrl+Z undoes it.");
+});
+it("keeps the browser's own right-click menu in the cell editor and for viewers", async () => {
+  await mount();
+  await act(async () => { tdAt("A1").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+  await act(async () => { document.querySelector('input[aria-label="Edit A1"]')!.dispatchEvent(e); });
+  expect(e.defaultPrevented).toBe(false);
+});
+it("does not take the browser's menu from a viewer", async () => {
+  box.readOnly = true;
+  await mount();
+  const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+  await act(async () => { tdAt("A1").dispatchEvent(e); });
+  expect(e.defaultPrevented).toBe(false);
 });

@@ -23,7 +23,7 @@ export function parseCsv(text: string): string[][] {
   return data.map((row) => row.map((cell) => String(cell ?? "")));
 }
 
-/** Rows -> sheet cells ("A1" -> raw). Anything outside the 26 x 100 grid is dropped. */
+/** Rows -> sheet cells ("A1" -> raw). Anything outside the 26 x 200 grid is dropped. */
 export function csvToCells(rows: string[][]): { cells: [string, string][]; truncated: boolean } {
   const cells: [string, string][] = [];
   let truncated = rows.length > ROWS;

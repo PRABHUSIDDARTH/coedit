@@ -51,7 +51,7 @@ export function toTsv(rows: string[][]): string {
   return rows.map((r) => r.map(cell).join("\t")).join("\n");
 }
 
-/** Parse pasted tab-separated text, cut to 100 rows x 26 columns and 10,000 characters a cell. */
+/** Parse pasted tab-separated text, cut to 200 rows x 26 columns and 10,000 characters a cell. */
 export function parseTsv(text: string): string[][] {
   if (typeof text !== "string" || text === "") return [];
   const { data } = Papa.parse<string[]>(text.slice(0, MAX_INPUT), { delimiter: "\t", skipEmptyLines: false });
@@ -62,7 +62,7 @@ export function parseTsv(text: string): string[][] {
 /**
  * What a paste writes: `[cell key, raw input]` pairs (an empty input clears the cell). A block copied
  * inside Coedit has its formulas shifted by how far it moved; a block that exactly divides the
- * selection repeats to fill it. Cells past column Z or row 100 are dropped and counted. With `move`
+ * selection repeats to fill it. Cells past column Z or row 200 are dropped and counted. With `move`
  * (the range a cut came from) formulas keep their targets instead of shifting (see `shiftFormula`)
  * and the block is not tiled.
  */

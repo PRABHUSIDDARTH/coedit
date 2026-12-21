@@ -19,8 +19,8 @@ describe("sheet-range", () => {
     expect(inRange(r, 2, 3)).toBe(false);
     expect(sizeOf(r)).toEqual({ rows: 3, cols: 2 });
   });
-  it("clampRange keeps a range inside the 26 x 100 grid", () => {
-    expect(clampRange({ c0: -2, r0: -1, c1: 40, r1: 300 })).toEqual({ c0: 0, r0: 0, c1: 25, r1: 99 });
+  it("clampRange keeps a range inside the 26 x 200 grid", () => {
+    expect(clampRange({ c0: -2, r0: -1, c1: 40, r1: 300 })).toEqual({ c0: 0, r0: 0, c1: 25, r1: 199 });
     expect(clampRange({ c0: 1, r0: 2, c1: 3, r1: 4 })).toEqual({ c0: 1, r0: 2, c1: 3, r1: 4 });
   });
 });

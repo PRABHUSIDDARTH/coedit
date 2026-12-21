@@ -15,8 +15,8 @@ test("a .csv file becomes sheet cells, with a warning when it does not fit", asy
   const parsed = await parseImport(file("data.CSV", "a,b\n1,=A2*2\n"));
   expect(parsed.kind).toBe("sheet");
   expect(parsed.content).toEqual({ kind: "sheet", cells: [["A1", "a"], ["B1", "b"], ["A2", "1"], ["B2", "=A2*2"]] });
-  const big = await parseImport(file("big.csv", Array.from({ length: 101 }, (_, i) => `${i}`).join("\n")));
-  expect(big.warning).toMatch(/100 rows/);
+  const big = await parseImport(file("big.csv", Array.from({ length: 201 }, (_, i) => `${i}`).join("\n")));
+  expect(big.warning).toMatch(/200 rows/);
 });
 
 test("other file types are refused with a pointer to upload", async () => {

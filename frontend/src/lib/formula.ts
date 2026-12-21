@@ -1,7 +1,7 @@
 import { DetailedCellError, HyperFormula } from "hyperformula";
 
-export const COLS = 26;
-export const ROWS = 100;
+import { COLS, ROWS } from "./grid";
+export { COLS, ROWS };
 
 const KEY = /^([A-Z])([1-9]\d{0,2})$/;
 export const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
@@ -9,7 +9,7 @@ export const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
 export const columnName = (col: number) => String.fromCharCode(65 + col);
 export const cellKey = (col: number, row: number) => `${columnName(col)}${row + 1}`;
 
-/** "C12" -> {col: 2, row: 11}; null for anything outside the 26 x 100 grid. */
+/** "C12" -> {col: 2, row: 11}; null for anything outside the 26 x 200 grid. */
 export function parseKey(key: string): { col: number; row: number } | null {
   const m = KEY.exec(key);
   if (!m) return null;

@@ -36,13 +36,19 @@ test("empty cells are skipped and gaps are kept in place", () => {
   ]);
 });
 
-test("content beyond 26 columns or 100 rows is dropped and reported", () => {
+test("a 150-row file is not truncated", () => {
+  const r = csvToCells(Array.from({ length: 150 }, (_, i) => [`r${i}`]));
+  expect(r.cells).toHaveLength(150);
+  expect(r.truncated).toBe(false);
+});
+
+test("content beyond 26 columns or 200 rows is dropped and reported", () => {
   const wide = csvToCells([Array.from({ length: 30 }, (_, i) => `c${i}`)]);
   expect(wide.cells).toHaveLength(26);
   expect(wide.truncated).toBe(true);
-  const tall = csvToCells(Array.from({ length: 120 }, (_, i) => [`r${i}`]));
-  expect(tall.cells).toHaveLength(100);
-  expect(tall.cells.at(-1)).toEqual(["A100", "r99"]);
+  const tall = csvToCells(Array.from({ length: 220 }, (_, i) => [`r${i}`]));
+  expect(tall.cells).toHaveLength(200);
+  expect(tall.cells.at(-1)).toEqual(["A200", "r199"]);
   expect(tall.truncated).toBe(true);
 });
 

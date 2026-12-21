@@ -1,5 +1,7 @@
 /** Charts shared by Sheets, Slides and the .pptx export: the spec, allowlist readers, palette and range-to-data. Pure, no React. */
 
+import { ROWS } from "./grid";
+
 export type ChartKind = "bar" | "line" | "area" | "pie";
 const KINDS: readonly ChartKind[] = ["bar", "line", "area", "pie"];
 
@@ -51,13 +53,13 @@ export function cleanChartSource(v: unknown): ChartSource | null {
   return { fileId, range: range.trim().toUpperCase(), header, seriesIn, at: when(own(o, "at")) };
 }
 
-/** "A1:D6" on the 26-column by 100-row grid, 0-based with the corners put in order; anything else is null. */
+/** "A1:D6" on the 26-column by 200-row grid, 0-based with the corners put in order; anything else is null. */
 export function parseRange(input: string): { c0: number; r0: number; c1: number; r1: number } | null {
   const m = /^([A-Z])(\d{1,3}):([A-Z])(\d{1,3})$/.exec(input.trim().toUpperCase());
   if (!m) return null;
   const [c0, c1] = [m[1], m[3]].map((c) => c.charCodeAt(0) - 65);
   const [r0, r1] = [m[2], m[4]].map((r) => Number(r) - 1);
-  if ([r0, r1].some((r) => r < 0 || r >= 100)) return null;
+  if ([r0, r1].some((r) => r < 0 || r >= ROWS)) return null;
   return { c0: Math.min(c0, c1), r0: Math.min(r0, r1), c1: Math.max(c0, c1), r1: Math.max(r0, r1) };
 }
 
